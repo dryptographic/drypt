@@ -43,14 +43,39 @@ fresh_real=$(CDPATH= cd -- "$fresh" && pwd -P)
 # macOS a path under /var is reported as /private/var by the compiler, and a
 # missed form leaks into the artifact.
 RUSTFLAGS="--remap-path-prefix=$fresh_real=/target --remap-path-prefix=$fresh=/target --remap-path-prefix=$target_a_real=/target --remap-path-prefix=$target_a=/target --remap-path-prefix=$root=/drypt"
+export RUSTFLAGS
 
 # macOS links a random UUID and an ad-hoc signature into every Mach-O, so two
-# identical links never match. Strip both: the shipped app is ad-hoc signed at
-# packaging time (desktop/bundle-macos.sh), not by the compiler.
-case $(uname -s) in
-    Darwin) RUSTFLAGS="$RUSTFLAGS -C link-arg=-Wl,-no_uuid -C link-arg=-Wl,-no_adhoc_codesign" ;;
-esac
-export RUSTFLAGS
+# identical links never match. They cannot be stripped at link time: the same
+# flags also reach build scripts and proc macros, and arm64 macOS refuses to
+# execute unsigned binaries, so the build dies with SIGKILL before linking
+# anything. Normalize copies instead and compare those; the real artifacts
+# stay signed and runnable.
+#
+# The debug map also records the object-file paths the linker was handed
+# (N_OSO entries), which path remapping cannot rewrite, so strip -S drops the
+# debug symbols first. What remains is code, data, symbols and the UUID - and
+# the UUID is zeroed because it is random by design, not build nondeterminism.
+normalized() {
+    case $(uname -s) in
+        Darwin)
+            if command -v codesign >/dev/null 2>&1; then
+                cp "$1" "$1.normalized"
+                strip -S "$1.normalized" >/dev/null 2>&1 || true
+                codesign --remove-signature "$1.normalized" >/dev/null 2>&1 || true
+                if command -v otool >/dev/null 2>&1; then
+                    uuid_off=$(otool -l "$1.normalized" | awk 'BEGIN{off=32} $1=="cmd"{cmd=$2} $1=="cmdsize"{ if(cmd=="LC_UUID"){print off+8; exit} off+=$2 }')
+                    if [ -n "$uuid_off" ]; then
+                        dd if=/dev/zero of="$1.normalized" bs=1 seek="$uuid_off" count=16 conv=notrunc 2>/dev/null
+                    fi
+                fi
+                printf '%s\n' "$1.normalized"
+                return
+            fi
+            ;;
+    esac
+    printf '%s\n' "$1"
+}
 
 # The first build must use the same remapping, so rebuild it under the same
 # flags before comparing.
@@ -62,8 +87,8 @@ CARGO_TARGET_DIR="$fresh" cargo build -q -p "$package"
 second="$fresh/$artifact"
 [ -f "$second" ] || { echo "no artifact at $second" >&2; exit 1; }
 
-a=$(digest "$first")
-b=$(digest "$second")
+a=$(digest "$(normalized "$first")")
+b=$(digest "$(normalized "$second")")
 if [ "$a" = "$b" ]; then
     echo "reproducible: $package $artifact $a"
 else
