@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 2/30 tasks open · updated 2026-12-11T17:47:34.300Z
+> dabba perpetual ledger — 2/30 tasks open · updated 2026-12-11T17:48:00.663Z
 
 ## Goal
 
@@ -239,9 +239,13 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo - 2/30 tasks open, both blocked outside the workspace: the external audit needs an outside auditor and the push needs a git remote/credentials. In-repo work is exhausted (audit pin verifies 12/12 at HEAD, all gates green): re-verify and close, do not invent new scope.
+/daloop continue the HANDOFF.md ledger in this repo — 2/30 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: needs an outside auditor engaged; the package is c…
 
 ## Log
+
+### 2026-12-11T17:48:00.662Z — loop session 15 (write)
+- closed by: done · tasks 28/30 done
+- Audit package restored to a verifiable state at HEAD; nothing else was in reach, so the session handed off cleanly. - **Audit** — `docs/audit-snapshot.sha256` was stale: `Cargo.lock` drifted after `f7
 
 ### 2026-12-11T17:47:34.300Z — loop session 15 (write)
 - closed by: done · tasks 28/30 done
@@ -386,36 +390,3 @@ audit and a push (no remote in this sandbox).
   note was removed, the 600-drop change was stored and reopened, and after a
   fresh page load the note showed locked then reopened to 600 on unlock.
 - No `.git` in this workspace, so nothing was committed.
-
-### 2026-12-11 - loop session 12
-
-- Surveyed the ledger and the tree first: every plan item except the
-  externally-blocked audit was already checked, so I took the most important
-  remaining product gap - the node forgot the whole chain on restart, which
-  makes a wallet's funds vanish when `drypt serve` (or the desktop app) exits.
-- `drypt-node`: new `store` module. `BlockLog::open` replays `blocks.log`
-  (one hex block per line), truncates a torn final line (a crash mid-append),
-  and errors on any other undecodable line rather than skipping acknowledged
-  data. `BlockLog::append` opens in append mode, writes, flushes and fsyncs,
-  rolling the file back on failure. `Node::open(dir)` replays every block
-  through the same path as a submission, so the commitment index is rebuilt
-  too; `Node::submit` now validates on a ledger copy and persists before
-  committing, so memory can never run ahead of disk.
-- `drypt serve`: `serve_options` parses `[addr] [--data-dir PATH]` with
-  `DRYPT_DATA_DIR` as the fallback (the flag wins), and the server opens the
-  durable node when a dir is given. Help text and startup line say where the
-  data lives. The vault and AMM sandboxes got the same treatment through a
-  write-ahead journal (`sandbox.jsonl`): every request is synced before it
-  runs and replayed in order at boot, so a failed action replays as a failed
-  action and the engines land in the same state.
-- Desktop: `node_args` passes `--data-dir <app-local data>/node` to the
-  sidecar, so the chain survives an app relaunch, not just a node restart.
-- Docs: README and AGENT.md describe the durable mode and the log format.
-- Verified: `drypt-node` 13 passed (5 new), `drypt-cli` 12 passed (4 new),
-  workspace 183 tests across 16 binaries all green, clippy `-D warnings` clean
-  on node + cli, desktop 12 passed, portal 18 tests + typecheck + build green,
-  and a live run on the real binary (submit on 8799, kill, restart) reported
-  height 1, 1 note, the same tip and the commitment index intact. The wasm
-  bundle was rebuilt (the node is compiled into it) and
-  `node portal/scripts/check-wasm.mjs` passed: `wasm ok: drypt/0, spent 1 note
-  into height 1, 1 note`.
