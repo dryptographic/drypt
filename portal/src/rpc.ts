@@ -186,8 +186,9 @@ export async function fetchNote(commitment: string): Promise<NoteView | null> {
 export async function draftBlock(
   notes: string[],
   nullifiers: string[],
+  mints: string[] = [],
 ): Promise<{ block: string; height: number }> {
-  const response = decodeResponse(await post("/rpc", draftRequest(notes, nullifiers)));
+  const response = decodeResponse(await post("/rpc", draftRequest(notes, nullifiers, mints)));
   if ("error" in response) throw failed(response);
   if (!("drafted" in response)) throw new Error("Unexpected response to draft.");
   return response.drafted;

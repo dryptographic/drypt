@@ -88,7 +88,9 @@ const ammState = {
 };
 
 const assetState = {
-  assets: [{ id: assetId, name: "Drypt", symbol: "DRY", decimals: 9, minted: "1000000000000000000" }],
+  assets: [
+    { id: assetId, name: "Drypt", symbol: "DRY", decimals: 9, minted: "1000000000000000000", issuer: null },
+  ],
   minted: {
     asset: assetId,
     amount: "1000000000000000000",

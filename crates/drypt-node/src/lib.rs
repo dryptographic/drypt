@@ -8,9 +8,9 @@
 
 use std::{collections::BTreeMap, path::Path};
 
-use drypt_asset::{Asset, AssetId, Registry};
+use drypt_asset::{Asset, AssetError, AssetId, Mint, Registry};
 use drypt_crypto::Blake3Hasher;
-use drypt_ledger::{Block, Ledger, LedgerError};
+use drypt_ledger::{Block, Ledger};
 use drypt_rpc::{
     AssetView, BlockHead, BlockView, BlockWindow, MAX_BLOCK_WINDOW, NoteView, NullifierView,
     PROTOCOL_VERSION, Request, Response, RpcError, Status, decode_request, encode_response,
@@ -52,15 +52,40 @@ fn asset_view(asset: &Asset) -> AssetView {
         symbol: asset.descriptor.symbol.clone(),
         decimals: asset.descriptor.decimals,
         minted: asset.minted.to_string(),
+        issuer: asset.descriptor.issuer.map(hex::encode),
     }
+}
+
+/// Parses hex bytes, naming the field in the error.
+fn bytes(raw: &str, what: &str) -> Result<Vec<u8>, RpcError> {
+    hex::decode(raw).map_err(|_| RpcError::new(RpcError::PARSE_ERROR, format!("{what} is not hex")))
 }
 
 /// Parses one 32-byte hex node, naming the field in the error.
 fn node(raw: &str, what: &str) -> Result<[u8; 32], RpcError> {
-    let bytes = hex::decode(raw)
-        .map_err(|_| RpcError::new(RpcError::PARSE_ERROR, format!("{what} is not hex")))?;
+    let bytes = bytes(raw, what)?;
     <[u8; 32]>::try_from(bytes.as_slice())
         .map_err(|_| RpcError::new(RpcError::PARSE_ERROR, format!("{what} must be 32 bytes")))
+}
+
+/// Enforces the issuance rule over a block's mint records.
+///
+/// Every record must decode, be authorised by the issuer named in its own
+/// descriptor, be new, and back a note commitment the same block creates -
+/// an authorisation cannot be separated from the note it minted.
+fn apply_mints(
+    assets: &mut Registry,
+    notes: &[[u8; 32]],
+    records: &[Vec<u8>],
+) -> Result<(), AssetError> {
+    for raw in records {
+        let mint = Mint::decode(raw)?;
+        if !notes.contains(&mint.commitment) {
+            return Err(AssetError::UnbackedMint(mint.commitment));
+        }
+        assets.apply_mint(&mint)?;
+    }
+    Ok(())
 }
 
 /// A running node: chain state plus the commitment index clients query.
@@ -69,8 +94,10 @@ pub struct Node {
     ledger: Ledger<Blake3Hasher>,
     commitments: BTreeMap<[u8; 32], u64>,
     /// The fungible asset registry this node serves. The native unit is always
-    /// present. Registration and minting are devnet sandbox actions, not
-    /// consensus rules, so the chain log does not carry this state.
+    /// present. Issuance is consensus state: every mint record in a block is
+    /// verified and accumulated here, and the registry is rebuilt from the
+    /// block log on open. Descriptors and the native faucet total are devnet
+    /// sandbox state, journaled separately.
     assets: Registry,
     /// The durable block log, when this node was opened on a data directory.
     store: Option<BlockLog>,
@@ -117,7 +144,7 @@ impl Node {
                 return Err(StoreError::Corrupt {
                     path,
                     line: index as u64 + 1,
-                    reason: error.to_string(),
+                    reason: error,
                 });
             }
         }
@@ -125,9 +152,15 @@ impl Node {
     }
 
     /// Applies one block and indexes its notes: the single mutation point.
-    fn apply(&mut self, block: &Block) -> Result<(), LedgerError> {
+    ///
+    /// The issuance rule runs first on a registry copy, so a block that the
+    /// ledger accepts can never leave an unverified mint behind.
+    fn apply(&mut self, block: &Block) -> Result<(), String> {
         let first = self.ledger.note_count();
-        self.ledger.apply(block)?;
+        let mut assets = self.assets.clone();
+        apply_mints(&mut assets, &block.notes, &block.mints).map_err(|error| error.to_string())?;
+        self.ledger.apply(block).map_err(|error| error.to_string())?;
+        self.assets = assets;
         self.index_notes(block, first);
         self.blocks.push(block.clone());
         Ok(())
@@ -152,10 +185,24 @@ impl Node {
         &self.assets
     }
 
-    /// Mutable registry access for the devnet issuance sandbox. This is not
-    /// consensus state: a node only holds what its operator's sandbox minted.
+    /// Mutable registry access for the devnet sandbox: descriptor registration
+    /// and the native faucet. Issued assets are minted by submitting a block,
+    /// never by editing the registry.
     pub fn assets_mut(&mut self) -> &mut Registry {
         &mut self.assets
+    }
+
+    /// Forgets sandbox registrations and faucet totals, then re-derives what
+    /// the chain proves. Issuance cannot be reset away.
+    pub fn reset_assets(&mut self) {
+        let mut assets = Registry::new();
+        for block in &self.blocks {
+            // Stored blocks passed this rule when they were applied.
+            if apply_mints(&mut assets, &block.notes, &block.mints).is_err() {
+                debug_assert!(false, "a stored block failed the issuance rule");
+            }
+        }
+        self.assets = assets;
     }
 
     /// Serve one request.
@@ -168,7 +215,11 @@ impl Node {
             Request::Nullifier { nullifier } => self.nullifier(&nullifier),
             Request::Assets => Response::Assets(self.assets.list().map(asset_view).collect()),
             Request::Asset { id } => self.asset(&id),
-            Request::Draft { notes, nullifiers } => self.draft(&notes, &nullifiers),
+            Request::Draft {
+                notes,
+                nullifiers,
+                mints,
+            } => self.draft(&notes, &nullifiers, &mints),
             Request::Submit { block } => self.submit(&block),
         }
     }
@@ -256,7 +307,7 @@ impl Node {
 
     /// Assembles the next block without applying it. The header is computed
     /// from the current tip, so a client never reimplements the MMR.
-    fn draft(&self, notes: &[String], nullifiers: &[String]) -> Response {
+    fn draft(&self, notes: &[String], nullifiers: &[String], mints: &[String]) -> Response {
         let mut parsed_notes = Vec::with_capacity(notes.len());
         for (index, raw) in notes.iter().enumerate() {
             match node(raw, &format!("note {index}")) {
@@ -271,7 +322,23 @@ impl Node {
                 Err(error) => return Response::Error(error),
             }
         }
-        match self.ledger.draft(parsed_notes, parsed_nullifiers) {
+        let mut parsed_mints = Vec::with_capacity(mints.len());
+        for (index, raw) in mints.iter().enumerate() {
+            match bytes(raw, &format!("mint {index}")) {
+                Ok(raw) => parsed_mints.push(raw),
+                Err(error) => return Response::Error(error),
+            }
+        }
+        // A draft is never a block this node would reject: run the issuance
+        // rule before assembling it.
+        let mut assets = self.assets.clone();
+        if let Err(error) = apply_mints(&mut assets, &parsed_notes, &parsed_mints) {
+            return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error.to_string()));
+        }
+        match self
+            .ledger
+            .draft(parsed_notes, parsed_nullifiers, parsed_mints)
+        {
             Ok(block) => Response::Drafted {
                 height: block.header.height,
                 block: hex::encode(block.encode()),
@@ -293,9 +360,13 @@ impl Node {
             }
         };
         let block_id = hex::encode(block.header.id(&Blake3Hasher));
-        // Validate on a copy and persist before committing: memory can never
+        // Validate on copies and persist before committing: memory can never
         // run ahead of the log, so a restart cannot lose an acknowledged block.
         let first = self.ledger.note_count();
+        let mut assets = self.assets.clone();
+        if let Err(error) = apply_mints(&mut assets, &block.notes, &block.mints) {
+            return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error.to_string()));
+        }
         let mut ledger = self.ledger.clone();
         if let Err(error) = ledger.apply(&block) {
             return Response::Error(RpcError::new(
@@ -309,6 +380,7 @@ impl Node {
             }
         }
         self.ledger = ledger;
+        self.assets = assets;
         self.index_notes(&block, first);
         self.blocks.push(block);
         Response::Submitted { block_id }
@@ -324,7 +396,12 @@ mod tests {
         notes: Vec<[u8; 32]>,
         nullifiers: Vec<[u8; 32]>,
     ) -> String {
-        hex::encode(ledger.draft(notes, nullifiers).expect("draft").encode())
+        hex::encode(
+            ledger
+                .draft(notes, nullifiers, Vec::new())
+                .expect("draft")
+                .encode(),
+        )
     }
 
     fn status(node: &mut Node) -> Status {
@@ -377,6 +454,7 @@ mod tests {
         let raw = match node.handle(Request::Draft {
             notes: vec![hex::encode(note)],
             nullifiers: vec![hex::encode(nullifier)],
+            mints: Vec::new(),
         }) {
             Response::Drafted { block, .. } => block,
             other => panic!("expected draft, got {other:?}"),
@@ -559,6 +637,7 @@ mod tests {
         let raw = match node.handle(Request::Draft {
             notes: vec![hex::encode(note)],
             nullifiers: vec![hex::encode(nullifier)],
+            mints: Vec::new(),
         }) {
             Response::Drafted { block, height } => {
                 assert_eq!(height, 1);
@@ -568,7 +647,7 @@ mod tests {
         };
         let expected = hex::encode(
             Ledger::new(Blake3Hasher)
-                .draft(vec![note], vec![nullifier])
+                .draft(vec![note], vec![nullifier], Vec::new())
                 .expect("draft")
                 .encode(),
         );
@@ -586,6 +665,7 @@ mod tests {
         match node.handle(Request::Draft {
             notes: Vec::new(),
             nullifiers: vec![hex::encode(nullifier)],
+            mints: Vec::new(),
         }) {
             Response::Error(err) => assert_eq!(err.code, RpcError::BLOCK_REJECTED),
             other => panic!("expected rejection, got {other:?}"),
@@ -599,7 +679,11 @@ mod tests {
             (vec!["zz".to_owned()], Vec::new()),
             (Vec::new(), vec!["00".to_owned()]),
         ] {
-            match node.handle(Request::Draft { notes, nullifiers }) {
+            match node.handle(Request::Draft {
+                notes,
+                nullifiers,
+                mints: Vec::new(),
+            }) {
                 Response::Error(err) => assert_eq!(err.code, RpcError::PARSE_ERROR),
                 other => panic!("expected parse error, got {other:?}"),
             }
@@ -747,7 +831,9 @@ mod tests {
         let dir = data_dir("replay");
         // Well-formed but on a foreign chain: it decodes, then fails to apply.
         let side = Ledger::new(Blake3Hasher);
-        let mut tampered = side.draft(vec![[51u8; 32]], Vec::new()).expect("draft");
+        let mut tampered = side
+            .draft(vec![[51u8; 32]], Vec::new(), Vec::new())
+            .expect("draft");
         tampered.header.prev = [9u8; 32];
         std::fs::create_dir_all(&dir).expect("dir");
         std::fs::write(
@@ -763,5 +849,126 @@ mod tests {
             other => panic!("expected replay corruption, got {other:?}"),
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn issued(seed: &[u8; 32]) -> drypt_asset::Descriptor {
+        drypt_asset::Descriptor::issued(
+            "Solar",
+            "SOLR",
+            6,
+            drypt_asset::issuer_key(&drypt_crypto::dsa_verifying_key(seed)),
+        )
+        .expect("descriptor")
+    }
+
+    fn draft_mint(node: &mut Node, mint: &Mint) -> String {
+        match node.handle(Request::Draft {
+            notes: vec![hex::encode(mint.commitment)],
+            nullifiers: Vec::new(),
+            mints: vec![hex::encode(mint.encode())],
+        }) {
+            Response::Drafted { block, .. } => block,
+            other => panic!("expected draft, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn issuance_is_consensus_state_and_survives_reopening() {
+        let dir = data_dir("issuance");
+        let seed = [3u8; 32];
+        let descriptor = issued(&seed);
+        let mint = Mint::authorize(&seed, descriptor.clone(), 250, [11u8; 32]);
+
+        let mut node = Node::open(&dir).expect("open");
+        let raw = draft_mint(&mut node, &mint);
+        match node.handle(Request::Submit { block: raw }) {
+            Response::Submitted { .. } => {}
+            other => panic!("expected submission, got {other:?}"),
+        }
+        let id = descriptor.id();
+        assert_eq!(node.assets().get(&id).expect("asset").minted, 250);
+        match node.handle(Request::Assets) {
+            Response::Assets(list) => {
+                let view = list.iter().find(|view| view.id == hex::encode(id)).expect("listed");
+                assert_eq!(view.issuer, Some(hex::encode(descriptor.issuer.expect("issuer"))));
+            }
+            other => panic!("expected assets, got {other:?}"),
+        }
+
+        // A restart re-derives the total from the block log alone.
+        let mut reopened = Node::open(&dir).expect("reopen");
+        assert_eq!(reopened.assets().get(&id).expect("asset").minted, 250);
+
+        // Reset drops sandbox state but cannot un-mint.
+        reopened.reset_assets();
+        assert_eq!(reopened.assets().get(&id).expect("asset").minted, 250);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_forged_mint_is_rejected_and_changes_nothing() {
+        let mut node = Node::new();
+        let seed = [3u8; 32];
+        let descriptor = issued(&seed);
+        let good = Mint::authorize(&seed, descriptor.clone(), 10, [1u8; 32]);
+        let raw = draft_mint(&mut node, &good);
+        let _ = node.handle(Request::Submit { block: raw });
+
+        // The same asset id, signed by a key that is not its issuer.
+        let forged = Mint::authorize(&[9u8; 32], descriptor.clone(), 10, [2u8; 32]);
+        let forged_block = node
+            .ledger()
+            .draft(vec![forged.commitment], Vec::new(), vec![forged.encode()])
+            .expect("draft");
+        match node.handle(Request::Submit {
+            block: hex::encode(forged_block.encode()),
+        }) {
+            Response::Error(error) => assert_eq!(error.code, RpcError::BLOCK_REJECTED),
+            other => panic!("expected rejection, got {other:?}"),
+        }
+        assert_eq!(node.assets().get(&descriptor.id()).expect("asset").minted, 10);
+        assert_eq!(node.ledger().header().height, 1);
+    }
+
+    #[test]
+    fn a_mint_must_back_a_note_in_its_block() {
+        let mut node = Node::new();
+        let seed = [3u8; 32];
+        let mint = Mint::authorize(&seed, issued(&seed), 5, [4u8; 32]);
+        let block = node
+            .ledger()
+            .draft(Vec::new(), Vec::new(), vec![mint.encode()])
+            .expect("draft");
+        match node.handle(Request::Submit {
+            block: hex::encode(block.encode()),
+        }) {
+            Response::Error(error) => {
+                assert!(error.message.contains("not created by this block"), "{error:?}")
+            }
+            other => panic!("expected rejection, got {other:?}"),
+        }
+        assert_eq!(node.ledger().header().height, 0);
+    }
+
+    #[test]
+    fn one_authorisation_mints_once_on_the_chain() {
+        let mut node = Node::new();
+        let seed = [3u8; 32];
+        let mint = Mint::authorize(&seed, issued(&seed), 5, [4u8; 32]);
+        let raw = draft_mint(&mut node, &mint);
+        let _ = node.handle(Request::Submit { block: raw });
+
+        let again = node
+            .ledger()
+            .draft(vec![mint.commitment], Vec::new(), vec![mint.encode()])
+            .expect("draft");
+        match node.handle(Request::Submit {
+            block: hex::encode(again.encode()),
+        }) {
+            Response::Error(error) => assert_eq!(error.code, RpcError::BLOCK_REJECTED),
+            other => panic!("expected rejection, got {other:?}"),
+        }
+        assert_eq!(node.assets().get(&mint.descriptor.id()).expect("asset").minted, 5);
+        assert_eq!(node.ledger().header().height, 1);
     }
 }

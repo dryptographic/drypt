@@ -238,7 +238,7 @@ impl Sequencer {
         let block = self
             .chain
             .ledger()
-            .draft(notes, nullifiers)
+            .draft(notes, nullifiers, Vec::new())
             .expect("batch was pre-validated against the ledger");
         self.chain
             .insert(block.clone())
@@ -373,10 +373,12 @@ mod tests {
 
         // A competing branch that spends a nullifier the mempool holds.
         let mut rival = Ledger::new(Blake3Hasher);
-        let first = rival.draft(vec![[2u8; 32]], Vec::new()).expect("draft");
+        let first = rival
+            .draft(vec![[2u8; 32]], Vec::new(), Vec::new())
+            .expect("draft");
         rival.apply(&first).unwrap();
         let second = rival
-            .draft(vec![[3u8; 32]], vec![[9u8; 32]])
+            .draft(vec![[3u8; 32]], vec![[9u8; 32]], Vec::new())
             .expect("draft");
         rival.apply(&second).unwrap();
 
@@ -413,7 +415,9 @@ mod tests {
 
         // A shorter branch is kept for fork choice but never elected.
         let rival = Ledger::new(Blake3Hasher);
-        let side = rival.draft(vec![[7u8; 32]], Vec::new()).expect("draft");
+        let side = rival
+            .draft(vec![[7u8; 32]], Vec::new(), Vec::new())
+            .expect("draft");
         let side_id = side.header.id(&Blake3Hasher);
         assert!(matches!(
             sequencer.import(side),

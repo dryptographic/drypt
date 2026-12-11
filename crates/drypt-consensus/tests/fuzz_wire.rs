@@ -47,9 +47,11 @@ fn sample_block() -> Block {
             prev: [1u8; 32],
             notes_root: [2u8; 32],
             nullifier_root: [3u8; 32],
+            issuance_root: [4u8; 32],
         },
         notes: vec![[4u8; 32], [5u8; 32]],
         nullifiers: vec![[6u8; 32]],
+        mints: vec![vec![7u8; 5]],
     }
 }
 

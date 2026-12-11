@@ -32,12 +32,14 @@ pub enum Request {
     Assets,
     /// Look up one registered asset by its 32-byte hex id.
     Asset { id: String },
-    /// Assemble the next block from note commitments and nullifiers, without
-    /// applying it. The client signs nothing: a nullifier is only computable
-    /// by the note's owner, and the ledger rejects a repeat.
+    /// Assemble the next block from note commitments, nullifiers and encoded
+    /// issuance records, without applying it. A nullifier is only computable
+    /// by the note's owner and the ledger rejects a repeat; a mint record is
+    /// checked against the asset registry's issuance rule.
     Draft {
         notes: Vec<String>,
         nullifiers: Vec<String>,
+        mints: Vec<String>,
     },
     /// Submit an encoded block.
     Submit { block: String },
@@ -132,7 +134,9 @@ pub struct NullifierView {
 /// One registered asset as seen by a client.
 ///
 /// `minted` is a decimal string, not a JSON number: the registry total is a
-/// `u128`, which a JavaScript client cannot hold exactly.
+/// `u128`, which a JavaScript client cannot hold exactly. `issuer` is the hex
+/// commitment to the issuer's verifying key, or null when the asset has none
+/// (the native unit, and display-only registrations).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssetView {
     pub id: String,
@@ -140,6 +144,7 @@ pub struct AssetView {
     pub symbol: String,
     pub decimals: u8,
     pub minted: String,
+    pub issuer: Option<String>,
 }
 
 /// Structured failure.
@@ -221,6 +226,7 @@ mod tests {
             Request::Draft {
                 notes: vec!["aa".into()],
                 nullifiers: vec!["bb".into()],
+                mints: vec!["cc".into()],
             },
             Request::Submit {
                 block: "0102".into(),
@@ -279,6 +285,7 @@ mod tests {
                 symbol: "DRYPT".into(),
                 decimals: 0,
                 minted: "42".into(),
+                issuer: None,
             }]),
             Response::Asset(None),
             Response::Drafted {

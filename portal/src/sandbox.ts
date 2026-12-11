@@ -86,6 +86,8 @@ export type AssetView = {
   symbol: string;
   decimals: number;
   minted: string;
+  /** The issuer commitment, or null for an asset nothing can mint but the faucet. */
+  issuer: string | null;
 };
 
 /** A sealed note produced by the devnet mint: enough to open it later. */
@@ -106,12 +108,14 @@ export type AssetState = {
 
 export type AssetAction =
   | { action: "status" | "reset" }
-  | { action: "register"; name: string; symbol: string; decimals: number }
+  | { action: "register"; name: string; symbol: string; decimals: number; issuer?: string }
   | {
       action: "mint";
       asset: string;
       amount: string;
       address: { view_pk: string; spend_pk: string };
+      /** Required when the asset has an issuer: it signs the mint record. */
+      issuer_seed?: string;
     };
 
 const ASSET_FIELDS = ["assets", "minted", "event", "error"] as const;
@@ -167,13 +171,14 @@ export function decodeVaultState(value: unknown): VaultState {
 
 function assetView(value: unknown, path: string): AssetView {
   const entry = object(value, path);
-  exact(entry, path, ["id", "name", "symbol", "decimals", "minted"]);
+  exact(entry, path, ["id", "name", "symbol", "decimals", "minted", "issuer"]);
   return {
     id: text(entry.id, `${path}.id`),
     name: text(entry.name, `${path}.name`),
     symbol: text(entry.symbol, `${path}.symbol`),
     decimals: count(entry.decimals, `${path}.decimals`),
     minted: wad(entry.minted, `${path}.minted`),
+    issuer: nullable(entry.issuer, (raw) => text(raw, `${path}.issuer`)),
   };
 }
 

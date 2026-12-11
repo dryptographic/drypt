@@ -317,7 +317,11 @@ mod tests {
         let mut blocks = Vec::new();
         for i in 0..count {
             let block = ledger
-                .draft(vec![[salt.wrapping_add(i as u8); 32]], Vec::new())
+                .draft(
+                    vec![[salt.wrapping_add(i as u8); 32]],
+                    Vec::new(),
+                    Vec::new(),
+                )
                 .expect("draft");
             ledger.apply(&block).expect("apply");
             blocks.push(block);

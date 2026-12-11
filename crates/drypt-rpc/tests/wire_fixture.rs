@@ -41,6 +41,7 @@ fn render() -> String {
         "draft": serde_json::to_value(Request::Draft {
             notes: vec!["11".repeat(32)],
             nullifiers: vec!["22".repeat(32)],
+            mints: vec!["33".repeat(4)],
         })
         .expect("request"),
         "submit": serde_json::to_value(Request::Submit { block: "0102".into() }).expect("request"),
@@ -96,6 +97,7 @@ fn render() -> String {
             symbol: "DRYPT".into(),
             decimals: 0,
             minted: "42".into(),
+            issuer: None,
         }]))
         .expect("response"),
         "asset_none": serde_json::to_value(Response::Asset(None)).expect("response"),
@@ -105,6 +107,7 @@ fn render() -> String {
             symbol: "SOLR".into(),
             decimals: 6,
             minted: "1000".into(),
+            issuer: Some("cd".repeat(32)),
         })))
         .expect("response"),
         "drafted": serde_json::to_value(Response::Drafted {

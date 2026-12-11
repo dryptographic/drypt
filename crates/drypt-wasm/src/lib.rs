@@ -9,7 +9,8 @@
 
 #![forbid(unsafe_code)]
 
-use drypt_crypto::NotePlaintext;
+use drypt_asset::issuer_key;
+use drypt_crypto::{DSA_SEED_LEN, NotePlaintext, dsa_verifying_key};
 use drypt_node::Node;
 use drypt_note::{Address, Envelope, Node as NoteNode};
 use drypt_wallet::Wallet;
@@ -64,7 +65,8 @@ impl DryptWallet {
     /// Opens a sealed note and derives its spend.
     ///
     /// Request: `{"envelope":{"view_ct":hex,"spend_ct":hex,"counter":n},
-    /// "payload":hex}`. Answer: `{"note":{"amount":n,"rho":hex,
+    /// "payload":hex}` where `n` fits a JavaScript number (at most 2^53-1).
+    /// Answer: `{"note":{"amount":n,"rho":hex,
     /// "asset":hex,"commitment":hex,"nullifier":hex,"owner":hex}}` or
     /// `{"error":message}`.
     pub fn open_note(&self, request: &str) -> String {
@@ -97,7 +99,8 @@ impl DryptWallet {
     /// Seals an output note to a recipient address.
     ///
     /// Request: `{"address":{"view_pk":hex,"spend_pk":hex},"counter":n,
-    /// "amount":"n","rho":hex,"asset":hex}`. Answer:
+    /// "amount":"n","rho":hex,"asset":hex}` where `n` fits a JavaScript
+    /// number (at most 2^53-1). Answer:
     /// `{"output":{"envelope":{...},"payload":hex,"commitment":hex}}` or
     /// `{"error":message}`.
     pub fn seal_note(&self, request: &str) -> String {
@@ -113,9 +116,7 @@ impl DryptWallet {
             view_pk: bytes(&request["address"]["view_pk"], "address.view_pk")?,
             spend_pk: bytes(&request["address"]["spend_pk"], "address.spend_pk")?,
         };
-        let counter = request["counter"]
-            .as_u64()
-            .ok_or_else(|| "counter must be an unsigned integer".to_owned())?;
+        let counter = safe_counter(&request["counter"], "counter")?;
         let amount = request["amount"]
             .as_str()
             .ok_or_else(|| "amount must be a decimal string".to_owned())?
@@ -147,6 +148,32 @@ impl core::fmt::Debug for DryptWallet {
     }
 }
 
+/// The issuer commitment for a signing seed.
+///
+/// The seed is the issuer's secret and never leaves the page: the portal sends
+/// only the commitment to a node, and keeps the seed for the mint it signs.
+/// Returns `{"verifying_key":hex,"issuer":hex}` or `{"error":message}`.
+pub fn issuer_commitment(seed: &str) -> String {
+    match issuer_commitment_inner(seed) {
+        Ok(answer) => answer,
+        Err(error) => json!({ "error": error }).to_string(),
+    }
+}
+
+fn issuer_commitment_inner(seed: &str) -> Result<String, String> {
+    let bytes = hex::decode(seed).map_err(|_| "seed is not hex".to_owned())?;
+    let seed: [u8; DSA_SEED_LEN] = bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| "seed must be 32 bytes".to_owned())?;
+    let verifying_key = dsa_verifying_key(&seed);
+    Ok(json!({
+        "verifying_key": hex::encode(&verifying_key),
+        "issuer": hex::encode(issuer_key(&verifying_key)),
+    })
+    .to_string())
+}
+
 fn envelope_json(envelope: &Envelope) -> Value {
     json!({
         "view_ct": hex::encode(&envelope.view_ct),
@@ -160,12 +187,26 @@ fn sealed_note(request: &Value) -> Result<drypt_crypto::SealedNote, String> {
         envelope: Envelope {
             view_ct: bytes(&request["envelope"]["view_ct"], "envelope.view_ct")?,
             spend_ct: bytes(&request["envelope"]["spend_ct"], "envelope.spend_ct")?,
-            counter: request["envelope"]["counter"]
-                .as_u64()
-                .ok_or_else(|| "envelope.counter must be an unsigned integer".to_owned())?,
+            counter: safe_counter(&request["envelope"]["counter"], "envelope.counter")?,
         },
         payload: bytes(&request["payload"], "payload")?,
     })
+}
+
+/// Largest integer a JavaScript client holds exactly.
+const MAX_SAFE_COUNTER: u64 = (1 << 53) - 1;
+
+/// Reads a note counter, which crosses JSON as a JavaScript number.
+fn safe_counter(value: &Value, path: &str) -> Result<u64, String> {
+    let counter = value
+        .as_u64()
+        .ok_or_else(|| format!("{path} must be an unsigned integer"))?;
+    if counter > MAX_SAFE_COUNTER {
+        return Err(format!(
+            "{path} must be at most {MAX_SAFE_COUNTER}: it crosses JSON as a number"
+        ));
+    }
+    Ok(counter)
 }
 
 fn bytes(value: &Value, path: &str) -> Result<Vec<u8>, String> {
@@ -184,6 +225,12 @@ fn node(value: &Value, path: &str) -> Result<NoteNode, String> {
 mod wasm {
     use super::{DryptNode, DryptWallet};
     use wasm_bindgen::prelude::*;
+
+    /// The issuer commitment for a signing seed, derived in the page.
+    #[wasm_bindgen]
+    pub fn issuer_commitment(seed: &str) -> String {
+        super::issuer_commitment(seed)
+    }
 
     /// The object the portal and the Tauri webview instantiate.
     #[wasm_bindgen]
@@ -281,6 +328,27 @@ mod tests {
     }
 
     #[test]
+    fn issuer_commitment_matches_the_asset_rule() {
+        let seed = [3u8; DSA_SEED_LEN];
+        let answer: Value =
+            serde_json::from_str(&issuer_commitment(&hex::encode(seed))).expect("answer");
+        let verifying_key = dsa_verifying_key(&seed);
+        assert_eq!(answer["verifying_key"], hex::encode(&verifying_key));
+        assert_eq!(answer["issuer"], hex::encode(issuer_key(&verifying_key)));
+
+        // A different seed is a different issuer.
+        let other: Value =
+            serde_json::from_str(&issuer_commitment(&hex::encode([4u8; DSA_SEED_LEN])))
+                .expect("answer");
+        assert_ne!(answer["issuer"], other["issuer"]);
+
+        for bad in ["zz", "00"] {
+            let answer: Value = serde_json::from_str(&issuer_commitment(bad)).expect("answer");
+            assert!(answer.get("error").is_some(), "{bad} -> {answer}");
+        }
+    }
+
+    #[test]
     fn malformed_json_is_a_structured_parse_error() {
         let mut node = DryptNode::new();
         let response = node.handle("{");
@@ -333,6 +401,8 @@ mod tests {
             "{",
             r#"{"envelope":{"view_ct":"zz","spend_ct":"00","counter":0},"payload":"00"}"#,
             r#"{"envelope":{"view_ct":"00","spend_ct":"00","counter":0}}"#,
+            // A counter past 2^53 would arrive rounded: refuse it at the edge.
+            r#"{"envelope":{"view_ct":"00","spend_ct":"00","counter":9007199254740993},"payload":"00"}"#,
         ] {
             let answer: Value = serde_json::from_str(&wallet.open_note(request)).expect("answer");
             assert!(answer.get("error").is_some(), "{request} -> {answer}");
@@ -341,6 +411,7 @@ mod tests {
             "{",
             r#"{"address":{"view_pk":"00","spend_pk":"00"},"counter":0,"amount":"1","rho":"00","asset":"00"}"#,
             r#"{"address":{"view_pk":"00","spend_pk":"00"},"counter":0,"amount":1,"rho":"00","asset":"00"}"#,
+            r#"{"address":{"view_pk":"00","spend_pk":"00"},"counter":9007199254740993,"amount":"1","rho":"00","asset":"00"}"#,
         ] {
             let answer: Value = serde_json::from_str(&wallet.seal_note(request)).expect("answer");
             assert!(answer.get("error").is_some(), "{request} -> {answer}");

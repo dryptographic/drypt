@@ -328,6 +328,7 @@ dependencies = [
 name = "drypt-wasm"
 version = "0.0.1"
 dependencies = [
+ "drypt-asset",
  "drypt-crypto",
  "drypt-node",
  "drypt-note",

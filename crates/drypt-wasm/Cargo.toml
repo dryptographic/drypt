@@ -12,6 +12,7 @@ description = "Wasm facade over the drypt node and wallet"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+drypt-asset = { workspace = true }
 drypt-crypto = { workspace = true }
 drypt-node = { workspace = true }
 drypt-note = { workspace = true }

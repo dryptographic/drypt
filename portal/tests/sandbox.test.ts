@@ -112,8 +112,15 @@ test("vault decoder rejects anything off-shape", () => {
 
 const assetState = {
   assets: [
-    { id: "00".repeat(32), name: "Drypt", symbol: "DRYPT", decimals: 0, minted: "0" },
-    { id: "ab".repeat(32), name: "Solar", symbol: "SOLR", decimals: 6, minted: "1000" },
+    { id: "00".repeat(32), name: "Drypt", symbol: "DRYPT", decimals: 0, minted: "0", issuer: null },
+    {
+      id: "ab".repeat(32),
+      name: "Solar",
+      symbol: "SOLR",
+      decimals: 6,
+      minted: "1000",
+      issuer: "cd".repeat(32),
+    },
   ],
   minted: {
     asset: "ab".repeat(32),

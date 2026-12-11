@@ -11,7 +11,7 @@
  * the two suites fails.
  */
 
-import { count, errorCode, exact, malformed, object, text, wad } from "./json.ts";
+import { count, errorCode, exact, malformed, nullable, object, text, wad } from "./json.ts";
 
 export type Status = {
   protocol: string;
@@ -47,13 +47,18 @@ export type BlockWindow = { from: number; tip: number; blocks: BlockHead[] };
 /** One nullifier's spend status. */
 export type NullifierView = { nullifier: string; spent: boolean };
 
-/** One registered asset. `minted` is a decimal string: it is a u128. */
+/**
+ * One registered asset. `minted` is a decimal string: it is a u128.
+ * `issuer` is the hex commitment to the issuer's key, or null when the asset
+ * has none and can only be fauceted, never issued.
+ */
 export type AssetView = {
   id: string;
   name: string;
   symbol: string;
   decimals: number;
   minted: string;
+  issuer: string | null;
 };
 
 export type RpcError = { code: number; message: string };
@@ -67,7 +72,7 @@ export type Request =
   | { method: "nullifier"; params: { nullifier: string } }
   | { method: "assets" }
   | { method: "asset"; params: { id: string } }
-  | { method: "draft"; params: { notes: string[]; nullifiers: string[] } }
+  | { method: "draft"; params: { notes: string[]; nullifiers: string[]; mints: string[] } }
   | { method: "submit"; params: { block: string } };
 
 /** A node response, tagged by its single variant name. */
@@ -111,8 +116,8 @@ export function assetRequest(id: string): Request {
   return { method: "asset", params: { id } };
 }
 
-export function draftRequest(notes: string[], nullifiers: string[]): Request {
-  return { method: "draft", params: { notes, nullifiers } };
+export function draftRequest(notes: string[], nullifiers: string[], mints: string[]): Request {
+  return { method: "draft", params: { notes, nullifiers, mints } };
 }
 
 export function submitRequest(block: string): Request {
@@ -219,7 +224,7 @@ export function decodeNullifierView(value: unknown): NullifierView {
   };
 }
 
-const ASSET_FIELDS = ["id", "name", "symbol", "decimals", "minted"] as const;
+const ASSET_FIELDS = ["id", "name", "symbol", "decimals", "minted", "issuer"] as const;
 
 export function decodeAssetView(value: unknown): AssetView {
   const asset = object(value, "asset");
@@ -230,6 +235,7 @@ export function decodeAssetView(value: unknown): AssetView {
     symbol: text(asset.symbol, "asset.symbol"),
     decimals: count(asset.decimals, "asset.decimals"),
     minted: wad(asset.minted, "asset.minted"),
+    issuer: nullable(asset.issuer, (raw) => text(raw, "asset.issuer")),
   };
 }
 

@@ -190,7 +190,7 @@ mod tests {
     fn sample_block() -> Block {
         let ledger = Ledger::new(Blake3Hasher);
         ledger
-            .draft(vec![[7u8; 32]], vec![[9u8; 32]])
+            .draft(vec![[7u8; 32]], vec![[9u8; 32]], Vec::new())
             .expect("draft")
     }
 
