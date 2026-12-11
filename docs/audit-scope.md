@@ -19,7 +19,8 @@ Audit findings should be filed against the invariants by ID.
   passed: crypto 14 + 4 known-answer vectors + 2 mutation-fuzz, stable 23), and
   `cargo clippy -p drypt-crypto -p drypt-stable --all-targets --no-deps --
   -D warnings` clean. The full workspace suite is the launch gate
-  (`cargo test --workspace`).
+  (`cargo test --workspace`): re-run 2026-12-11 with exit 0 across 32 test
+  targets, 0 failures, and workspace-wide clippy `-D warnings` exit 0.
 
 ## Scope
 

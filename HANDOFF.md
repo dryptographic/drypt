@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 1/22 tasks open · updated 2026-12-11T16:57:00Z
+> dabba perpetual ledger — 8/29 tasks open · updated 2026-12-11T16:59:42.871Z
 
 ## Goal
 
@@ -19,7 +19,7 @@ the protocol underneath it.
 - [x] Research spikes 1-3: PQ threshold signatures, PQ VRFs, shielded staking.
 - [x] Research spike 4: prototype circuit for a range proof + amount
 - [x] Stability-pool share accounting (F4) and the internal-audit follow-ups.
-- [x] Audit package current: citations re-grounded to the post-asset-registry tree, snapshot re-pinned, gates re-run (crypto 14 + 4 KATs, stable 23, clippy clean).
+- [x] Audit package current: citations re-grounded to the post-asset-registry tree, snapshot re-pinned, gates re-run (crypto 14 + 4 KATs + 2 fuzz, stable 23, clippy clean). Workspace launch gate: `cargo test --workspace` exit 0 (32 targets, 0 failures), workspace clippy `-D warnings` exit 0.
 - [~] External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: needs an outside auditor engaged; the package is ready).
 - [x] Trading surface in the portal over the real AMM (`/amm` sandbox).
 - [x] Repository README (the root had none).
@@ -34,6 +34,13 @@ the protocol underneath it.
 - [x] Portal: sandbox decoders, Trade screen (pair picker, live quote, slippage), tests (27 passed)
 - [x] Verify: cargo tests + clippy, portal tests/typecheck/build, live headless-Chrome run
 - [x] Update HANDOFF.md ledger and commit in focused slices (6e4f7c7, 572d2be)
+- [~] Init git baseline + write docs/product-spec.md from locked decisions
+- [ ] Audit asset/value representation across note, ledger, rpc, wasm, portal
+- [ ] Implement fungible asset registry in the protocol crates
+- [ ] Expose assets through RPC, wasm and the portal wire mirror
+- [ ] Portal Assets surface + squared design system
+- [ ] Desktop shell: blank window, devtools, squared window
+- [ ] Verify both surfaces, commit, push
 
 ## State
 
@@ -45,8 +52,13 @@ the protocol underneath it.
   plan/apply ranges, the seal plaintext now amount+rho+asset), corrected the
   clippy claim to the two in-scope crates, re-pinned
   `docs/audit-snapshot.sha256`, and verified: `shasum -a 256 -c` all OK,
-  crypto 14 + 4 KATs, stable 23, clippy `-D warnings` clean, portal typecheck
-  green. The external audit itself remains blocked on engaging an outside
+  crypto 14 + 4 KATs + 2 fuzz, stable 23, clippy `-D warnings` clean, portal
+  typecheck green. Added `crates/drypt-crypto/tests/fuzz_decoders.rs`: seeded
+  multi-byte mutation fuzzing over the note decoders (the audit's C8 sweep only
+  flipped single bytes); proven to have teeth by dropping `spend_ct` from the
+  AAD and watching it fail at seed 2. Re-ran the launch gate: `cargo test
+  --workspace` exit 0 (32 targets, 0 failures), workspace clippy `-D warnings`
+  exit 0. The external audit itself remains blocked on engaging an outside
   auditor, so the task is split: the package is done, the review is `[~]`.
 - Session 14 (2026-12-11): the trading surface caught up with the product
   spec's roadmap item 4. `drypt-amm` now keeps one constant-product pool per
@@ -189,9 +201,13 @@ the protocol underneath it.
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 1/21 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision.. Read HANDOFF.md first, verify state, then finish the remai…
+/daloop continue the HANDOFF.md ledger in this repo — 8/29 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: needs an outside auditor engaged; the package is r…
 
 ## Log
+
+### 2026-12-11T16:59:42.871Z — loop session 13 (write)
+- closed by: done · tasks 21/29 done
+- Shipped the asset-registry slice and the desktop-shell pass; all in-repo checks are green, while push and visual window verification are blocked by this sandbox. - **Protocol** — `Note.policy` is now 
 
 ### 2026-12-11 - desktop + portal polish (concurrent session)
 
@@ -222,8 +238,9 @@ the protocol underneath it.
   (or `git remote add origin git@github.com:<owner>/drypt.git && git push -u origin main`).
 
 ### 2026-12-11T16:57:00Z — loop session 15 (write)
-- audit package: re-grounded citations, re-pinned snapshot, gates green; external review still blocked on an outside auditor
-- verified: `shasum -a 256 -c` all OK, crypto 14 + 4 KATs, stable 23, clippy clean, portal typecheck green
+- audit package: re-grounded citations, re-pinned snapshot, gates green; external review still blocked on an outside auditor (af94466)
+- crypto: seeded mutation fuzzing for the note decoders (3e3dcc8)
+- verified: `shasum -a 256 -c` all OK, crypto 14 + 4 KATs + 2 fuzz, stable 23, workspace `cargo test --workspace` exit 0 (32 targets), workspace clippy `-D warnings` exit 0, portal typecheck green
 
 ### 2026-12-11T16:52:42.816Z — loop session 12 (write)
 - closed by: done · tasks 20/21 done
@@ -349,39 +366,3 @@ the protocol underneath it.
   bundle was rebuilt (the node is compiled into it) and
   `node portal/scripts/check-wasm.mjs` passed: `wasm ok: drypt/0, spent 1 note
   into height 1, 1 note`.
-
-### 2026-12-11 - loop session 11
-
-- Closed the two gaps session 10's Resume named, then stopped: the external
-  audit is the only plan item left and it needs an outside auditor.
-- `drypt-wallet` (new crate): `Wallet::from_phrase` expands a phrase into
-  view/spend seeds under `drypt/wallet/seed/v0`, `address`, `open`, view-only
-  `scan`, `seal_output`, and `spend` (commitment + nullifier). Seeds are
-  zeroized; `Debug` is redacted. 4 tests.
-- `drypt-rpc`: `Request::Draft { notes, nullifiers }` -> `Response::Drafted
-  { block, height }`. `drypt-node` serves it with `Ledger::draft`, so the header
-  (height, prev, post-state roots) is never recomputed by a client. The golden
-  fixture in `crates/drypt-rpc/tests/fixtures/wire.json` was regenerated and
-  `portal/src/wire.ts` mirrors the new variant. Node 8 tests, rpc 4 + fixture.
-- `drypt-wasm`: `DryptWallet` facade (host-testable) and `WasmWallet` binding
-  (`address`, `open_note`, `seal_note`); 6 tests.
-- Portal: `sandbox.ts` strictly decodes `/vault` and `/amm` (no more casts in
-  `rpc.ts`), with 7 new tests; the Wallet screen's Spend card unlocks from a
-  phrase, opens the input note, checks its commitment on chain, seals the
-  recipient output plus change back to the wallet, drafts and submits. A bug
-  found in the browser check: recipient keys are ML-KEM encapsulation keys
-  (1184 B), not 32-byte commitments, so the form validates hex and lets the
-  wasm check the key length.
-- Dev-server note: Vite 8 appends `?import` to dynamic imports even with
-  `@vite-ignore`, and its dev middleware refuses imports from `public/`. The
-  portal's wasm loader now falls back to fetching the glue and running it as a
-  blob module with the wasm binary passed to `init`; the built app keeps the
-  direct path. `vite.config.ts` also accepts `DRYPT_NODE` for the dev proxy
-  (useful when 8787 is held by a stale node, which it is here).
-- Verified: `cargo test --workspace` 174 tests / 16 binaries; clippy `-D
-  warnings` on wallet/rpc/node/wasm; portal 18 tests, typecheck and build; the
-  wasm bundle rebuilt and `pnpm wasm:check` ran seal -> open -> draft -> submit;
-  headless Chrome sent 400 drops with 600 change (block at height 4).
-- Environment: a stale Vite dev server (PID 55506) and a stale `drypt serve`
-  hold 4175 and 8787; both were worked around (port 4176 with `--bypass-lock`,
-  node on 8788) rather than reaped.
