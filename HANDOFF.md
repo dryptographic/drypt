@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 1/21 tasks open · updated 2026-12-11T16:52:42.816Z
+> dabba perpetual ledger — 1/22 tasks open · updated 2026-12-11T16:57:00Z
 
 ## Goal
 
@@ -19,7 +19,8 @@ the protocol underneath it.
 - [x] Research spikes 1-3: PQ threshold signatures, PQ VRFs, shielded staking.
 - [x] Research spike 4: prototype circuit for a range proof + amount
 - [x] Stability-pool share accounting (F4) and the internal-audit follow-ups.
-- [~] External audit of `drypt-crypto` and the stable-unit math before any launch decision.
+- [x] Audit package current: citations re-grounded to the post-asset-registry tree, snapshot re-pinned, gates re-run (crypto 14 + 4 KATs, stable 23, clippy clean).
+- [~] External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: needs an outside auditor engaged; the package is ready).
 - [x] Trading surface in the portal over the real AMM (`/amm` sandbox).
 - [x] Repository README (the root had none).
 - [x] Portal test runner (Node's built-in runner, zero new dependencies).
@@ -36,6 +37,17 @@ the protocol underneath it.
 
 ## State
 
+- Session 15 (2026-12-11): the audit package was stale and is now current. The
+  SHA-256 pin no longer matched the tree (Cargo.lock, Cargo.toml, seal.rs and
+  vectors.rs changed after session 8), and the document still claimed the
+  workspace had no `.git` and cited pre-asset-registry line numbers. Re-grounded
+  every drifted citation against the tree (stable-unit call sites, the redeem
+  plan/apply ranges, the seal plaintext now amount+rho+asset), corrected the
+  clippy claim to the two in-scope crates, re-pinned
+  `docs/audit-snapshot.sha256`, and verified: `shasum -a 256 -c` all OK,
+  crypto 14 + 4 KATs, stable 23, clippy `-D warnings` clean, portal typecheck
+  green. The external audit itself remains blocked on engaging an outside
+  auditor, so the task is split: the package is done, the review is `[~]`.
 - Session 14 (2026-12-11): the trading surface caught up with the product
   spec's roadmap item 4. `drypt-amm` now keeps one constant-product pool per
   canonical asset pair (`Pair`, `Pools`), previews swaps with a read-only
@@ -180,6 +192,10 @@ the protocol underneath it.
 /daloop continue the HANDOFF.md ledger in this repo — 1/21 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision.. Read HANDOFF.md first, verify state, then finish the remai…
 
 ## Log
+
+### 2026-12-11T16:57:00Z — loop session 15 (write)
+- audit package: re-grounded citations, re-pinned snapshot, gates green; external review still blocked on an outside auditor
+- verified: `shasum -a 256 -c` all OK, crypto 14 + 4 KATs, stable 23, clippy clean, portal typecheck green
 
 ### 2026-12-11T16:52:42.816Z — loop session 12 (write)
 - closed by: done · tasks 20/21 done

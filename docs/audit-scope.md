@@ -1,6 +1,6 @@
 # Audit package: `drypt-crypto` and the stable-unit math
 
-_Internal review 2026-12-10; re-grounded in loop sessions 7-8. External auditor not yet engaged._
+_Internal review 2026-12-10; re-grounded in loop sessions 7-8 and 15. External auditor not yet engaged._
 
 This is the brief for the external audit required before a launch decision. It
 records what is in scope, the trust model, the invariants that must hold, what
@@ -10,14 +10,15 @@ Audit findings should be filed against the invariants by ID.
 ## Snapshot
 
 - Scope: `crates/drypt-crypto` (all of it) and `crates/drypt-stable` (all of it).
-- The workspace has no `.git` directory, so there is no commit to pin. The
-  in-scope sources are pinned by SHA-256 in `docs/audit-snapshot.sha256`
-  (regenerate with the command under "How to reproduce"); this document
-  describes the working tree as of 2026-12-10, loop session 8.
+- The workspace is a git repository. The authoritative pin is
+  `docs/audit-snapshot.sha256`: check out the commit that contains it and run
+  `shasum -a 256 -c docs/audit-snapshot.sha256` (regenerate with the command
+  under "How to reproduce"). Every in-scope source must match; the pin is
+  self-contained, so it does not depend on which commit is current.
 - Gates, all run offline: `cargo test -p drypt-crypto -p drypt-stable` (37
   passed: 14 + 23), `cargo test -p drypt-crypto --test vectors` (4 known-answer
-  vectors), and workspace-wide `cargo clippy --all-targets -- -D warnings`
-  clean. The full workspace suite is the launch gate
+  vectors), and `cargo clippy -p drypt-crypto -p drypt-stable --all-targets
+  --no-deps -- -D warnings` clean. The full workspace suite is the launch gate
   (`cargo test --workspace`).
 
 ## Scope
@@ -46,7 +47,7 @@ What an attacker wants, in order of value:
 
 1. **Spend authority** over notes: the spend seed and the derived nullifier key
    (`drypt-note/src/lib.rs:149-167`).
-2. **Privacy**: note amounts, `rho` and policy (`seal.rs:25`), and the link
+2. **Privacy**: note amounts, `rho` and the asset id (`seal.rs:23-27`), and the link
    between an envelope and its owner.
 3. **Backing**: vault collateral and the stable supply that claims it
    (`drypt-stable`).
@@ -57,9 +58,9 @@ Trusted components: the RustCrypto ML-KEM-768 / ML-DSA-65 implementations
 
 Explicitly **not** trusted: the price input. `drypt-stable` takes `price` from
 the caller and validates only that it is non-zero and within `Params::max_price`
-(`check_price`, `lib.rs:627-632`; called from `withdraw` `lib.rs:307`, `mint`
-`lib.rs:331`, `liquidate` `lib.rs:449`, `redeem` `lib.rs:552` and `health`
-`lib.rs:621`); an oracle is an external dependency and its correctness is out
+(`check_price`, `lib.rs:627-632`; called from `withdraw` `lib.rs:303`, `mint`
+`lib.rs:327`, `liquidate` `lib.rs:448`, `redeem` `lib.rs:548` and `health`
+`lib.rs:620`); an oracle is an external dependency and its correctness is out
 of scope. The
 engine also performs no authentication: callers must enforce that only an
 owner can act on their vault. Both are deliberate, and both are boundaries an
@@ -123,13 +124,13 @@ encapsulation is randomized.
   The old loop applied each vault before evaluating the next one's fallible
   `mul_div`, so an overflow on a later vault returned `Err` with earlier vaults
   already debited and totals already moved. `redeem` is now plan-then-apply
-  (`lib.rs:543-617`; plan `567-593`, apply `595-612`): every fallible
+  (`lib.rs:548-616`; plan `567-593`, apply `595-616`): every fallible
   computation happens before any mutation.
 - **F3 (stable, high) - `redeem` burned debt the collateral could not cover.**
   It redeemed the full vault debt and only capped the collateral payout, so a
   redeemer could burn 6 DRIP for collateral worth 1. Each vault now contributes
-  at most what its collateral can pay for (`affordable`, `lib.rs:577-580`), and
-  vaults that can cover nothing are skipped (`lib.rs:581-587`). A quotient that overflows `u128` saturates,
+  at most what its collateral can pay for (`affordable`, `lib.rs:579-580`), and
+  vaults that can cover nothing are skipped (`lib.rs:581-583`). A quotient that overflows `u128` saturates,
   since it can then afford any `u128` debt.
 
 - **F4 (stable, design) - The stability pool's collateral had no exit path.**
@@ -176,7 +177,7 @@ No finding remains open; the external review itself is the remaining step.
   conservatively regardless: `None` always means the ratio is at least
   `u128::MAX`, never that a risky vault looks safe.
 - **N6** A crash can leave a vault with debt and no collateral
-  (liquidation remainder `lib.rs:509-517`, redemption apply `lib.rs:597-607`).
+  (liquidation remainder `lib.rs:509-517`, redemption apply `lib.rs:597-611`).
   The bad debt is not socialized or written off; it sits on the vault and in
   `total_debt`.
 - **N7** `repay` caps at the vault's debt and returns what was repaid
@@ -225,7 +226,8 @@ cargo test -p drypt-crypto -p drypt-stable --offline
 cargo clippy -p drypt-crypto -p drypt-stable --all-targets --offline --no-deps -- -D warnings
 ```
 
-Pin the audited sources (the workspace has no VCS):
+Pin the audited sources (run from the audited commit; the pin is authoritative
+because a commit cannot contain its own hash):
 
 ```sh
 shasum -a 256 Cargo.lock Cargo.toml crates/drypt-crypto/Cargo.toml \
