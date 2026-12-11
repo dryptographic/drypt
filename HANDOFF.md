@@ -45,6 +45,19 @@ the protocol underneath it.
 
 ## State
 
+- Session 18 (2026-12-11, loop 16/25): both remaining tasks are still
+  externally blocked (auditor, push), so the session re-verified the launch gate
+  at HEAD (`a6c9b11`) and re-read the in-scope audit code adversarially.
+  Verified: all 16 workspace test binaries pass (183 tests) plus the 2
+  mutation-fuzz tests, `clippy -D warnings` clean on `drypt-crypto` +
+  `drypt-stable`, portal typecheck green, and
+  `shasum -a 256 -c docs/audit-snapshot.sha256` 12/12 OK. The re-read found no
+  new issue; it recorded one honesty nuance as N1 in `docs/audit-scope.md`: the
+  payload-nonce RNG failure is returned, but KEM encapsulation still panics if
+  the OS RNG fails (the RustCrypto API takes an infallible RNG). No code
+  changed, so the snapshot pin is unchanged. Next product milestone if the
+  ledger is re-scoped: roadmap item 5 in `docs/product-spec.md` (multi-node
+  testnet, faucet, indexer).
 - Session 17 (2026-12-11, loop): the audit package had gone stale again and is
   now current at HEAD. `Cargo.lock` drifted after the asset-RPC commit
   (f7f9b2c added the `drypt-asset` dependency to `drypt-node`), so
@@ -239,9 +252,15 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 2/30 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: needs an outside auditor engaged; the package is c…
+/daloop continue the HANDOFF.md ledger in this repo — 2/30 tasks still open and both externally blocked: the external audit needs an outside auditor engaged (the package is current and verified at HEAD), and the push needs a git remote/credentials (none in this sandbox; the loop never pushes). No other ledger work is in reach; if the ledger is re-scoped, roadmap item 5 in `docs/product-spec.md` (multi-node testnet, faucet, indexer) is the next product milestone.
 
 ## Log
+
+### 2026-12-11T18:01:27Z — loop session 16 (verify)
+- closed by: done · tasks 28/30 done
+- verified at HEAD a6c9b11: 16 workspace test binaries (183 tests) + 2 fuzz tests pass, crypto/stable clippy -D warnings clean, portal typecheck green, audit snapshot 12/12 OK
+- adversarial re-read of drypt-stable and drypt-crypto: no new finding; N1 in docs/audit-scope.md now records that KEM encapsulation still panics on OS RNG failure
+- remaining tasks stay blocked: external audit needs an outside auditor; push needs a remote/credentials
 
 ### 2026-12-11T17:48:00.662Z — loop session 15 (write)
 - closed by: done · tasks 28/30 done
