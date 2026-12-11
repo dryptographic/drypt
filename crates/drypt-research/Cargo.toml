@@ -1,0 +1,11 @@
+[package]
+name = "drypt-research"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Research prototypes for drypt spikes - not production cryptography."
+
+[dependencies]
+drypt-crypto.workspace = true
+drypt-ledger.workspace = true

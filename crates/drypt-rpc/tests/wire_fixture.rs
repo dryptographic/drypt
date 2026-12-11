@@ -1,0 +1,101 @@
+//! Golden fixture for the portal's TypeScript mirror (`portal/src/wire.ts`).
+//!
+//! Renders every `Request` and `Response` variant to JSON and pins the result
+//! in `tests/fixtures/wire.json`. `portal/tests/wire.test.ts` reads the same
+//! file, so a contract change on either side fails a suite instead of drifting
+//! silently.
+//!
+//! Regenerate after an intentional contract change:
+//!
+//! ```sh
+//! DRYPT_UPDATE_WIRE_FIXTURES=1 cargo test -p drypt-rpc --test wire_fixture
+//! ```
+
+use std::fs;
+use std::path::PathBuf;
+
+use drypt_rpc::{NoteView, PROTOCOL_VERSION, Request, Response, RpcError, Status};
+use serde_json::json;
+
+fn fixture_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/wire.json")
+}
+
+/// The fixture document, rendered from the real types so it cannot be stale
+/// by construction - only the file on disk can be.
+fn render() -> String {
+    let requests = json!({
+        "status": serde_json::to_value(Request::Status).expect("request"),
+        "note": serde_json::to_value(Request::Note { commitment: "00ff".into() }).expect("request"),
+        "draft": serde_json::to_value(Request::Draft {
+            notes: vec!["11".repeat(32)],
+            nullifiers: vec!["22".repeat(32)],
+        })
+        .expect("request"),
+        "submit": serde_json::to_value(Request::Submit { block: "0102".into() }).expect("request"),
+    });
+    let status = Status {
+        protocol: PROTOCOL_VERSION.into(),
+        version: "0.0.1".into(),
+        height: 7,
+        notes: 12,
+        notes_root: "aa".repeat(32),
+        nullifier_root: "bb".repeat(32),
+        tip: "cc".repeat(32),
+    };
+    let responses = json!({
+        "status": serde_json::to_value(Response::Status(status)).expect("response"),
+        "note_none": serde_json::to_value(Response::Note(None)).expect("response"),
+        "note_some": serde_json::to_value(Response::Note(Some(NoteView {
+            commitment: "11".repeat(32),
+            index: 3,
+        })))
+        .expect("response"),
+        "drafted": serde_json::to_value(Response::Drafted {
+            block: "0102".into(),
+            height: 8,
+        })
+        .expect("response"),
+        "submitted": serde_json::to_value(Response::Submitted {
+            block_id: "22".repeat(32),
+        })
+        .expect("response"),
+        "error": serde_json::to_value(Response::Error(RpcError::new(
+            RpcError::UNKNOWN_NOTE,
+            "no such note",
+        )))
+        .expect("response"),
+    });
+    let document = json!({
+        "comment": "Rendered by crates/drypt-rpc/tests/wire_fixture.rs; regenerate with \
+                    DRYPT_UPDATE_WIRE_FIXTURES=1 cargo test -p drypt-rpc --test wire_fixture.",
+        "protocol": PROTOCOL_VERSION,
+        "requests": requests,
+        "responses": responses,
+    });
+    let mut rendered = serde_json::to_string_pretty(&document).expect("render");
+    rendered.push('\n');
+    rendered
+}
+
+#[test]
+fn portal_mirror_fixture_matches_the_contract() {
+    let path = fixture_path();
+    let rendered = render();
+    if std::env::var_os("DRYPT_UPDATE_WIRE_FIXTURES").is_some() {
+        fs::create_dir_all(path.parent().expect("fixture directory")).expect("create fixture dir");
+        fs::write(&path, &rendered).expect("write fixture");
+        return;
+    }
+    let pinned = fs::read_to_string(&path).unwrap_or_else(|error| {
+        panic!(
+            "cannot read {}: {error}\nregenerate with DRYPT_UPDATE_WIRE_FIXTURES=1 \
+             cargo test -p drypt-rpc --test wire_fixture",
+            path.display()
+        )
+    });
+    assert_eq!(
+        pinned, rendered,
+        "the drypt-rpc contract changed: regenerate the fixture, then update portal/src/wire.ts"
+    );
+}

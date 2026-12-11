@@ -1,0 +1,10 @@
+[package]
+name = "drypt-stable"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "USD-first stable unit engine for drypt"
+
+[dependencies]
+thiserror.workspace = true

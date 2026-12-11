@@ -1,0 +1,386 @@
+//! Block tree and fork choice.
+//!
+//! The sequencer is a block producer, but a producer still needs to know which
+//! chain it is producing on. [`Chain`] keeps every block it has seen in a
+//! parent-linked tree, validates each one against the ledger state of its
+//! parent before storing it, and elects one canonical tip: the highest chain,
+//! ties broken by the smaller block id. A block that wins elects a new tip and
+//! may abandon the old branch, which is a reorg.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use drypt_crypto::Blake3Hasher;
+use drypt_ledger::{Block, Ledger, LedgerError, Node};
+use thiserror::Error;
+
+/// A block identifier: the hash of its header.
+pub type BlockId = Node;
+
+/// Why a block could not be added to the tree.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum ChainError {
+    /// The parent is not in the tree (and is not the genesis tip).
+    #[error("unknown parent block")]
+    UnknownParent(BlockId),
+    /// The requested block is not in the tree.
+    #[error("unknown block")]
+    UnknownBlock(BlockId),
+    /// The header height does not follow its parent.
+    #[error("block height {found} does not follow {expected}")]
+    Height { expected: u64, found: u64 },
+    /// The block does not apply to its parent's ledger state.
+    #[error("block is invalid: {0}")]
+    Invalid(#[from] LedgerError),
+}
+
+/// What inserting a block did to the tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Insert {
+    /// The block was already known; nothing changed.
+    Known(BlockId),
+    /// The block joined a branch that is not the canonical tip.
+    Side(BlockId),
+    /// The block became the canonical tip. `reorg` is true when it did not
+    /// simply extend the previous tip.
+    Best { id: BlockId, reorg: bool },
+}
+
+/// The block tree with one canonical tip.
+#[derive(Clone, Debug)]
+pub struct Chain {
+    hasher: Blake3Hasher,
+    genesis: BlockId,
+    blocks: BTreeMap<BlockId, Block>,
+    children: BTreeMap<BlockId, BTreeSet<BlockId>>,
+    best: BlockId,
+    /// Ledger state at `best`, kept so extending the tip never replays history.
+    best_ledger: Ledger<Blake3Hasher>,
+}
+
+impl Default for Chain {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Chain {
+    /// A chain holding only the genesis tip.
+    pub fn new() -> Self {
+        let best_ledger = Ledger::new(Blake3Hasher);
+        let genesis = best_ledger.tip();
+        Self {
+            hasher: Blake3Hasher,
+            genesis,
+            blocks: BTreeMap::new(),
+            children: BTreeMap::new(),
+            best: genesis,
+            best_ledger,
+        }
+    }
+
+    pub fn hasher(&self) -> Blake3Hasher {
+        self.hasher
+    }
+
+    /// Identifier of the genesis tip.
+    pub fn genesis(&self) -> BlockId {
+        self.genesis
+    }
+
+    /// The canonical tip.
+    pub fn best(&self) -> BlockId {
+        self.best
+    }
+
+    /// Height of the canonical tip.
+    pub fn best_height(&self) -> u64 {
+        self.best_ledger.header().height
+    }
+
+    /// Ledger state at the canonical tip.
+    pub fn ledger(&self) -> &Ledger<Blake3Hasher> {
+        &self.best_ledger
+    }
+
+    /// Whether `id` is in the tree (the genesis tip always is).
+    pub fn contains(&self, id: &BlockId) -> bool {
+        *id == self.genesis || self.blocks.contains_key(id)
+    }
+
+    pub fn block(&self, id: &BlockId) -> Option<&Block> {
+        self.blocks.get(id)
+    }
+
+    /// Number of blocks above genesis.
+    pub fn len(&self) -> usize {
+        self.blocks.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.blocks.is_empty()
+    }
+
+    /// Children of a block, sorted.
+    pub fn children(&self, id: &BlockId) -> Option<&BTreeSet<BlockId>> {
+        self.children.get(id)
+    }
+
+    fn height(&self, id: &BlockId) -> Option<u64> {
+        if *id == self.genesis {
+            Some(0)
+        } else {
+            self.blocks.get(id).map(|block| block.header.height)
+        }
+    }
+
+    /// Canonical branch from genesis to the tip, oldest first.
+    pub fn canonical(&self) -> Vec<&Block> {
+        self.path(&self.best)
+            .expect("the tip is always in the tree")
+    }
+
+    /// Branch from genesis to `id`, oldest first.
+    pub fn path(&self, id: &BlockId) -> Option<Vec<&Block>> {
+        let mut path = Vec::new();
+        let mut cursor = *id;
+        while cursor != self.genesis {
+            let block = self.blocks.get(&cursor)?;
+            path.push(block);
+            cursor = block.header.prev;
+        }
+        path.reverse();
+        Some(path)
+    }
+
+    /// Replays the branch ending at `id` onto a fresh ledger.
+    pub fn ledger_at(&self, id: &BlockId) -> Result<Ledger<Blake3Hasher>, ChainError> {
+        if !self.contains(id) {
+            return Err(ChainError::UnknownBlock(*id));
+        }
+        let mut ledger = Ledger::new(self.hasher);
+        for block in self.path(id).expect("contains checked above") {
+            ledger.apply(block)?;
+        }
+        Ok(ledger)
+    }
+
+    /// Adds a block, validating it against its parent's state first.
+    ///
+    /// A block on a branch that is not the tip costs one replay of that
+    /// branch; extending the tip only applies the block to the cached ledger.
+    pub fn insert(&mut self, block: Block) -> Result<Insert, ChainError> {
+        let id = block.header.id(&self.hasher);
+        if self.blocks.contains_key(&id) {
+            return Ok(Insert::Known(id));
+        }
+        let parent = block.header.prev;
+        let parent_height = self
+            .height(&parent)
+            .ok_or(ChainError::UnknownParent(parent))?;
+        let expected = parent_height + 1;
+        if block.header.height != expected {
+            return Err(ChainError::Height {
+                expected,
+                found: block.header.height,
+            });
+        }
+
+        // Validate against the parent's state before the tree can adopt it.
+        let mut candidate = if parent == self.best {
+            self.best_ledger.clone()
+        } else {
+            self.ledger_at(&parent)?
+        };
+        candidate.apply(&block)?;
+
+        self.children.entry(parent).or_default().insert(id);
+        self.blocks.insert(id, block);
+
+        let old_best = self.best;
+        if self.is_better(&id, &old_best) {
+            self.best = id;
+            self.best_ledger = candidate;
+            Ok(Insert::Best {
+                id,
+                reorg: parent != old_best,
+            })
+        } else {
+            Ok(Insert::Side(id))
+        }
+    }
+
+    /// Higher height wins; at equal height the smaller id wins. The rule is
+    /// total, so every node elects the same tip from the same tree.
+    fn is_better(&self, candidate: &BlockId, current: &BlockId) -> bool {
+        let candidate_height = self.height(candidate).expect("candidate is in the tree");
+        let current_height = self.height(current).expect("current is in the tree");
+        match candidate_height.cmp(&current_height) {
+            std::cmp::Ordering::Greater => true,
+            std::cmp::Ordering::Less => false,
+            std::cmp::Ordering::Equal => candidate < current,
+        }
+    }
+}
+
+impl fmt::Display for Insert {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Known(id) => write!(f, "known {id:?}"),
+            Self::Side(id) => write!(f, "side {id:?}"),
+            Self::Best { id, reorg } => write!(f, "best {id:?} (reorg: {reorg})"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn extend(ledger: &Ledger<Blake3Hasher>, note: u8) -> (Block, Ledger<Blake3Hasher>) {
+        let block = ledger.draft(vec![[note; 32]], Vec::new()).expect("draft");
+        let mut next = ledger.clone();
+        next.apply(&block).expect("apply");
+        (block, next)
+    }
+
+    #[test]
+    fn genesis_is_the_initial_tip() {
+        let chain = Chain::new();
+        assert_eq!(chain.best(), chain.genesis());
+        assert_eq!(chain.best_height(), 0);
+        assert!(chain.is_empty());
+        assert!(chain.canonical().is_empty());
+        assert!(chain.contains(&chain.genesis()));
+    }
+
+    #[test]
+    fn extending_the_tip_is_not_a_reorg() {
+        let base = Ledger::new(Blake3Hasher);
+        let (block, _) = extend(&base, 1);
+        let id = block.header.id(&Blake3Hasher);
+        let mut chain = Chain::new();
+        assert_eq!(
+            chain.insert(block.clone()),
+            Ok(Insert::Best { id, reorg: false })
+        );
+        assert_eq!(chain.best_height(), 1);
+        assert_eq!(chain.canonical().len(), 1);
+        assert_eq!(chain.ledger().header().height, 1);
+        assert_eq!(chain.insert(block), Ok(Insert::Known(id)));
+    }
+
+    #[test]
+    fn the_taller_branch_wins_and_reorganises() {
+        let base = Ledger::new(Blake3Hasher);
+        let (a1, la1) = extend(&base, 1);
+        let (a2, _) = extend(&la1, 2);
+        let (b1, lb1) = extend(&base, 3);
+        let (b2, lb2) = extend(&lb1, 4);
+        let (b3, _) = extend(&lb2, 5);
+
+        let mut chain = Chain::new();
+        chain.insert(a1).unwrap();
+        chain.insert(a2).unwrap();
+        assert_eq!(chain.best_height(), 2);
+
+        // A shorter competing branch is kept but not elected.
+        assert!(matches!(chain.insert(b1), Ok(Insert::Side(_))));
+        assert_eq!(chain.best_height(), 2);
+
+        let b2_id = b2.header.id(&Blake3Hasher);
+        // Equal height: the tip may or may not change, but the height cannot.
+        chain.insert(b2).unwrap();
+        assert_eq!(chain.best_height(), 2);
+        let b3_id = b3.header.id(&Blake3Hasher);
+        assert!(matches!(
+            chain.insert(b3),
+            Ok(Insert::Best { id, .. }) if id == b3_id
+        ));
+        assert_eq!(chain.best(), b3_id);
+        assert_eq!(chain.best_height(), 3);
+        assert_eq!(chain.ledger().tip(), chain.ledger_at(&b3_id).unwrap().tip());
+        assert!(
+            chain
+                .path(&b3_id)
+                .unwrap()
+                .iter()
+                .any(|block| block.header.id(&Blake3Hasher) == b2_id),
+            "the canonical path runs through b2"
+        );
+        // The abandoned branch is still in the tree.
+        assert_eq!(chain.children(&chain.genesis()).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn equal_heights_break_ties_by_the_smaller_id() {
+        let base = Ledger::new(Blake3Hasher);
+        let (one, _) = extend(&base, 1);
+        let (two, _) = extend(&base, 2);
+        let one_id = one.header.id(&Blake3Hasher);
+        let two_id = two.header.id(&Blake3Hasher);
+        let winner = one_id.min(two_id);
+
+        let mut chain = Chain::new();
+        chain.insert(one).unwrap();
+        let outcome = chain.insert(two).unwrap();
+        match outcome {
+            Insert::Best { id, reorg } => {
+                assert_eq!(id, winner);
+                assert!(reorg, "a tie-break replaces the tip");
+            }
+            Insert::Side(id) => assert_ne!(id, winner),
+            Insert::Known(_) => panic!("distinct blocks"),
+        }
+        assert_eq!(chain.best(), winner);
+        assert_eq!(chain.best_height(), 1);
+    }
+
+    #[test]
+    fn unknown_parents_and_bad_heights_are_rejected() {
+        let base = Ledger::new(Blake3Hasher);
+        let (block, _) = extend(&base, 1);
+        let mut chain = Chain::new();
+
+        let mut orphan = block.clone();
+        orphan.header.prev = [9u8; 32];
+        assert_eq!(
+            chain.insert(orphan),
+            Err(ChainError::UnknownParent([9u8; 32]))
+        );
+
+        let mut tall = block;
+        tall.header.height = 7;
+        assert_eq!(
+            chain.insert(tall),
+            Err(ChainError::Height {
+                expected: 1,
+                found: 7
+            })
+        );
+        assert!(chain.is_empty());
+    }
+
+    #[test]
+    fn invalid_blocks_never_enter_the_tree() {
+        let base = Ledger::new(Blake3Hasher);
+        let (mut block, _) = extend(&base, 1);
+        block.header.notes_root = [0u8; 32];
+        let mut chain = Chain::new();
+        assert!(matches!(
+            chain.insert(block),
+            Err(ChainError::Invalid(LedgerError::NotesRoot { .. }))
+        ));
+        assert!(chain.is_empty());
+        assert_eq!(chain.best_height(), 0);
+    }
+
+    #[test]
+    fn ledger_at_unknown_blocks_is_an_error() {
+        let chain = Chain::new();
+        assert!(matches!(
+            chain.ledger_at(&[4u8; 32]),
+            Err(ChainError::UnknownBlock(id)) if id == [4u8; 32]
+        ));
+    }
+}

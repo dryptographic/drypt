@@ -1,0 +1,13 @@
+/target
+**/target
+node_modules
+dist
+.cargo-home
+.pnpm-home
+.rustup-home
+.wasm-sysroot
+portal/public/wasm
+.DS_Store
+*.log
+.env
+.env.*

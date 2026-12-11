@@ -1,0 +1,74 @@
+/**
+ * Bridge to the Drypt desktop shell (Tauri 2).
+ *
+ * The shell enables `withGlobalTauri`, so its commands are reachable without
+ * bundling the Tauri JS API. In a browser every call degrades to `null`/`false`
+ * and the portal keeps using the Vite proxy or `VITE_DRYPT_ENDPOINT`.
+ */
+
+type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
+
+type TauriGlobal = { core?: { invoke?: Invoke } };
+
+export type WindowPlacement = { x: number; y: number; width: number; height: number };
+
+export type DesktopSettings = {
+  node_endpoint: string;
+  window: WindowPlacement | null;
+};
+
+type Outcome<T> = { ok: true; value: T } | { ok: false };
+
+function bridge(): Invoke | null {
+  const tauri = (window as Window & { __TAURI__?: TauriGlobal }).__TAURI__;
+  const invoke = tauri?.core?.invoke;
+  return typeof invoke === "function" ? invoke : null;
+}
+
+/** Whether the portal is running inside the Drypt desktop shell. */
+export function isDesktop(): boolean {
+  return bridge() !== null;
+}
+
+async function invokeCommand<T>(
+  command: string,
+  args?: Record<string, unknown>,
+): Promise<Outcome<T>> {
+  const invoke = bridge();
+  if (!invoke) return { ok: false };
+  try {
+    return { ok: true, value: await invoke<T>(command, args) };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/** The shell's persisted settings, or `null` outside the desktop app. */
+export async function desktopSettings(): Promise<DesktopSettings | null> {
+  const outcome = await invokeCommand<DesktopSettings>("settings_get");
+  return outcome.ok ? outcome.value : null;
+}
+
+/** Points the shell at another node; returns the stored settings on success. */
+export async function setNodeEndpoint(endpoint: string): Promise<DesktopSettings | null> {
+  const outcome = await invokeCommand<DesktopSettings>("settings_set_node_endpoint", {
+    endpoint,
+  });
+  return outcome.ok ? outcome.value : null;
+}
+
+/** A secret from the OS keychain, or `null` when absent (or on the web). */
+export async function getSecret(name: string): Promise<string | null> {
+  const outcome = await invokeCommand<string | null>("secret_get", { name });
+  return outcome.ok ? outcome.value : null;
+}
+
+/** Stores a secret in the OS keychain. Returns whether it was written. */
+export async function setSecret(name: string, secret: string): Promise<boolean> {
+  return (await invokeCommand<null>("secret_set", { name, secret })).ok;
+}
+
+/** Removes a secret from the OS keychain. Returns whether it is gone. */
+export async function deleteSecret(name: string): Promise<boolean> {
+  return (await invokeCommand<null>("secret_delete", { name })).ok;
+}

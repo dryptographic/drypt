@@ -1,0 +1,17 @@
+[package]
+name = "drypt-consensus"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The drypt devnet sequencer: a FIFO mempool and deterministic block production."
+
+[dependencies]
+drypt-crypto.workspace = true
+drypt-ledger.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+drypt-node.workspace = true
+drypt-rpc.workspace = true
+hex.workspace = true

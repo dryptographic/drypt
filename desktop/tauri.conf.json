@@ -1,0 +1,16 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Drypt",
+  "version": "0.0.1",
+  "identifier": "org.drypt.desktop",
+  "build": {
+    "devUrl": "http://localhost:5173",
+    "frontendDist": "../portal/dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{ "title": "Drypt", "width": 1280, "height": 800, "minWidth": 960, "minHeight": 640 }],
+    "security": { "csp": null }
+  },
+  "bundle": { "active": true, "targets": ["app"], "icon": ["icons/icon.png"] }
+}

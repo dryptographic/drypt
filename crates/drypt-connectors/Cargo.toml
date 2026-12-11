@@ -1,0 +1,15 @@
+[package]
+name = "drypt-connectors"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Connector attestation ABI for drypt"
+
+[features]
+# drypt-side verifier for the thaypley connector (docs/thaypley-connector.md).
+thaypley = []
+
+[dependencies]
+drypt-crypto = { workspace = true }
+thiserror = { workspace = true }

@@ -1,0 +1,740 @@
+//! drypt-ledger: the append-only commitment ledger.
+//!
+//! The ledger is hash-agnostic on purpose. [`NodeHasher`] supplies every
+//! cryptographic hash, so the same state machine runs under today's parameters
+//! and under a future post-quantum parameter set without a rewrite (see
+//! `docs/adr/0001-primitives.md`).
+//!
+//! State is a Merkle Mountain Range of note commitments plus a nullifier set.
+//! Blocks are validated transactionally: a block either advances the ledger
+//! completely or leaves it untouched.
+
+#![forbid(unsafe_code)]
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+/// A 32-byte hash output.
+pub type Node = [u8; 32];
+
+/// The hash interface the ledger depends on.
+///
+/// Implementations live in `drypt-crypto`; tests in this crate use a
+/// deliberately non-cryptographic mixer so the data structure is exercised on
+/// its own.
+pub trait NodeHasher {
+    /// Root of the empty tree.
+    fn empty(&self) -> Node;
+    /// Hash a leaf payload.
+    fn leaf(&self, payload: &[u8]) -> Node;
+    /// Hash two child nodes.
+    fn inner(&self, left: &Node, right: &Node) -> Node;
+    /// Bind a folded peak list to the tree size.
+    fn peak_bag(&self, size: u64, peaks: &Node) -> Node;
+}
+
+/// Heights of the peaks of an MMR holding `size` leaves, as stored: the set
+/// bits of `size`, most significant first.
+pub fn peak_heights(size: u64) -> Vec<u32> {
+    let mut out = Vec::new();
+    for bit in (0..64u32).rev() {
+        if size & (1u64 << bit) != 0 {
+            out.push(bit);
+        }
+    }
+    out
+}
+
+/// One mountain: a perfect binary Merkle tree stored level by level.
+/// `levels[0]` are leaves; the last level holds the root.
+type Peak = Vec<Vec<Node>>;
+
+/// Append-only Merkle Mountain Range.
+#[derive(Clone, Debug, Default)]
+pub struct Mmr {
+    peaks: Vec<Peak>,
+    size: u64,
+}
+
+impl Mmr {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Number of leaves.
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
+    /// Append a leaf payload and return its leaf index.
+    pub fn append<H: NodeHasher>(&mut self, hasher: &H, payload: &[u8]) -> u64 {
+        let leaf = hasher.leaf(payload);
+        self.peaks.push(vec![vec![leaf]]);
+        while self.peaks.len() >= 2 {
+            let n = self.peaks.len();
+            if self.peaks[n - 2].len() != self.peaks[n - 1].len() {
+                break;
+            }
+            let right = self.peaks.pop().expect("checked len");
+            let left = self.peaks.pop().expect("checked len");
+            let mut leaves = left[0].clone();
+            leaves.extend_from_slice(&right[0]);
+            let mut levels = vec![leaves];
+            while levels.last().expect("non-empty").len() > 1 {
+                let prev = levels.last().expect("non-empty");
+                let next: Vec<Node> = prev
+                    .chunks_exact(2)
+                    .map(|pair| hasher.inner(&pair[0], &pair[1]))
+                    .collect();
+                levels.push(next);
+            }
+            self.peaks.push(levels);
+        }
+        self.size += 1;
+        self.size - 1
+    }
+
+    /// Current root, binding every peak and the tree size.
+    pub fn root<H: NodeHasher>(&self, hasher: &H) -> Node {
+        let Some(last) = self.peaks.last() else {
+            return hasher.empty();
+        };
+        let mut acc = last.last().expect("non-empty")[0];
+        for peak in self.peaks.iter().rev().skip(1) {
+            let p = peak.last().expect("non-empty")[0];
+            acc = hasher.inner(&p, &acc);
+        }
+        hasher.peak_bag(self.size, &acc)
+    }
+
+    /// Inclusion proof for a leaf, if it exists.
+    pub fn prove(&self, leaf_index: u64) -> Option<MmrProof> {
+        if leaf_index >= self.size {
+            return None;
+        }
+        let mut start = 0u64;
+        let mut pos = 0usize;
+        for (i, peak) in self.peaks.iter().enumerate() {
+            let n = peak[0].len() as u64;
+            if leaf_index < start + n {
+                pos = i;
+                break;
+            }
+            start += n;
+        }
+        let local = leaf_index - start;
+        let peak = &self.peaks[pos];
+        let mut siblings = Vec::with_capacity(peak.len() - 1);
+        let mut idx = local as usize;
+        for level in &peak[..peak.len() - 1] {
+            siblings.push(level[idx ^ 1]);
+            idx >>= 1;
+        }
+        Some(MmrProof {
+            size: self.size,
+            leaf_index,
+            siblings,
+            peaks: self
+                .peaks
+                .iter()
+                .map(|p| p.last().expect("non-empty")[0])
+                .collect(),
+        })
+    }
+}
+
+/// A self-contained MMR inclusion proof.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MmrProof {
+    /// Tree size the proof was produced against.
+    pub size: u64,
+    /// Index of the proven leaf.
+    pub leaf_index: u64,
+    /// Sibling hashes from the leaf level upwards.
+    pub siblings: Vec<Node>,
+    /// All peak roots in stored order, the proven peak included.
+    pub peaks: Vec<Node>,
+}
+
+/// Verify that `proof` shows `payload` is in the tree with root `root`.
+pub fn verify<H: NodeHasher>(hasher: &H, root: Node, payload: &[u8], proof: &MmrProof) -> bool {
+    if proof.size == 0 || proof.leaf_index >= proof.size {
+        return false;
+    }
+    let heights = peak_heights(proof.size);
+    if heights.len() != proof.peaks.len() {
+        return false;
+    }
+    let mut start = 0u64;
+    let mut found = None;
+    for (i, &height) in heights.iter().enumerate() {
+        let n = 1u64 << height;
+        if proof.leaf_index < start + n {
+            found = Some((i, start, height));
+            break;
+        }
+        start += n;
+    }
+    let Some((pos, start, height)) = found else {
+        return false;
+    };
+    if proof.siblings.len() != height as usize {
+        return false;
+    }
+    let mut idx = proof.leaf_index - start;
+    let mut cur = hasher.leaf(payload);
+    for sibling in &proof.siblings {
+        cur = if idx & 1 == 0 {
+            hasher.inner(&cur, sibling)
+        } else {
+            hasher.inner(sibling, &cur)
+        };
+        idx >>= 1;
+    }
+    if proof.peaks[pos] != cur {
+        return false;
+    }
+    let mut acc = *proof.peaks.last().expect("non-empty checked");
+    for peak in proof.peaks.iter().rev().skip(1) {
+        acc = hasher.inner(peak, &acc);
+    }
+    hasher.peak_bag(proof.size, &acc) == root
+}
+
+/// Block header: the ledger's entire public state commitment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Header {
+    pub height: u64,
+    pub prev: Node,
+    pub notes_root: Node,
+    pub nullifier_root: Node,
+}
+
+impl Header {
+    fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(8 + 32 * 3);
+        out.extend_from_slice(&self.height.to_le_bytes());
+        out.extend_from_slice(&self.prev);
+        out.extend_from_slice(&self.notes_root);
+        out.extend_from_slice(&self.nullifier_root);
+        out
+    }
+
+    /// Block identifier.
+    pub fn id<H: NodeHasher>(&self, hasher: &H) -> Node {
+        hasher.leaf(&self.encode())
+    }
+}
+
+/// A block: a header plus the notes and nullifiers it introduces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Block {
+    pub header: Header,
+    pub notes: Vec<Node>,
+    pub nullifiers: Vec<Node>,
+}
+
+/// Why a byte slice is not a canonical block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CodecError {
+    /// The input ended before the block did.
+    Truncated,
+    /// The input continued after the block ended.
+    TrailingData,
+}
+
+impl fmt::Display for CodecError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Truncated => write!(f, "block encoding ended early"),
+            Self::TrailingData => write!(f, "block encoding has trailing bytes"),
+        }
+    }
+}
+
+impl std::error::Error for CodecError {}
+
+struct Cursor<'a> {
+    raw: &'a [u8],
+    offset: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn new(raw: &'a [u8]) -> Self {
+        Self { raw, offset: 0 }
+    }
+
+    fn take(&mut self, n: usize) -> Result<&'a [u8], CodecError> {
+        let end = self.offset.checked_add(n).ok_or(CodecError::Truncated)?;
+        let slice = self
+            .raw
+            .get(self.offset..end)
+            .ok_or(CodecError::Truncated)?;
+        self.offset = end;
+        Ok(slice)
+    }
+
+    fn u32(&mut self) -> Result<u32, CodecError> {
+        let bytes = self.take(4)?;
+        let mut out = [0u8; 4];
+        out.copy_from_slice(bytes);
+        Ok(u32::from_le_bytes(out))
+    }
+
+    fn u64(&mut self) -> Result<u64, CodecError> {
+        let bytes = self.take(8)?;
+        let mut out = [0u8; 8];
+        out.copy_from_slice(bytes);
+        Ok(u64::from_le_bytes(out))
+    }
+
+    fn node(&mut self) -> Result<Node, CodecError> {
+        let bytes = self.take(32)?;
+        let mut out = [0u8; 32];
+        out.copy_from_slice(bytes);
+        Ok(out)
+    }
+
+    fn nodes(&mut self) -> Result<Vec<Node>, CodecError> {
+        let count = self.u32()? as usize;
+        // Hostile input must not drive a huge allocation: grow as needed.
+        let mut out = Vec::with_capacity(count.min(1024));
+        for _ in 0..count {
+            out.push(self.node()?);
+        }
+        Ok(out)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.offset == self.raw.len()
+    }
+}
+
+impl Block {
+    /// Canonical wire encoding: header, then length-prefixed notes and
+    /// nullifiers.
+    #[allow(clippy::expect_used)] // 4 billion entries cannot fit in memory.
+    pub fn encode(&self) -> Vec<u8> {
+        let notes: u32 = self.notes.len().try_into().expect("note count fits u32");
+        let nullifiers: u32 = self
+            .nullifiers
+            .len()
+            .try_into()
+            .expect("nullifier count fits u32");
+        let mut out =
+            Vec::with_capacity(8 + 32 * 3 + 8 + 32 * (self.notes.len() + self.nullifiers.len()));
+        out.extend_from_slice(&self.header.encode());
+        out.extend_from_slice(&notes.to_le_bytes());
+        for note in &self.notes {
+            out.extend_from_slice(note);
+        }
+        out.extend_from_slice(&nullifiers.to_le_bytes());
+        for nullifier in &self.nullifiers {
+            out.extend_from_slice(nullifier);
+        }
+        out
+    }
+
+    /// Decode the canonical wire encoding, rejecting anything non-canonical.
+    pub fn decode(raw: &[u8]) -> Result<Self, CodecError> {
+        let mut cursor = Cursor::new(raw);
+        let height = cursor.u64()?;
+        let prev = cursor.node()?;
+        let notes_root = cursor.node()?;
+        let nullifier_root = cursor.node()?;
+        let notes = cursor.nodes()?;
+        let nullifiers = cursor.nodes()?;
+        if !cursor.is_empty() {
+            return Err(CodecError::TrailingData);
+        }
+        Ok(Self {
+            header: Header {
+                height,
+                prev,
+                notes_root,
+                nullifier_root,
+            },
+            notes,
+            nullifiers,
+        })
+    }
+}
+
+#[cfg(test)]
+mod codec_tests {
+    use super::*;
+
+    fn sample() -> Block {
+        Block {
+            header: Header {
+                height: 7,
+                prev: [1u8; 32],
+                notes_root: [2u8; 32],
+                nullifier_root: [3u8; 32],
+            },
+            notes: vec![[4u8; 32], [5u8; 32]],
+            nullifiers: vec![[6u8; 32]],
+        }
+    }
+
+    #[test]
+    fn block_codec_round_trips() {
+        let block = sample();
+        assert_eq!(Block::decode(&block.encode()).expect("decode"), block);
+    }
+
+    #[test]
+    fn empty_block_round_trips() {
+        let block = Block {
+            header: Header {
+                height: 0,
+                prev: [0u8; 32],
+                notes_root: [0u8; 32],
+                nullifier_root: [0u8; 32],
+            },
+            notes: Vec::new(),
+            nullifiers: Vec::new(),
+        };
+        assert_eq!(Block::decode(&block.encode()).expect("decode"), block);
+    }
+
+    #[test]
+    fn block_codec_rejects_truncated_and_trailing_input() {
+        let raw = sample().encode();
+        for cut in 0..raw.len() {
+            assert_eq!(Block::decode(&raw[..cut]), Err(CodecError::Truncated));
+        }
+        let mut longer = raw;
+        longer.push(0);
+        assert_eq!(Block::decode(&longer), Err(CodecError::TrailingData));
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LedgerError {
+    Height { expected: u64, found: u64 },
+    Prev { expected: Node, found: Node },
+    DoubleSpend(Node),
+    NotesRoot { expected: Node, found: Node },
+    NullifierRoot { expected: Node, found: Node },
+}
+
+impl fmt::Display for LedgerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Height { expected, found } => {
+                write!(f, "block height {found} does not follow {expected}")
+            }
+            Self::Prev { expected, found } => {
+                write!(
+                    f,
+                    "prev hash {} does not match tip {}",
+                    hex32(found),
+                    hex32(expected)
+                )
+            }
+            Self::DoubleSpend(n) => write!(f, "nullifier {} already spent", hex32(n)),
+            Self::NotesRoot { expected, found } => {
+                write!(
+                    f,
+                    "notes root {} does not match {}",
+                    hex32(found),
+                    hex32(expected)
+                )
+            }
+            Self::NullifierRoot { expected, found } => {
+                write!(
+                    f,
+                    "nullifier root {} does not match {}",
+                    hex32(found),
+                    hex32(expected)
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for LedgerError {}
+
+fn hex32(node: &Node) -> String {
+    node.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn fold_nullifiers<H: NodeHasher>(hasher: &H, spent: &BTreeSet<Node>) -> Node {
+    let mut acc = hasher.empty();
+    for n in spent {
+        acc = hasher.inner(&acc, n);
+    }
+    acc
+}
+
+/// The chain state machine.
+#[derive(Clone, Debug)]
+pub struct Ledger<H: NodeHasher> {
+    hasher: H,
+    mmr: Mmr,
+    spent: BTreeSet<Node>,
+    header: Header,
+}
+
+impl<H: NodeHasher> Ledger<H> {
+    /// Fresh chain at height 0 with empty state.
+    pub fn new(hasher: H) -> Self {
+        let header = Header {
+            height: 0,
+            prev: hasher.empty(),
+            notes_root: hasher.empty(),
+            nullifier_root: hasher.empty(),
+        };
+        Self {
+            hasher,
+            mmr: Mmr::new(),
+            spent: BTreeSet::new(),
+            header,
+        }
+    }
+
+    pub fn hasher(&self) -> &H {
+        &self.hasher
+    }
+
+    pub fn header(&self) -> &Header {
+        &self.header
+    }
+
+    /// Identifier of the current tip.
+    pub fn tip(&self) -> Node {
+        self.header.id(&self.hasher)
+    }
+
+    pub fn notes_root(&self) -> Node {
+        self.mmr.root(&self.hasher)
+    }
+
+    pub fn nullifier_root(&self) -> Node {
+        fold_nullifiers(&self.hasher, &self.spent)
+    }
+
+    pub fn note_count(&self) -> u64 {
+        self.mmr.size()
+    }
+
+    pub fn is_spent(&self, nullifier: &Node) -> bool {
+        self.spent.contains(nullifier)
+    }
+
+    /// Inclusion proof for the note commitment at `index`.
+    pub fn prove_note(&self, index: u64) -> Option<MmrProof> {
+        self.mmr.prove(index)
+    }
+
+    /// Build the next block for the given notes and nullifiers.
+    pub fn draft(&self, notes: Vec<Node>, nullifiers: Vec<Node>) -> Result<Block, LedgerError> {
+        let mut mmr = self.mmr.clone();
+        let mut spent = self.spent.clone();
+        for n in &nullifiers {
+            if !spent.insert(*n) {
+                return Err(LedgerError::DoubleSpend(*n));
+            }
+        }
+        for c in &notes {
+            mmr.append(&self.hasher, c);
+        }
+        Ok(Block {
+            header: Header {
+                height: self.header.height + 1,
+                prev: self.tip(),
+                notes_root: mmr.root(&self.hasher),
+                nullifier_root: fold_nullifiers(&self.hasher, &spent),
+            },
+            notes,
+            nullifiers,
+        })
+    }
+
+    /// Validate and apply a block.
+    pub fn apply(&mut self, block: &Block) -> Result<(), LedgerError> {
+        let expected = self.header.height + 1;
+        if block.header.height != expected {
+            return Err(LedgerError::Height {
+                expected,
+                found: block.header.height,
+            });
+        }
+        let tip = self.tip();
+        if block.header.prev != tip {
+            return Err(LedgerError::Prev {
+                expected: tip,
+                found: block.header.prev,
+            });
+        }
+        let mut mmr = self.mmr.clone();
+        let mut spent = self.spent.clone();
+        for n in &block.nullifiers {
+            if !spent.insert(*n) {
+                return Err(LedgerError::DoubleSpend(*n));
+            }
+        }
+        for c in &block.notes {
+            mmr.append(&self.hasher, c);
+        }
+        let notes_root = mmr.root(&self.hasher);
+        if block.header.notes_root != notes_root {
+            return Err(LedgerError::NotesRoot {
+                expected: notes_root,
+                found: block.header.notes_root,
+            });
+        }
+        let nullifier_root = fold_nullifiers(&self.hasher, &spent);
+        if block.header.nullifier_root != nullifier_root {
+            return Err(LedgerError::NullifierRoot {
+                expected: nullifier_root,
+                found: block.header.nullifier_root,
+            });
+        }
+        self.mmr = mmr;
+        self.spent = spent;
+        self.header = block.header.clone();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Non-cryptographic mixer. Structure tests only.
+    #[derive(Clone, Debug, Default)]
+    struct TestHasher;
+
+    fn mix(domain: &[u8], parts: &[&[u8]]) -> Node {
+        let mut state: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in domain.iter().chain(parts.iter().flat_map(|p| p.iter())) {
+            state ^= u64::from(*byte);
+            state = state.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        let mut out = [0u8; 32];
+        for chunk in out.chunks_mut(8) {
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^= z >> 31;
+            chunk.copy_from_slice(&z.to_le_bytes());
+        }
+        out
+    }
+
+    impl NodeHasher for TestHasher {
+        fn empty(&self) -> Node {
+            [0u8; 32]
+        }
+        fn leaf(&self, payload: &[u8]) -> Node {
+            mix(b"leaf", &[payload])
+        }
+        fn inner(&self, left: &Node, right: &Node) -> Node {
+            mix(b"node", &[left, right])
+        }
+        fn peak_bag(&self, size: u64, peaks: &Node) -> Node {
+            mix(b"bag", &[&size.to_le_bytes(), peaks])
+        }
+    }
+
+    #[test]
+    fn peak_heights_match_set_bits() {
+        assert_eq!(peak_heights(0), Vec::<u32>::new());
+        assert_eq!(peak_heights(1), vec![0]);
+        assert_eq!(peak_heights(3), vec![1, 0]);
+        assert_eq!(peak_heights(5), vec![2, 0]);
+        assert_eq!(peak_heights(37), vec![5, 2, 0]);
+    }
+
+    #[test]
+    fn every_leaf_proves_for_many_sizes() {
+        let hasher = TestHasher;
+        for size in 1..=37u64 {
+            let mut mmr = Mmr::new();
+            for i in 0..size {
+                mmr.append(&hasher, &i.to_le_bytes());
+            }
+            let root = mmr.root(&hasher);
+            for i in 0..size {
+                let proof = mmr.prove(i).expect("leaf exists");
+                assert!(
+                    verify(&hasher, root, &i.to_le_bytes(), &proof),
+                    "size {size} leaf {i}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn proof_rejects_wrong_payload_and_root() {
+        let hasher = TestHasher;
+        let mut mmr = Mmr::new();
+        for i in 0..9u64 {
+            mmr.append(&hasher, &i.to_le_bytes());
+        }
+        let root = mmr.root(&hasher);
+        let proof = mmr.prove(4).expect("leaf exists");
+        assert!(!verify(&hasher, root, &99u64.to_le_bytes(), &proof));
+        assert!(!verify(&hasher, [7u8; 32], &4u64.to_le_bytes(), &proof));
+    }
+
+    #[test]
+    fn root_changes_on_append() {
+        let hasher = TestHasher;
+        let mut mmr = Mmr::new();
+        let empty = mmr.root(&hasher);
+        mmr.append(&hasher, b"a");
+        let one = mmr.root(&hasher);
+        mmr.append(&hasher, b"b");
+        let two = mmr.root(&hasher);
+        assert_ne!(empty, one);
+        assert_ne!(one, two);
+    }
+
+    #[test]
+    fn blocks_advance_and_reject_tampering() {
+        let hasher = TestHasher;
+        let mut ledger = Ledger::new(hasher);
+        let block = ledger
+            .draft(vec![[1u8; 32], [2u8; 32]], vec![[9u8; 32]])
+            .expect("valid draft");
+        ledger.apply(&block).expect("valid block");
+        assert_eq!(ledger.note_count(), 2);
+        assert!(ledger.is_spent(&[9u8; 32]));
+
+        let err = ledger
+            .draft(vec![[3u8; 32]], vec![[9u8; 32]])
+            .expect_err("double spend");
+        assert_eq!(err, LedgerError::DoubleSpend([9u8; 32]));
+
+        let mut bad = ledger.draft(vec![[4u8; 32]], vec![]).expect("valid draft");
+        bad.header.notes_root = [0u8; 32];
+        assert!(matches!(
+            ledger.apply(&bad),
+            Err(LedgerError::NotesRoot { .. })
+        ));
+
+        let mut wrong = ledger.draft(vec![], vec![]).expect("valid draft");
+        wrong.header.height = 99;
+        assert!(matches!(
+            ledger.apply(&wrong),
+            Err(LedgerError::Height { .. })
+        ));
+    }
+
+    #[test]
+    fn rejected_block_leaves_state_untouched() {
+        let hasher = TestHasher;
+        let mut ledger = Ledger::new(hasher);
+        let before_tip = ledger.tip();
+        let before_count = ledger.note_count();
+        let mut block = ledger.draft(vec![[1u8; 32]], vec![]).expect("valid draft");
+        block.header.prev = [0u8; 32];
+        assert!(ledger.apply(&block).is_err());
+        assert_eq!(ledger.tip(), before_tip);
+        assert_eq!(ledger.note_count(), before_count);
+    }
+}

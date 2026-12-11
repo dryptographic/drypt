@@ -1,0 +1,12 @@
+[package]
+name = "drypt-wallet"
+description = "drypt wallet: client-side keys, note discovery and spend construction."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+drypt-crypto.workspace = true
+drypt-note.workspace = true
+zeroize.workspace = true

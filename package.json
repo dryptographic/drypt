@@ -1,0 +1,11 @@
+{
+  "name": "drypt",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm -C portal dev",
+    "build": "pnpm -C portal build",
+    "preview": "pnpm -C portal preview",
+    "typecheck": "pnpm -C portal typecheck",
+    "dist": "cargo build --release --bin drypt && cargo build --release --manifest-path desktop/Cargo.toml && ./desktop/bundle-macos.sh"
+  }
+}

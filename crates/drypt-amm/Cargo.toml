@@ -1,0 +1,11 @@
+[package]
+name = "drypt-amm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Private constant-product exchange for drypt"
+
+[dependencies]
+drypt-stable = { workspace = true }
+thiserror = { workspace = true }

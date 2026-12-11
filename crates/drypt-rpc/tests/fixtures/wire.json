@@ -1,0 +1,71 @@
+{
+  "comment": "Rendered by crates/drypt-rpc/tests/wire_fixture.rs; regenerate with DRYPT_UPDATE_WIRE_FIXTURES=1 cargo test -p drypt-rpc --test wire_fixture.",
+  "protocol": "drypt/0",
+  "requests": {
+    "draft": {
+      "method": "draft",
+      "params": {
+        "notes": [
+          "1111111111111111111111111111111111111111111111111111111111111111"
+        ],
+        "nullifiers": [
+          "2222222222222222222222222222222222222222222222222222222222222222"
+        ]
+      }
+    },
+    "note": {
+      "method": "note",
+      "params": {
+        "commitment": "00ff"
+      }
+    },
+    "status": {
+      "method": "status"
+    },
+    "submit": {
+      "method": "submit",
+      "params": {
+        "block": "0102"
+      }
+    }
+  },
+  "responses": {
+    "drafted": {
+      "drafted": {
+        "block": "0102",
+        "height": 8
+      }
+    },
+    "error": {
+      "error": {
+        "code": -32001,
+        "message": "no such note"
+      }
+    },
+    "note_none": {
+      "note": null
+    },
+    "note_some": {
+      "note": {
+        "commitment": "1111111111111111111111111111111111111111111111111111111111111111",
+        "index": 3
+      }
+    },
+    "status": {
+      "status": {
+        "height": 7,
+        "notes": 12,
+        "notes_root": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "nullifier_root": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "protocol": "drypt/0",
+        "tip": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "version": "0.0.1"
+      }
+    },
+    "submitted": {
+      "submitted": {
+        "block_id": "2222222222222222222222222222222222222222222222222222222222222222"
+      }
+    }
+  }
+}

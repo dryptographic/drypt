@@ -1,0 +1,89 @@
+# AGENT.md
+
+Orientation for agents and humans working in this repository.
+
+## Repository layout
+
+- `crates/` - the Rust workspace: crypto, note, ledger, rpc, node, stable, amm,
+  connectors, agent, consensus, wasm, research prototypes, and the `drypt` CLI.
+- `portal/` - the Vite + TypeScript web portal (wallet, vault, trade, cloud).
+- `docs/` - integration notes, e.g. `docs/thaypley-connector.md`.
+
+## Rust workspace
+
+Requires Rust 1.87+ (edition 2024).
+
+    cargo test --workspace                  # the whole suite
+    cargo run -p drypt-cli -- demo          # narrated protocol walkthrough
+    cargo run -p drypt-cli -- serve         # node contract on http://127.0.0.1:8787
+    cargo run -p drypt-cli -- serve --data-dir ./node-data  # ... with a durable chain
+    cargo run --release -p drypt-cli -- bench  # primitive sizes and timings
+
+## Portal (pnpm)
+
+The app lives in `portal/` and is a member of the pnpm workspace declared in
+`pnpm-workspace.yaml` at the repository root. Start a node first with
+`drypt serve`, then from `portal/`:
+
+    pnpm install        # once
+    pnpm dev            # Vite on :5173, proxying /rpc /vault /health to :8787
+    pnpm build          # tsc typecheck + production build into dist/
+    pnpm preview        # serve the built app
+    pnpm typecheck      # tsc --noEmit only
+    pnpm test           # node's built-in runner over portal/tests
+
+On macOS, `pnpm dist` from the repository root builds both release binaries
+(root `drypt` and `desktop/drypt-desktop`) and packages them into
+`dist/Drypt.dmg` via `desktop/bundle-macos.sh`.
+
+`pnpm wasm` builds `drypt-wasm` for wasm32 and generates the glue in
+`portal/public/wasm/` (needs `rustup target add wasm32-unknown-unknown` and
+`cargo install wasm-bindgen-cli --version 0.2.130`). The portal loads it lazily:
+with `VITE_DRYPT_TRANSPORT=wasm` the `/rpc` calls run in the page and the vault
+sandbox keeps using HTTP; without the bundle it falls back to HTTP. The same
+bundle carries `WasmWallet`, which the Wallet screen uses to derive keys from a
+phrase and spend notes in the page - the portal's Spend card needs it even when
+the node transport is HTTP.
+
+`pnpm dev` is the intended workflow: the dev server proxies the three HTTP
+surfaces to `drypt serve`. A built or previewed app has no proxy, so point it at
+the node at build time (the server answers CORS):
+
+    VITE_DRYPT_ENDPOINT=http://127.0.0.1:8787 pnpm build
+
+If pnpm cannot read its global config or store (restricted sandboxes), redirect
+HOME into the workspace:
+
+    HOME=$PWD/.pnpm-home pnpm install
+
+## The wire contract
+
+- `crates/drypt-rpc` is the single JSON contract; `portal/src/wire.ts` is its
+  typed mirror (types, request builders, strict decoders) and `portal/src/rpc.ts`
+  is the transport. Requests are tagged by `method` (`status`, `note`, `draft`,
+  `submit`). `draft` assembles the next block from notes and nullifiers without
+  applying it, so a wallet that knows its nullifier never reimplements the MMR.
+- `POST /rpc` serves that contract. `GET /health` is liveness.
+- `POST /vault` is the portal's stable-unit sandbox (open, deposit, mint,
+  stability, unstake, claim, liquidate, redeem, reset, status). It runs the
+  real `drypt-stable` engine and is deliberately separate from `drypt-rpc`.
+- `POST /amm` is the portal's pool sandbox (add, remove, swap, reset, status)
+  over the real `drypt-amm` constant-product pool. `portal/src/sandbox.ts`
+  strictly decodes both sandbox shapes (their golden shapes are covered by
+  `portal/tests/sandbox.test.ts`).
+- The contract fixture lives at `crates/drypt-rpc/tests/fixtures/wire.json`: the
+  Rust test renders it from the real types and `portal/tests/wire.test.ts`
+  decodes it. After an intentional contract change run
+  `DRYPT_UPDATE_WIRE_FIXTURES=1 cargo test -p drypt-rpc --test wire_fixture`,
+  then update `portal/src/wire.ts`.
+
+## Notes
+
+- `drypt serve --data-dir PATH` persists the served state: `blocks.log`
+  (the chain) and `sandbox.jsonl` (vault/pool actions) are replayed at boot.
+  Without it everything lives in memory.
+- `drypt-wasm` bindings are gated to `wasm32`. The portal prefers the HTTP
+  node by default and can run the node in the page with
+  `VITE_DRYPT_TRANSPORT=wasm` once `pnpm wasm` has produced the bundle.
+- The sequencer in `drypt-consensus` is the devnet block producer: FIFO mempool,
+  deterministic ordering, invalid entries dropped and reported.

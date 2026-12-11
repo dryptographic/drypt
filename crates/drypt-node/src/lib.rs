@@ -1,0 +1,519 @@
+//! drypt-node: the JSON-RPC node over the drypt ledger.
+//!
+//! One handler serves every surface (Tauri shell and web portal) through the
+//! contract in `drypt-rpc`. Blocks arrive hex-encoded, decode canonically, and
+//! apply transactionally: a rejected block changes nothing.
+
+#![forbid(unsafe_code)]
+
+use std::{collections::BTreeMap, path::Path};
+
+use drypt_crypto::Blake3Hasher;
+use drypt_ledger::{Block, Ledger, LedgerError};
+use drypt_rpc::{
+    NoteView, PROTOCOL_VERSION, Request, Response, RpcError, Status, decode_request,
+    encode_response,
+};
+
+mod store;
+use store::BlockLog;
+pub use store::{BLOCKS_FILE, StoreError};
+
+/// Parses one 32-byte hex node, naming the field in the error.
+fn node(raw: &str, what: &str) -> Result<[u8; 32], RpcError> {
+    let bytes = hex::decode(raw)
+        .map_err(|_| RpcError::new(RpcError::PARSE_ERROR, format!("{what} is not hex")))?;
+    <[u8; 32]>::try_from(bytes.as_slice())
+        .map_err(|_| RpcError::new(RpcError::PARSE_ERROR, format!("{what} must be 32 bytes")))
+}
+
+/// A running node: chain state plus the commitment index clients query.
+#[derive(Clone, Debug)]
+pub struct Node {
+    ledger: Ledger<Blake3Hasher>,
+    commitments: BTreeMap<[u8; 32], u64>,
+    /// The durable block log, when this node was opened on a data directory.
+    store: Option<BlockLog>,
+}
+
+impl Default for Node {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Node {
+    /// Fresh in-memory node at genesis.
+    pub fn new() -> Self {
+        Self {
+            ledger: Ledger::new(Blake3Hasher),
+            commitments: BTreeMap::new(),
+            store: None,
+        }
+    }
+
+    /// Opens (or creates) the node stored in `dir` and replays its chain.
+    ///
+    /// Every block in the log is re-applied through the same path a submitted
+    /// block takes, so the commitment index is rebuilt exactly. A stored block
+    /// that no longer applies means the log and this build disagree - that is
+    /// reported as corruption, never skipped.
+    pub fn open(dir: impl AsRef<Path>) -> Result<Self, StoreError> {
+        let (blocks, log) = BlockLog::open(dir.as_ref())?;
+        let path = log.path().to_path_buf();
+        let mut node = Self {
+            ledger: Ledger::new(Blake3Hasher),
+            commitments: BTreeMap::new(),
+            store: Some(log),
+        };
+        for (index, block) in blocks.iter().enumerate() {
+            if let Err(error) = node.apply(block) {
+                return Err(StoreError::Corrupt {
+                    path,
+                    line: index as u64 + 1,
+                    reason: error.to_string(),
+                });
+            }
+        }
+        Ok(node)
+    }
+
+    /// Applies one block and indexes its notes: the single mutation point.
+    fn apply(&mut self, block: &Block) -> Result<(), LedgerError> {
+        let first = self.ledger.note_count();
+        self.ledger.apply(block)?;
+        self.index_notes(block, first);
+        Ok(())
+    }
+
+    /// Records where a just-applied block's notes landed in the chain.
+    fn index_notes(&mut self, block: &Block, first: u64) {
+        for (offset, note) in block.notes.iter().enumerate() {
+            self.commitments
+                .entry(*note)
+                .or_insert(first + offset as u64);
+        }
+    }
+
+    /// The chain state.
+    pub fn ledger(&self) -> &Ledger<Blake3Hasher> {
+        &self.ledger
+    }
+
+    /// Serve one request.
+    pub fn handle(&mut self, request: Request) -> Response {
+        match request {
+            Request::Status => Response::Status(self.status()),
+            Request::Note { commitment } => self.note(&commitment),
+            Request::Draft { notes, nullifiers } => self.draft(&notes, &nullifiers),
+            Request::Submit { block } => self.submit(&block),
+        }
+    }
+
+    /// Serves one JSON request and returns one JSON response.
+    ///
+    /// The single string-in, string-out facade every surface shares: the
+    /// wasm bindings, the HTTP server and the Tauri commands. Malformed JSON
+    /// becomes a structured parse error rather than a panic.
+    pub fn handle_json(&mut self, request: &str) -> String {
+        let response = match decode_request(request) {
+            Ok(request) => self.handle(request),
+            Err(error) => Response::Error(RpcError::new(RpcError::PARSE_ERROR, error.to_string())),
+        };
+        encode_response(&response).unwrap_or_else(|_| {
+            String::from(r#"{"error":{"code":-32603,"message":"serialization failure"}}"#)
+        })
+    }
+
+    fn status(&self) -> Status {
+        Status {
+            protocol: PROTOCOL_VERSION.into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            height: self.ledger.header().height,
+            notes: self.ledger.note_count(),
+            notes_root: hex::encode(self.ledger.notes_root()),
+            nullifier_root: hex::encode(self.ledger.nullifier_root()),
+            tip: hex::encode(self.ledger.tip()),
+        }
+    }
+
+    fn note(&self, commitment: &str) -> Response {
+        let node = match node(commitment, "commitment") {
+            Ok(node) => node,
+            Err(error) => return Response::Error(error),
+        };
+        Response::Note(self.commitments.get(&node).map(|&index| NoteView {
+            commitment: hex::encode(node),
+            index,
+        }))
+    }
+
+    /// Assembles the next block without applying it. The header is computed
+    /// from the current tip, so a client never reimplements the MMR.
+    fn draft(&self, notes: &[String], nullifiers: &[String]) -> Response {
+        let mut parsed_notes = Vec::with_capacity(notes.len());
+        for (index, raw) in notes.iter().enumerate() {
+            match node(raw, &format!("note {index}")) {
+                Ok(node) => parsed_notes.push(node),
+                Err(error) => return Response::Error(error),
+            }
+        }
+        let mut parsed_nullifiers = Vec::with_capacity(nullifiers.len());
+        for (index, raw) in nullifiers.iter().enumerate() {
+            match node(raw, &format!("nullifier {index}")) {
+                Ok(node) => parsed_nullifiers.push(node),
+                Err(error) => return Response::Error(error),
+            }
+        }
+        match self.ledger.draft(parsed_notes, parsed_nullifiers) {
+            Ok(block) => Response::Drafted {
+                height: block.header.height,
+                block: hex::encode(block.encode()),
+            },
+            Err(error) => {
+                Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error.to_string()))
+            }
+        }
+    }
+
+    fn submit(&mut self, encoded: &str) -> Response {
+        let Ok(raw) = hex::decode(encoded) else {
+            return Response::Error(RpcError::new(RpcError::PARSE_ERROR, "block is not hex"));
+        };
+        let block = match Block::decode(&raw) {
+            Ok(block) => block,
+            Err(err) => {
+                return Response::Error(RpcError::new(RpcError::PARSE_ERROR, err.to_string()));
+            }
+        };
+        let block_id = hex::encode(block.header.id(&Blake3Hasher));
+        // Validate on a copy and persist before committing: memory can never
+        // run ahead of the log, so a restart cannot lose an acknowledged block.
+        let first = self.ledger.note_count();
+        let mut ledger = self.ledger.clone();
+        if let Err(error) = ledger.apply(&block) {
+            return Response::Error(RpcError::new(
+                RpcError::BLOCK_REJECTED,
+                error.to_string(),
+            ));
+        }
+        if let Some(log) = &mut self.store {
+            if let Err(error) = log.append(&block) {
+                return Response::Error(RpcError::new(RpcError::INTERNAL, error.to_string()));
+            }
+        }
+        self.ledger = ledger;
+        self.index_notes(&block, first);
+        Response::Submitted { block_id }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn draft(
+        ledger: &Ledger<Blake3Hasher>,
+        notes: Vec<[u8; 32]>,
+        nullifiers: Vec<[u8; 32]>,
+    ) -> String {
+        hex::encode(ledger.draft(notes, nullifiers).expect("draft").encode())
+    }
+
+    fn status(node: &mut Node) -> Status {
+        match node.handle(Request::Status) {
+            Response::Status(status) => status,
+            other => panic!("expected status, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn fresh_node_reports_genesis() {
+        let mut node = Node::new();
+        let status = status(&mut node);
+        assert_eq!(status.protocol, PROTOCOL_VERSION);
+        assert_eq!(status.height, 0);
+        assert_eq!(status.notes, 0);
+        assert_eq!(status.tip, hex::encode(node.ledger().tip()));
+    }
+
+    #[test]
+    fn submitted_block_advances_the_chain_and_index() {
+        let mut node = Node::new();
+        let side = Ledger::new(Blake3Hasher);
+        let note = [7u8; 32];
+        let raw = draft(&side, vec![note], Vec::new());
+        match node.handle(Request::Submit { block: raw }) {
+            Response::Submitted { block_id } => assert_eq!(block_id.len(), 64),
+            other => panic!("expected submission, got {other:?}"),
+        }
+        let status = status(&mut node);
+        assert_eq!(status.height, 1);
+        assert_eq!(status.notes, 1);
+        assert_eq!(status.notes_root, hex::encode(node.ledger().notes_root()));
+        match node.handle(Request::Note {
+            commitment: hex::encode(note),
+        }) {
+            Response::Note(Some(view)) => {
+                assert_eq!(view.index, 0);
+                assert_eq!(view.commitment, hex::encode(note));
+            }
+            other => panic!("expected note, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn replay_is_rejected_and_state_unchanged() {
+        let mut node = Node::new();
+        let side = Ledger::new(Blake3Hasher);
+        let raw = draft(&side, vec![[1u8; 32]], Vec::new());
+        let _ = node.handle(Request::Submit { block: raw.clone() });
+        match node.handle(Request::Submit { block: raw }) {
+            Response::Error(err) => assert_eq!(err.code, RpcError::BLOCK_REJECTED),
+            other => panic!("expected rejection, got {other:?}"),
+        }
+        assert_eq!(status(&mut node).height, 1);
+    }
+
+    #[test]
+    fn malformed_input_is_a_parse_error() {
+        let mut node = Node::new();
+        match node.handle(Request::Submit { block: "zz".into() }) {
+            Response::Error(err) => assert_eq!(err.code, RpcError::PARSE_ERROR),
+            other => panic!("expected parse error, got {other:?}"),
+        }
+        match node.handle(Request::Note {
+            commitment: "abc".into(),
+        }) {
+            Response::Error(err) => assert_eq!(err.code, RpcError::PARSE_ERROR),
+            other => panic!("expected parse error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn json_facade_speaks_the_contract() {
+        let mut node = Node::new();
+        assert!(
+            node.handle_json(r#"{"method":"status"}"#)
+                .contains("\"protocol\":\"drypt/0\"")
+        );
+        assert!(node.handle_json("{").contains("-32700"));
+    }
+
+    #[test]
+    fn unknown_note_is_none() {
+        let mut node = Node::new();
+        assert_eq!(
+            node.handle(Request::Note {
+                commitment: hex::encode([9u8; 32]),
+            }),
+            Response::Note(None)
+        );
+    }
+
+    #[test]
+    fn draft_is_the_block_the_ledger_would_build_and_submits() {
+        let mut node = Node::new();
+        let note = [7u8; 32];
+        let nullifier = [8u8; 32];
+        let raw = match node.handle(Request::Draft {
+            notes: vec![hex::encode(note)],
+            nullifiers: vec![hex::encode(nullifier)],
+        }) {
+            Response::Drafted { block, height } => {
+                assert_eq!(height, 1);
+                block
+            }
+            other => panic!("expected draft, got {other:?}"),
+        };
+        let expected = hex::encode(
+            Ledger::new(Blake3Hasher)
+                .draft(vec![note], vec![nullifier])
+                .expect("draft")
+                .encode(),
+        );
+        assert_eq!(raw, expected);
+
+        match node.handle(Request::Submit { block: raw }) {
+            Response::Submitted { block_id } => assert_eq!(block_id.len(), 64),
+            other => panic!("expected submission, got {other:?}"),
+        }
+        let status = status(&mut node);
+        assert_eq!(status.height, 1);
+        assert_eq!(status.notes, 1);
+
+        // The nullifier is spent now, so drafting it again is refused.
+        match node.handle(Request::Draft {
+            notes: Vec::new(),
+            nullifiers: vec![hex::encode(nullifier)],
+        }) {
+            Response::Error(err) => assert_eq!(err.code, RpcError::BLOCK_REJECTED),
+            other => panic!("expected rejection, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn draft_rejects_malformed_nodes() {
+        let mut node = Node::new();
+        for (notes, nullifiers) in [
+            (vec!["zz".to_owned()], Vec::new()),
+            (Vec::new(), vec!["00".to_owned()]),
+        ] {
+            match node.handle(Request::Draft { notes, nullifiers }) {
+                Response::Error(err) => assert_eq!(err.code, RpcError::PARSE_ERROR),
+                other => panic!("expected parse error, got {other:?}"),
+            }
+        }
+    }
+
+    /// A fresh data directory per test (tests run in parallel).
+    fn data_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("drypt-node-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn a_durable_node_reopens_with_its_chain_and_index() {
+        let dir = data_dir("reopen");
+        let note_a = [11u8; 32];
+        let note_b = [12u8; 32];
+        {
+            let mut node = Node::open(&dir).expect("open");
+            let side = Ledger::new(Blake3Hasher);
+            let first = draft(&side, vec![note_a], Vec::new());
+            assert!(matches!(
+                node.handle(Request::Submit { block: first }),
+                Response::Submitted { .. }
+            ));
+            let second = draft(node.ledger(), vec![note_b], Vec::new());
+            assert!(matches!(
+                node.handle(Request::Submit { block: second }),
+                Response::Submitted { .. }
+            ));
+        }
+        {
+            let mut node = Node::open(&dir).expect("reopen");
+            let status = status(&mut node);
+            assert_eq!(status.height, 2);
+            assert_eq!(status.notes, 2);
+            assert_eq!(status.tip, hex::encode(node.ledger().tip()));
+            // The commitment index is rebuilt from the log, not just the MMR.
+            match node.handle(Request::Note {
+                commitment: hex::encode(note_b),
+            }) {
+                Response::Note(Some(view)) => assert_eq!(view.index, 1),
+                other => panic!("expected note, got {other:?}"),
+            }
+            // A reopened log keeps appending after its last block.
+            let next = draft(node.ledger(), vec![[13u8; 32]], Vec::new());
+            assert!(matches!(
+                node.handle(Request::Submit { block: next }),
+                Response::Submitted { .. }
+            ));
+        }
+        assert_eq!(Node::open(&dir).expect("third open").ledger().header().height, 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_torn_tail_is_dropped_and_the_log_keeps_working() {
+        use std::io::Write;
+
+        let dir = data_dir("torn");
+        {
+            let mut node = Node::open(&dir).expect("open");
+            let side = Ledger::new(Blake3Hasher);
+            let raw = draft(&side, vec![[21u8; 32]], Vec::new());
+            let _ = node.handle(Request::Submit { block: raw });
+        }
+        let path = dir.join(BLOCKS_FILE);
+        let good_len = std::fs::metadata(&path).expect("metadata").len();
+        // A crash mid-append leaves a partial line with no newline.
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .expect("open log")
+            .write_all(b"deadbeef")
+            .expect("torn write");
+        {
+            let mut node = Node::open(&dir).expect("reopen");
+            assert_eq!(status(&mut node).height, 1);
+            assert_eq!(
+                std::fs::metadata(&path).expect("metadata").len(),
+                good_len,
+                "the torn tail is truncated"
+            );
+            let next = draft(node.ledger(), vec![[22u8; 32]], Vec::new());
+            assert!(matches!(
+                node.handle(Request::Submit { block: next }),
+                Response::Submitted { .. }
+            ));
+        }
+        assert_eq!(Node::open(&dir).expect("third open").ledger().header().height, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_corrupt_middle_line_is_reported_not_skipped() {
+        let dir = data_dir("corrupt");
+        {
+            let mut node = Node::open(&dir).expect("open");
+            let side = Ledger::new(Blake3Hasher);
+            let first = draft(&side, vec![[31u8; 32]], Vec::new());
+            let _ = node.handle(Request::Submit { block: first });
+            let second = draft(node.ledger(), vec![[32u8; 32]], Vec::new());
+            let _ = node.handle(Request::Submit { block: second });
+        }
+        let path = dir.join(BLOCKS_FILE);
+        let text = std::fs::read_to_string(&path).expect("read");
+        let mut lines: Vec<&str> = text.lines().collect();
+        lines[0] = "not hex at all";
+        std::fs::write(&path, lines.join("\n") + "\n").expect("write");
+        match Node::open(&dir) {
+            Err(StoreError::Corrupt { line, .. }) => assert_eq!(line, 1),
+            other => panic!("expected corruption, got {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_rejected_block_is_never_persisted() {
+        let dir = data_dir("rejected");
+        {
+            let mut node = Node::open(&dir).expect("open");
+            let side = Ledger::new(Blake3Hasher);
+            let raw = draft(&side, vec![[41u8; 32]], Vec::new());
+            let _ = node.handle(Request::Submit { block: raw.clone() });
+            match node.handle(Request::Submit { block: raw }) {
+                Response::Error(err) => assert_eq!(err.code, RpcError::BLOCK_REJECTED),
+                other => panic!("expected rejection, got {other:?}"),
+            }
+        }
+        assert_eq!(Node::open(&dir).expect("reopen").ledger().header().height, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stored_block_that_no_longer_applies_is_corruption() {
+        let dir = data_dir("replay");
+        // Well-formed but on a foreign chain: it decodes, then fails to apply.
+        let side = Ledger::new(Blake3Hasher);
+        let mut tampered = side.draft(vec![[51u8; 32]], Vec::new()).expect("draft");
+        tampered.header.prev = [9u8; 32];
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(
+            dir.join(BLOCKS_FILE),
+            format!("{}\n", hex::encode(tampered.encode())),
+        )
+        .expect("write");
+        match Node::open(&dir) {
+            Err(StoreError::Corrupt { line, reason, .. }) => {
+                assert_eq!(line, 1);
+                assert!(reason.contains("prev"), "{reason}");
+            }
+            other => panic!("expected replay corruption, got {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

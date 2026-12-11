@@ -1,0 +1,27 @@
+[package]
+name = "drypt-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The drypt command line: a narrated walkthrough of the protocol."
+
+[[bin]]
+name = "drypt"
+path = "src/main.rs"
+
+[dependencies]
+drypt-agent = { path = "../drypt-agent" }
+drypt-amm = { path = "../drypt-amm" }
+drypt-connectors = { path = "../drypt-connectors", features = ["thaypley"] }
+drypt-consensus = { path = "../drypt-consensus" }
+drypt-crypto.workspace = true
+drypt-ledger.workspace = true
+drypt-node.workspace = true
+drypt-note.workspace = true
+drypt-rpc.workspace = true
+drypt-stable.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+hex.workspace = true

@@ -1,0 +1,117 @@
+/**
+ * Transport for the drypt-rpc contract (crates/drypt-rpc) plus the vault and
+ * pool sandboxes served by `drypt serve`.
+ *
+ * The contract itself - types, request builders, strict decoders - lives in
+ * `wire.ts`, which is the half pinned to the Rust fixture. This file only
+ * chooses where a request runs (HTTP or the in-page wasm node) and unwraps the
+ * answer.
+ */
+
+import { decodeAmmState, decodeVaultState } from "./sandbox";
+import type { AmmAction, AmmState, VaultAction, VaultState } from "./sandbox";
+import { handleWasm } from "./wasm";
+import { decodeResponse, draftRequest, noteRequest, statusRequest, submitRequest } from "./wire";
+import type { NoteView, RpcError, Status } from "./wire";
+
+export type { NoteView, RpcError, Status } from "./wire";
+export type { AmmAction, AmmState, VaultAction, VaultState } from "./sandbox";
+
+let endpoint: string = import.meta.env.VITE_DRYPT_ENDPOINT ?? "";
+
+let transport: "http" | "wasm" = "http";
+
+/**
+ * Selects where `/rpc` requests run: the HTTP node (default) or the in-page
+ * wasm node. The vault sandbox always stays on HTTP because it is served by
+ * `drypt serve`, not by the node contract.
+ */
+export function setTransport(next: "http" | "wasm"): void {
+  transport = next;
+}
+
+/**
+ * Overrides the node base URL. The desktop shell calls this with the endpoint
+ * it has stored; the web build keeps the Vite proxy or build-time default.
+ */
+export function setEndpoint(base: string): void {
+  endpoint = base.replace(/\/+$/, "");
+}
+
+async function post(path: string, body: unknown): Promise<unknown> {
+  if (transport === "wasm" && path === "/rpc") {
+    const answer = handleWasm(JSON.stringify(body));
+    if (answer !== null) {
+      try {
+        return JSON.parse(answer) as unknown;
+      } catch {
+        throw new Error("Wasm node sent a malformed response.");
+      }
+    }
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${endpoint}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("Node unreachable — start it with `drypt serve`.");
+  }
+  if (!response.ok) throw new Error(`Node answered ${response.status}.`);
+  try {
+    return (await response.json()) as unknown;
+  } catch {
+    throw new Error("Node sent a malformed response.");
+  }
+}
+
+function failed(envelope: { error: RpcError }): Error {
+  return new Error(envelope.error.message);
+}
+
+export async function fetchStatus(): Promise<Status> {
+  const response = decodeResponse(await post("/rpc", statusRequest()));
+  if ("error" in response) throw failed(response);
+  if (!("status" in response)) throw new Error("Unexpected response to status.");
+  return response.status;
+}
+
+export async function fetchNote(commitment: string): Promise<NoteView | null> {
+  const response = decodeResponse(await post("/rpc", noteRequest(commitment)));
+  if ("error" in response) throw failed(response);
+  if (!("note" in response)) throw new Error("Unexpected response to note.");
+  return response.note;
+}
+
+/**
+ * Asks the node for the next block over some notes and nullifiers without
+ * applying it: the node owns the MMR, the wallet owns the nullifier.
+ */
+export async function draftBlock(
+  notes: string[],
+  nullifiers: string[],
+): Promise<{ block: string; height: number }> {
+  const response = decodeResponse(await post("/rpc", draftRequest(notes, nullifiers)));
+  if ("error" in response) throw failed(response);
+  if (!("drafted" in response)) throw new Error("Unexpected response to draft.");
+  return response.drafted;
+}
+
+export async function submitBlock(block: string): Promise<string> {
+  const response = decodeResponse(await post("/rpc", submitRequest(block)));
+  if ("error" in response) throw failed(response);
+  if (!("submitted" in response)) throw new Error("Unexpected response to submit.");
+  return response.submitted.block_id;
+}
+
+/** The vault sandbox is served by `drypt serve`, so its shape is not drypt-rpc. */
+export async function vault(action: VaultAction): Promise<VaultState> {
+  return decodeVaultState(await post("/vault", action));
+}
+
+/** The pool sandbox is served by `drypt serve`, so its shape is not drypt-rpc. */
+export async function amm(action: AmmAction): Promise<AmmState> {
+  return decodeAmmState(await post("/amm", action));
+}

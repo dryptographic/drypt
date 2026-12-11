@@ -1,0 +1,30 @@
+[package]
+name = "drypt-wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Wasm facade over the drypt node and wallet"
+
+[lib]
+# `cdylib` is the wasm artifact the portal loads; `rlib` keeps the facade
+# host-testable.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+drypt-crypto = { workspace = true }
+drypt-node = { workspace = true }
+drypt-note = { workspace = true }
+drypt-rpc = { workspace = true }
+drypt-wallet = { workspace = true }
+hex = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"
+# Feature-unification bridges. drypt-crypto's dependency tree pulls getrandom
+# twice (0.4 directly, 0.2 through chacha20poly1305's rand_core); neither
+# compiles for wasm32-unknown-unknown without its JS backend. Enabling the
+# features here (wasm32 only) keeps host builds on the OS RNG.
+getrandom = { workspace = true, features = ["wasm_js"] }
+getrandom-02 = { package = "getrandom", version = "0.2", features = ["js"] }

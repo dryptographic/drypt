@@ -1,0 +1,327 @@
+//! Wasm-facing facade over the drypt node and wallet.
+//!
+//! The portal and the Tauri shell speak one JSON contract (`drypt-rpc`);
+//! this crate exposes it as a single string-in, string-out entry point so
+//! the browser wallet and the desktop app run identical logic. The wallet
+//! facade keeps keys in the page: the node only ever sees commitments and
+//! nullifiers. The bindings are gated to `wasm32`; both facades are
+//! host-testable.
+
+#![forbid(unsafe_code)]
+
+use drypt_crypto::NotePlaintext;
+use drypt_node::Node;
+use drypt_note::{Address, Envelope, Node as NoteNode};
+use drypt_wallet::Wallet;
+use serde_json::{Value, json};
+
+/// A node handle suitable for embedding in a webview.
+#[derive(Debug)]
+pub struct DryptNode {
+    node: Node,
+}
+
+impl Default for DryptNode {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DryptNode {
+    pub fn new() -> Self {
+        Self { node: Node::new() }
+    }
+
+    /// Handles one JSON request and returns one JSON response.
+    pub fn handle(&mut self, request: &str) -> String {
+        self.node.handle_json(request)
+    }
+}
+
+/// A wallet handle: keys derived from a phrase, never leaving this process.
+pub struct DryptWallet {
+    wallet: Wallet,
+}
+
+impl DryptWallet {
+    /// Expands `phrase` into the wallet's view and spend keys.
+    pub fn new(phrase: &str) -> Self {
+        Self {
+            wallet: Wallet::from_phrase(phrase),
+        }
+    }
+
+    /// The public address, as `{"view_pk":hex,"spend_pk":hex}`.
+    pub fn address(&self) -> String {
+        let address = self.wallet.address();
+        json!({
+            "view_pk": hex::encode(address.view_pk),
+            "spend_pk": hex::encode(address.spend_pk),
+        })
+        .to_string()
+    }
+
+    /// Opens a sealed note and derives its spend.
+    ///
+    /// Request: `{"envelope":{"view_ct":hex,"spend_ct":hex,"counter":n},
+    /// "payload":hex}`. Answer: `{"note":{"amount":n,"rho":hex,
+    /// "policy":hex,"commitment":hex,"nullifier":hex,"owner":hex}}` or
+    /// `{"error":message}`.
+    pub fn open_note(&self, request: &str) -> String {
+        match self.open_note_inner(request) {
+            Ok(answer) => answer,
+            Err(error) => json!({ "error": error }).to_string(),
+        }
+    }
+
+    fn open_note_inner(&self, request: &str) -> Result<String, String> {
+        let request: Value = serde_json::from_str(request).map_err(|error| error.to_string())?;
+        let sealed = sealed_note(&request)?;
+        let spend = self
+            .wallet
+            .spend(&sealed)
+            .map_err(|error| error.to_string())?;
+        Ok(json!({
+            "note": {
+                "amount": spend.note.amount.to_string(),
+                "rho": hex::encode(spend.note.rho),
+                "policy": hex::encode(spend.note.policy),
+                "owner": hex::encode(spend.note.owner),
+                "commitment": hex::encode(spend.commitment),
+                "nullifier": hex::encode(spend.nullifier),
+            }
+        })
+        .to_string())
+    }
+
+    /// Seals an output note to a recipient address.
+    ///
+    /// Request: `{"address":{"view_pk":hex,"spend_pk":hex},"counter":n,
+    /// "amount":"n","rho":hex,"policy":hex}`. Answer:
+    /// `{"output":{"envelope":{...},"payload":hex,"commitment":hex}}` or
+    /// `{"error":message}`.
+    pub fn seal_note(&self, request: &str) -> String {
+        match self.seal_note_inner(request) {
+            Ok(answer) => answer,
+            Err(error) => json!({ "error": error }).to_string(),
+        }
+    }
+
+    fn seal_note_inner(&self, request: &str) -> Result<String, String> {
+        let request: Value = serde_json::from_str(request).map_err(|error| error.to_string())?;
+        let address = Address {
+            view_pk: bytes(&request["address"]["view_pk"], "address.view_pk")?,
+            spend_pk: bytes(&request["address"]["spend_pk"], "address.spend_pk")?,
+        };
+        let counter = request["counter"]
+            .as_u64()
+            .ok_or_else(|| "counter must be an unsigned integer".to_owned())?;
+        let amount = request["amount"]
+            .as_str()
+            .ok_or_else(|| "amount must be a decimal string".to_owned())?
+            .parse::<u64>()
+            .map_err(|_| "amount must be a u64 decimal string".to_owned())?;
+        let plaintext = NotePlaintext {
+            amount,
+            rho: node(&request["rho"], "rho")?,
+            policy: node(&request["policy"], "policy")?,
+        };
+        let (sealed, note) = self
+            .wallet
+            .seal_output(&address, counter, &plaintext)
+            .map_err(|error| error.to_string())?;
+        Ok(json!({
+            "output": {
+                "envelope": envelope_json(&sealed.envelope),
+                "payload": hex::encode(&sealed.payload),
+                "commitment": hex::encode(note.commitment(&drypt_crypto::Blake3Hasher)),
+            }
+        })
+        .to_string())
+    }
+}
+
+impl core::fmt::Debug for DryptWallet {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("DryptWallet").finish_non_exhaustive()
+    }
+}
+
+fn envelope_json(envelope: &Envelope) -> Value {
+    json!({
+        "view_ct": hex::encode(&envelope.view_ct),
+        "spend_ct": hex::encode(&envelope.spend_ct),
+        "counter": envelope.counter,
+    })
+}
+
+fn sealed_note(request: &Value) -> Result<drypt_crypto::SealedNote, String> {
+    Ok(drypt_crypto::SealedNote {
+        envelope: Envelope {
+            view_ct: bytes(&request["envelope"]["view_ct"], "envelope.view_ct")?,
+            spend_ct: bytes(&request["envelope"]["spend_ct"], "envelope.spend_ct")?,
+            counter: request["envelope"]["counter"]
+                .as_u64()
+                .ok_or_else(|| "envelope.counter must be an unsigned integer".to_owned())?,
+        },
+        payload: bytes(&request["payload"], "payload")?,
+    })
+}
+
+fn bytes(value: &Value, path: &str) -> Result<Vec<u8>, String> {
+    let raw = value
+        .as_str()
+        .ok_or_else(|| format!("{path} must be a hex string"))?;
+    hex::decode(raw).map_err(|_| format!("{path} is not hex"))
+}
+
+fn node(value: &Value, path: &str) -> Result<NoteNode, String> {
+    let raw = bytes(value, path)?;
+    <[u8; 32]>::try_from(raw.as_slice()).map_err(|_| format!("{path} must be 32 bytes"))
+}
+
+#[cfg(target_arch = "wasm32")]
+mod wasm {
+    use super::{DryptNode, DryptWallet};
+    use wasm_bindgen::prelude::*;
+
+    /// The object the portal and the Tauri webview instantiate.
+    #[wasm_bindgen]
+    pub struct WasmNode {
+        inner: DryptNode,
+    }
+
+    #[wasm_bindgen]
+    impl WasmNode {
+        #[wasm_bindgen(constructor)]
+        pub fn new() -> Self {
+            Self {
+                inner: DryptNode::new(),
+            }
+        }
+
+        /// Handles one JSON request and returns one JSON response.
+        pub fn handle(&mut self, request: &str) -> String {
+            self.inner.handle(request)
+        }
+    }
+
+    /// The wallet the portal's Wallet screen instantiates from a phrase.
+    #[wasm_bindgen]
+    pub struct WasmWallet {
+        inner: DryptWallet,
+    }
+
+    #[wasm_bindgen]
+    impl WasmWallet {
+        #[wasm_bindgen(constructor)]
+        pub fn new(phrase: &str) -> Self {
+            Self {
+                inner: DryptWallet::new(phrase),
+            }
+        }
+
+        pub fn address(&self) -> String {
+            self.inner.address()
+        }
+
+        pub fn open_note(&self, request: &str) -> String {
+            self.inner.open_note(request)
+        }
+
+        pub fn seal_note(&self, request: &str) -> String {
+            self.inner.seal_note(request)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_speaks_the_contract() {
+        let mut node = DryptNode::new();
+        let response = node.handle(r#"{"method":"status"}"#);
+        assert!(response.contains("\"protocol\":\"drypt/0\""), "{response}");
+        assert!(response.contains("\"height\":0"), "{response}");
+    }
+
+    #[test]
+    fn unknown_note_is_null_not_an_error() {
+        let mut node = DryptNode::new();
+        assert_eq!(
+            node.handle(
+                r#"{"method":"note","params":{"commitment":"0000000000000000000000000000000000000000000000000000000000000000"}}"#
+            ),
+            r#"{"note":null}"#
+        );
+    }
+
+    #[test]
+    fn malformed_json_is_a_structured_parse_error() {
+        let mut node = DryptNode::new();
+        let response = node.handle("{");
+        assert!(response.contains("\"error\""), "{response}");
+        assert!(response.contains("-32700"), "{response}");
+    }
+
+    #[test]
+    fn malformed_block_hex_is_rejected() {
+        let mut node = DryptNode::new();
+        let response = node.handle(r#"{"method":"submit","params":{"block":"zz"}}"#);
+        assert!(response.contains("\"error\""), "{response}");
+    }
+
+    #[test]
+    fn a_wallet_seals_and_reopens_its_own_note() {
+        let wallet = DryptWallet::new("facade test");
+        let address: Value = serde_json::from_str(&wallet.address()).expect("address");
+        let request = json!({
+            "address": address,
+            "counter": 1,
+            "amount": "1000",
+            "rho": hex::encode([4u8; 32]),
+            "policy": hex::encode([0u8; 32]),
+        })
+        .to_string();
+        let sealed: Value = serde_json::from_str(&wallet.seal_note(&request)).expect("seal");
+        assert!(sealed.get("error").is_none(), "{sealed}");
+
+        let open = json!({
+            "envelope": sealed["output"]["envelope"],
+            "payload": sealed["output"]["payload"],
+        })
+        .to_string();
+        let opened: Value = serde_json::from_str(&wallet.open_note(&open)).expect("open");
+        assert_eq!(opened["note"]["amount"], "1000");
+        assert_eq!(opened["note"]["commitment"], sealed["output"]["commitment"]);
+        assert_eq!(opened["note"]["rho"], hex::encode([4u8; 32]));
+
+        // A different wallet cannot open it.
+        let stranger = DryptWallet::new("someone else");
+        let refused: Value = serde_json::from_str(&stranger.open_note(&open)).expect("answer");
+        assert!(refused.get("error").is_some(), "{refused}");
+    }
+
+    #[test]
+    fn malformed_wallet_requests_answer_with_an_error() {
+        let wallet = DryptWallet::new("errors");
+        for request in [
+            "{",
+            r#"{"envelope":{"view_ct":"zz","spend_ct":"00","counter":0},"payload":"00"}"#,
+            r#"{"envelope":{"view_ct":"00","spend_ct":"00","counter":0}}"#,
+        ] {
+            let answer: Value = serde_json::from_str(&wallet.open_note(request)).expect("answer");
+            assert!(answer.get("error").is_some(), "{request} -> {answer}");
+        }
+        for request in [
+            "{",
+            r#"{"address":{"view_pk":"00","spend_pk":"00"},"counter":0,"amount":"1","rho":"00","policy":"00"}"#,
+            r#"{"address":{"view_pk":"00","spend_pk":"00"},"counter":0,"amount":1,"rho":"00","policy":"00"}"#,
+        ] {
+            let answer: Value = serde_json::from_str(&wallet.seal_note(request)).expect("answer");
+            assert!(answer.get("error").is_some(), "{request} -> {answer}");
+        }
+    }
+}

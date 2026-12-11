@@ -1,0 +1,10 @@
+[package]
+name = "drypt-agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "BYOK agent runtime for drypt"
+
+[dependencies]
+thiserror = { workspace = true }

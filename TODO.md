@@ -1,0 +1,51 @@
+# drypt · work list
+
+_Updated 2026-12-11._
+
+## Done and verified
+
+- `drypt-crypto` - BLAKE3 domain-separated hashing, ML-KEM-768, ML-DSA-65, sealed notes.
+- `drypt-note` - view/spend split, commitments, nullifiers.
+- `drypt-wallet` - the client side: phrase-expanded view/spend seeds, note opening and view-only scan, output sealing, and the commitment/nullifier pair that spending reveals. Secrets are zeroized and `Debug` is redacted.
+- `drypt-ledger` - append-only MMR, inclusion proofs, block apply, wire codec.
+- `drypt-rpc` - the JSON contract shared by every surface; `draft` assembles the next block from notes and nullifiers without applying it, so a wallet never reimplements the MMR.
+- `drypt-node` - RPC handler over the ledger with a commitment index; `handle_json` is the one string facade every surface shares.
+- `drypt-stable` - USD-first CDP engine: exact WAD math over 256-bit intermediates, pool liquidations with a price-crash cap, peg redemptions.
+- `drypt-amm` - ownerless constant-product pool, exact 256-bit geometric-mean seeding, slippage bounds.
+- `drypt-connectors` - connector ABI: signed claims, salted profile keys, per-epoch nullifiers, no user table.
+- `drypt-agent` - BYOK runtime: capabilities capped at read/simulate/draft, keychain-held secrets, consent gate, redaction.
+- `drypt-consensus` - fork-aware devnet sequencer: FIFO mempool, deterministic rounds, block tree with fork choice and reorgs, peer bookkeeping, orphan pooling and a framed TCP transport.
+- `drypt-wasm` - JSON facade over the node; wasm bindings gated to `wasm32`.
+- `drypt-cli` - `drypt demo` walks the protocol end to end (identity, notes, ledger, spend, stable unit, AMM, connectors, agent); `drypt serve` is the node contract plus the vault sandbox over HTTP.
+- `portal` - Vite + TypeScript portal (wallet, vault, trade, cloud) speaking `drypt-rpc` over HTTP, with stable-unit and AMM sandboxes backed by the real engines. The Wallet screen spends notes end to end (unlock from a phrase, open the input, check it on chain, seal the recipient output plus change, draft, submit) over the in-page wasm wallet; the vault and pool sandbox shapes are strictly decoded in `portal/src/sandbox.ts` instead of cast.
+- `README.md` - root orientation: what drypt is, quick start, served routes, layout, unaudited status.
+- **Durable node state** - `drypt-node` keeps a crash-safe block log (`<data-dir>/blocks.log`): replay rebuilds the chain and commitment index, a torn tail is truncated, real corruption is reported, and `submit` persists before committing. The vault and pool sandboxes replay a write-ahead journal (`<data-dir>/sandbox.jsonl`). `drypt serve --data-dir PATH` (or `DRYPT_DATA_DIR`), and the desktop sidecar uses the shell's app-local data dir, so funds, vault positions and pool reserves survive restarts and relaunches. Workspace 183 tests across 16 binaries, desktop 12, portal 18, clippy clean.
+- `desktop` - Tauri 2 macOS shell embedding `portal/dist`, launching `drypt serve` as a sidecar (reuses a running node, reaps its own on exit), with a persisted settings store (node endpoint, window placement) and OS-keychain secrets exposed as commands; `desktop/bundle-macos.sh` assembles, ad-hoc signs and packs `dist/Drypt.dmg`.
+- `docs/research-spikes.md` - open research questions (threshold signatures, VRFs, shielded staking, lattice SNARKs) with options and exit criteria.
+- `docs/thaypley-connector.md` - the connector integration contract.
+
+`cargo test --workspace` compiles the whole workspace and all 16 test binaries pass when run directly (session 11: 174 tests); the umbrella command itself can hang during orchestration in this sandbox (see below). `cargo test` in `desktop/`: 11 passed. `pnpm build` in `portal/` typechecks and bundles, and the wasm transport is smoke-tested by `pnpm wasm:check`.
+
+## Blocked in this environment
+
+- **wasm32 target** - the real rustup home is read-only here, so `rustup target add wasm32-unknown-unknown` fails against it. Workaround used: install into a workspace-local `RUSTUP_HOME=.rustup-home` and build with `.wasm-sysroot` / `CARGO_TARGET_DIR=target/wasm-build` (see HANDOFF.md). On a normal machine the plain target is enough.
+- **pnpm global config** - in restricted sandboxes pnpm cannot read its global config or store; run it with `HOME=$PWD/.pnpm-home` (see AGENT.md).
+- **disk images and signals** - sandboxes that deny `/dev` writes cannot `hdiutil attach`/`create`, so `bundle-macos.sh` falls back to `hdiutil makehybrid`; signal delivery is also denied, so exit cleanup is covered by the shell's unit test rather than a live quit.
+- **cargo/pnpm orchestration** - `cargo test --workspace` and some `pnpm` runs can hang in this sandbox even when the underlying work passes; run `cargo test --workspace --no-run` and execute the printed test binaries instead (see HANDOFF.md).
+
+## Next
+
+- [x] OS keychain and local storage wiring inside the desktop shell.
+- [x] wasm transport for the portal (`pnpm wasm` + `VITE_DRYPT_TRANSPORT=wasm`).
+- [x] thaypley connector verifier behind a feature flag (see `docs/thaypley-connector.md`).
+- [x] Peer networking and fork choice for the sequencer.
+- [x] Research spikes 1-3: written decisions with verified sources and measurements (threshold signatures → policy multisig now; randomness → commit-reveal beacon shipped; staking → stage-1 transparent bonds). See `docs/research-spikes.md`.
+- [x] Research spike 4: prototype range + conservation circuit in `crates/drypt-research` (93 KiB proof, 18.9 ms prove, 1.22 ms verify, release); adoption gated on the external audit.
+- [x] Stability-pool share accounting (F4) - owner-keyed stakes, pro-rata liquidation burns and gains, collateral claim; `Pool` stays the exact aggregate. `drypt-stable` was 21 tests then (23 now).
+- [x] Internal-audit follow-ups - F5 (overflow paths are atomic), N1 (typed RNG error), N2 (redacted `Debug`), N3 (documented), N4 (ML-DSA context string), N5 (`Params::max_price`), and a workspace that is clippy-clean under `-D warnings`.
+- [x] Trading surface in the portal - `POST /amm` sandbox in `drypt serve` over the real `drypt-amm`, and the Trade screen (`portal/src/screens/trade.ts`). Verified: `drypt-cli` 8 tests, clippy clean, portal typecheck + build green, live pool rendered in headless Chrome.
+- [x] Portal tests - `portal/tests/format.test.ts` on Node's built-in runner (no new dependencies): WAD parse/format boundaries, round-trip, percentages, shortHex. `pnpm -C portal test`: 6 passed.
+- [x] Wire-contract parity gate - `crates/drypt-rpc` renders `tests/fixtures/wire.json` from the real types; `portal/src/wire.ts` mirrors the contract with strict decoders and `portal/tests/wire.test.ts` pins it. Verified: drypt-rpc 5 tests, clippy clean, portal 11 tests, typecheck + build green, both drift directions proven red.
+- [x] Durable node state - a crash-safe block log in `drypt-node`, a write-ahead sandbox journal in `drypt serve`, `--data-dir` on `drypt serve`, and the desktop sidecar wired to the app-local data dir. Verified: node 13 tests, cli 12, desktop 12, workspace 183 across 16 binaries, plus a live submit/kill/restart that kept height 1.
+- [~] External audit of `drypt-crypto` and the stable-unit math before any launch decision. _Blocked externally: needs an outside auditor; nothing in this workspace can close it._
+  _Package ready and pinned: `docs/audit-scope.md` (scope, invariants, findings, open questions) + `docs/audit-snapshot.sha256`. All citations and cited tests verified (session 7); F1-F5 fixed, N1-N10 documented. Session 8 added the last in-crate evidence (differential 256-bit math test, 2,000-step randomized state-machine test) and fixed the N2 redaction assertion. Workspace 164 tests, clippy clean. Needs an outside auditor._
