@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 2/48 tasks open · updated 2026-12-11T19:23:15.901Z
+> dabba perpetual ledger — 2/49 tasks open · updated 2026-12-11T19:26:34Z
 
 ## Goal
 
@@ -60,9 +60,31 @@ the protocol underneath it.
 - [x] Check off the reproducible-builds task in HANDOFF.md with evidence (or record the diff)
 - [x] Re-verify remaining [~] tasks are still externally blocked
 - [x] Commit work and write session handoff
+- [x] Fuzz the remaining decoders (roadmap 6): seeded mutation fuzzing for the portal's strict JSON decoders (`portal/tests/fuzz-decoders.test.ts`) - every wire response variant and the vault/pool/asset sandbox shapes, mutated by a splitmix64 PRNG (the seed reproduces a failure); a decoder either rejects with its own `Malformed` error or accepts a canonical value (decodes to itself), missing/unknown fields are always rejected, and the run must stay non-vacuous. Found and fixed a hardening bug while reading: `decodeResponse` picked its variant with `tag in envelope`, which sees a polluted `Object.prototype`; it now uses `Object.hasOwn` (`portal/src/wire.ts:264`) with a regression test. Portal 33 tests, typecheck and build green.
 
 ## State
 
+- Session 22 (2026-12-11, loop 20/25): closed roadmap 6's remaining
+  decoder fuzzing. Both `[~]` tasks were re-verified as still externally
+  blocked (no git remote, `~/.ssh` unreadable, no token in the environment;
+  the audit needs a human auditor), so the session took the last unfuzzed
+  untrusted boundary: the portal's strict JSON decoders. New
+  `portal/tests/fuzz-decoders.test.ts` runs seeded splitmix64 mutations over
+  every wire response variant and the vault/pool/asset sandbox shapes: a
+  decoder either rejects with its own `Malformed` error (never a crash) or
+  accepts a value that is canonical (it decodes to itself), a shape missing
+  or carrying an unknown field is always rejected, and the run is asserted
+  non-vacuous (rejections outnumber acceptances). Teeth proven by dropping
+  `exact` from `decodeStatus` (the fuzz fails) and restoring the old `in`
+  lookup (the pollution test fails). Reading the decoder found one real
+  hardening bug: `decodeResponse` selected its variant with
+  `tag in envelope`, which also sees a polluted `Object.prototype` and would
+  reject a valid answer as ambiguous; it now uses `Object.hasOwn`
+  (`portal/src/wire.ts:264`) with a regression test. Verified: portal 33
+  tests, typecheck and build green. Remaining decoder candidate: the
+  `/vault` `/amm` `/asset` JSON handlers in `drypt-cli` - they live in
+  `main.rs` with no lib target and are bearer-gated devnet surfaces, so
+  fuzzing them needs a crate restructure first.
 - Session 21 (2026-12-11, loop 19/25): closed roadmap 6's reproducible
   builds. `scripts/repro-check.sh` passes end to end:
   `reproducible: drypt-cli debug/drypt 9e691ee3…`, and the `drypt-ledger`
@@ -334,9 +356,16 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 2/48 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-works…
+/daloop continue the HANDOFF.md ledger in this repo — 2/49 tasks still open, both externally blocked: the external audit of `drypt-crypto` + stable-unit math (needs an outside auditor) and the push (no remote/credentials in this sandbox). Roadmap 6 is now fully addressed in-workspace (fuzzing, reproducible builds); next reachable work is a new product item from docs/product-spec.md or re-verifying HEAD.
 
 ## Log
+
+### 2026-12-11T19:26:34Z — loop session 20 (write)
+- closed by: done · tasks 47/49 done
+- portal decoder fuzzing (roadmap 6): seeded mutation fuzzing for `wire.ts` + `sandbox.ts` (`portal/tests/fuzz-decoders.test.ts`); clean rejection or canonical acceptance, missing/unknown fields always rejected, teeth proven both ways
+- hardening: `decodeResponse` now selects its variant with `Object.hasOwn` instead of `in`, so a polluted `Object.prototype` cannot make a valid answer ambiguous (`portal/src/wire.ts:264`) + regression test
+- verified: portal 33 tests, typecheck and build green; the two `[~]` tasks re-confirmed externally blocked
+- next: nothing reachable in this ledger without an auditor or push credentials; the CLI sandbox JSON handlers need a lib target before they can be fuzzed
 
 ### 2026-12-11T19:23:15.901Z — loop session 19 (write)
 - closed by: done · tasks 46/48 done
