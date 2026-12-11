@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 2/44 tasks open · updated 2026-12-11T19:22:18Z
+> dabba perpetual ledger — 2/48 tasks open · updated 2026-12-11T19:23:15.901Z
 
 ## Goal
 
@@ -56,6 +56,10 @@ the protocol underneath it.
 - [x] Fuzz hardening (roadmap 6): seeded mutation fuzzing for the canonical block codec (`crates/drypt-ledger/tests/fuzz_block_codec.rs`), the node's JSON facade (`crates/drypt-node/tests/fuzz_handle_json.rs`) and the peer wire codec (`crates/drypt-consensus/tests/fuzz_wire.rs`) - 9 tests; decode never panics, accepted input is canonical (re-encoding reproduces it), hostile length prefixes fail without allocating, and a mutated block never advances the chain.
 - [x] HTTP head cap: `drypt serve` enforces its 16 KiB head budget while reading (`read_head_line`), so a client streaming an unterminated line can no longer grow memory past it; regression test sends exactly the budget and expects 431 (`crates/drypt-cli/src/main.rs`).
 - [x] Reproducible builds (roadmap 6): `scripts/repro-check.sh` rebuilds an artifact twice (incremental off, both target dirs remapped to one prefix) and compares the bytes. Full `drypt-cli` run passes: `reproducible: drypt-cli debug/drypt 9e691ee3…`; the `drypt-ledger` rlib reproduces too (`90d13a33…`). macOS normalization happens on copies (strip -S drops the linker's OSO debug map, codesign removes the ad-hoc signature, the random LC_UUID is zeroed) because stripping at link time kills build scripts on arm64 (the kernel refuses unsigned binaries and dyld requires LC_UUID); the real artifacts stay signed and runnable.
+- [x] Run scripts/repro-check.sh for drypt-cli and confirm byte-identical rebuild
+- [x] Check off the reproducible-builds task in HANDOFF.md with evidence (or record the diff)
+- [x] Re-verify remaining [~] tasks are still externally blocked
+- [x] Commit work and write session handoff
 
 ## State
 
@@ -330,9 +334,13 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 2/44 tasks still open, both externally blocked (external audit of `drypt-crypto` + the stable-unit math; push to a remote). Next reachable work: re-scope roadmap items from docs/product-spec.md into the ledger, or close the audit/push from a machine with an auditor and credentials.
+/daloop continue the HANDOFF.md ledger in this repo — 2/48 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-works…
 
 ## Log
+
+### 2026-12-11T19:23:15.901Z — loop session 19 (write)
+- closed by: done · tasks 46/48 done
+- Loop session 19 closed the last reachable ledger task: reproducible builds now pass end to end. `scripts/repro-check.sh drypt-cli` prints `reproducible: drypt-cli debug/drypt 9e691ee3…`, and `drypt-le
 
 ### 2026-12-11T19:22:18Z — loop session 19 (write)
 - closed by: done · tasks 42/44 done (2 externally blocked)
