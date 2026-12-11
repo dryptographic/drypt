@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 2/30 tasks open · updated 2026-12-11T17:48:00.663Z
+> dabba perpetual ledger — 2/30 tasks open · updated 2026-12-11T18:02:40.600Z
 
 ## Goal
 
@@ -252,9 +252,13 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 2/30 tasks still open and both externally blocked: the external audit needs an outside auditor engaged (the package is current and verified at HEAD), and the push needs a git remote/credentials (none in this sandbox; the loop never pushes). No other ledger work is in reach; if the ledger is re-scoped, roadmap item 5 in `docs/product-spec.md` (multi-node testnet, faucet, indexer) is the next product milestone.
+/daloop continue the HANDOFF.md ledger in this repo — 2/30 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: needs an outside auditor engaged; the package is c…
 
 ## Log
+
+### 2026-12-11T18:02:40.599Z — loop session 16 (write)
+- closed by: done · tasks 28/30 done
+- Loop session 16 closed the ledger as far as this environment allows: the launch gate is verified green at HEAD and the audit package now records one more honest boundary, while both open tasks remain 
 
 ### 2026-12-11T18:01:27Z — loop session 16 (verify)
 - closed by: done · tasks 28/30 done
