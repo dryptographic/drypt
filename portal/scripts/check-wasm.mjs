@@ -109,6 +109,36 @@ if (typeof badIssuer.error !== "string") {
   fail("a malformed issuer seed was not refused:", badIssuer);
 }
 
+// The mint helper signs in the page: the record it returns is the one a node
+// verifies, and the seed never crosses the wasm boundary.
+const descriptor = { name: "Solar", symbol: "SOLR", decimals: 0, issuer: issuer.issuer };
+const mint = JSON.parse(
+  glue.sign_mint(
+    JSON.stringify({
+      seed: "03".repeat(32),
+      descriptor,
+      amount: "40",
+      commitment: sealed.output.commitment,
+    }),
+  ),
+);
+if (!/^[0-9a-f]+$/.test(mint.mint ?? "") || mint.issuer_key !== issuer.verifying_key) {
+  fail("the mint was not signed for the issuer:", mint);
+}
+const wrongMint = JSON.parse(
+  glue.sign_mint(
+    JSON.stringify({
+      seed: "04".repeat(32),
+      descriptor,
+      amount: "40",
+      commitment: sealed.output.commitment,
+    }),
+  ),
+);
+if (typeof wrongMint.error !== "string") {
+  fail("a mint signed by another key was not refused:", wrongMint);
+}
+
 console.log(
-  `wasm ok: ${status.status.protocol}, spent 1 note into height ${after.status.height}, ${after.status.notes} note, issuer ${issuer.issuer.slice(0, 12)}`,
+  `wasm ok: ${status.status.protocol}, spent 1 note into height ${after.status.height}, ${after.status.notes} note, issuer ${issuer.issuer.slice(0, 12)}, signed a mint`,
 );

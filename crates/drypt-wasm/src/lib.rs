@@ -9,7 +9,7 @@
 
 #![forbid(unsafe_code)]
 
-use drypt_asset::issuer_key;
+use drypt_asset::{Descriptor, Mint, issuer_key};
 use drypt_crypto::{DSA_SEED_LEN, NotePlaintext, dsa_verifying_key};
 use drypt_node::Node;
 use drypt_note::{Address, Envelope, Node as NoteNode};
@@ -160,6 +160,58 @@ pub fn issuer_commitment(seed: &str) -> String {
     }
 }
 
+/// The signed mint record for one note commitment.
+///
+/// The seed is the issuer's secret and never leaves the page: the record is
+/// built here and the node receives only its canonical bytes. Request:
+/// `{"seed":hex,"descriptor":{"name","symbol","decimals","issuer"},"amount":"n",
+/// "commitment":hex}` where `issuer` is the descriptor's issuer commitment.
+/// Answer: `{"mint":hex,"asset":hex,"issuer_key":hex}` or `{"error":message}`.
+pub fn sign_mint(request: &str) -> String {
+    match sign_mint_inner(request) {
+        Ok(answer) => answer,
+        Err(error) => json!({ "error": error }).to_string(),
+    }
+}
+
+fn sign_mint_inner(request: &str) -> Result<String, String> {
+    let request: Value = serde_json::from_str(request).map_err(|error| error.to_string())?;
+    let seed: [u8; DSA_SEED_LEN] = bytes(&request["seed"], "seed")?
+        .as_slice()
+        .try_into()
+        .map_err(|_| "seed must be 32 bytes".to_owned())?;
+    let name = request["descriptor"]["name"]
+        .as_str()
+        .ok_or_else(|| "descriptor.name must be a string".to_owned())?;
+    let symbol = request["descriptor"]["symbol"]
+        .as_str()
+        .ok_or_else(|| "descriptor.symbol must be a string".to_owned())?;
+    let decimals = request["descriptor"]["decimals"]
+        .as_u64()
+        .ok_or_else(|| "descriptor.decimals must be an unsigned integer".to_owned())?;
+    let decimals = u8::try_from(decimals)
+        .map_err(|_| "descriptor.decimals must fit in a byte".to_owned())?;
+    let issuer = node(&request["descriptor"]["issuer"], "descriptor.issuer")?;
+    let descriptor = Descriptor::issued(name, symbol, decimals, issuer)
+        .map_err(|error| error.to_string())?;
+    if issuer_key(&dsa_verifying_key(&seed)) != issuer {
+        return Err("the seed is not the issuer of this asset".to_owned());
+    }
+    let amount = request["amount"]
+        .as_str()
+        .ok_or_else(|| "amount must be a decimal string".to_owned())?
+        .parse::<u64>()
+        .map_err(|_| "amount must be a u64 decimal string".to_owned())?;
+    let commitment = node(&request["commitment"], "commitment")?;
+    let mint = Mint::authorize(&seed, descriptor, amount, commitment);
+    Ok(json!({
+        "mint": hex::encode(mint.encode()),
+        "asset": hex::encode(mint.asset),
+        "issuer_key": hex::encode(&mint.issuer_key),
+    })
+    .to_string())
+}
+
 fn issuer_commitment_inner(seed: &str) -> Result<String, String> {
     let bytes = hex::decode(seed).map_err(|_| "seed is not hex".to_owned())?;
     let seed: [u8; DSA_SEED_LEN] = bytes
@@ -230,6 +282,12 @@ mod wasm {
     #[wasm_bindgen]
     pub fn issuer_commitment(seed: &str) -> String {
         super::issuer_commitment(seed)
+    }
+
+    /// The signed mint record for one note commitment, built in the page.
+    #[wasm_bindgen]
+    pub fn sign_mint(request: &str) -> String {
+        super::sign_mint(request)
     }
 
     /// The object the portal and the Tauri webview instantiate.
@@ -346,6 +404,45 @@ mod tests {
             let answer: Value = serde_json::from_str(&issuer_commitment(bad)).expect("answer");
             assert!(answer.get("error").is_some(), "{bad} -> {answer}");
         }
+    }
+
+    #[test]
+    fn a_mint_is_signed_in_the_page() {
+        let seed = [5u8; DSA_SEED_LEN];
+        let issuer = issuer_key(&dsa_verifying_key(&seed));
+        let request = json!({
+            "seed": hex::encode(seed),
+            "descriptor": {
+                "name": "Solar",
+                "symbol": "SOLR",
+                "decimals": 0,
+                "issuer": hex::encode(issuer),
+            },
+            "amount": "40",
+            "commitment": hex::encode([7u8; 32]),
+        })
+        .to_string();
+        let answer: Value = serde_json::from_str(&sign_mint(&request)).expect("answer");
+        assert!(answer.get("error").is_none(), "{answer}");
+
+        let raw = hex::decode(answer["mint"].as_str().expect("mint")).expect("hex");
+        let record = Mint::decode(&raw).expect("record");
+        assert!(record.signed());
+        assert_eq!(record.amount, 40);
+        assert_eq!(record.commitment, [7u8; 32]);
+        assert_eq!(hex::encode(record.asset), answer["asset"].as_str().expect("asset"));
+        assert_eq!(
+            hex::encode(&record.issuer_key),
+            answer["issuer_key"].as_str().expect("issuer_key")
+        );
+
+        // A different seed is a different issuer and cannot sign for this asset.
+        let wrong = request.replace(
+            &hex::encode(seed),
+            &hex::encode([6u8; DSA_SEED_LEN]),
+        );
+        let answer: Value = serde_json::from_str(&sign_mint(&wrong)).expect("answer");
+        assert!(answer.get("error").is_some(), "{answer}");
     }
 
     #[test]
