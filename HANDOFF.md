@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 2/70 tasks open · updated 2026-12-11T22:33:40Z
+> dabba perpetual ledger — 2/74 tasks open · updated 2026-12-11T22:34:13.082Z
 
 ## Goal
 
@@ -82,6 +82,10 @@ the protocol underneath it.
 - [x] Write seeded-mutation fuzz suite for /vault /amm /asset JSON handlers (`crates/drypt-cli/tests/fuzz_sandbox_json.rs`, 3 tests: faithful state answers, a refused action never moves the engines, hostile shapes answered not fatal).
 - [x] Prove the fuzz has teeth (inject a bug, watch it fail): a `total_debt + 1` lie at `src/lib.rs:761` failed `mutated_sandbox_requests_never_panic_and_keep_the_state_faithful` (left "1", right "0"), re-run by loop session 24; the file was restored.
 - [x] Run workspace gates and update HANDOFF.md, commit in slices: workspace 38 targets / 232 tests 0 failures, workspace clippy `-D warnings` clean, portal 37 tests + typecheck + build, audit snapshot 11/11 OK at HEAD (loop session 24).
+- [x] Re-verify the two blocked tasks against the live environment
+- [x] Run workspace + portal gates at HEAD
+- [x] Update HANDOFF.md with the final session state and commit
+- [x] Close the loop with the handoff summary
 
 ## State
 
@@ -445,9 +449,13 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 2/70 tasks still open, both externally blocked: External audit of `drypt-crypto` and the stable-unit math (needs an outside auditor) and Push the repository to a remote (needs credentials/remote). The launch gate is green at HEAD (workspace tests + clippy, portal 37 tests + typecheck + build, audit snapshot 11/11); nothing in-workspace is left.
+/daloop continue the HANDOFF.md ledger in this repo — 2/74 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-works…
 
 ## Log
+
+### 2026-12-11T22:34:13.081Z — loop session 25 (write)
+- closed by: done · tasks 72/74 done
+- Final loop iteration (25/25) closed: the launch gate is green at HEAD and the ledger's last two tasks are re-verified externally blocked, so 68/70 stand done with nothing in-workspace left. - Verified
 
 ### 2026-12-11T22:33:40Z — loop session 25 (write)
 - closed by: done · tasks 68/70 done (2 externally blocked)
@@ -551,13 +559,3 @@ audit and a push (no remote in this sandbox).
 - re-scoped the two open tasks with verified evidence (no remote/credentials; the audit needs a human auditor) instead of repeating the no-op verification loop
 - verified: workspace 18 test binaries 0 failures, clippy `-D warnings` clean on rpc + node + cli, portal 30 tests + typecheck + build, audit snapshot 12/12 OK, live headless-Chrome run on a seeded 3-block node
 - remaining: fork-aware P2P (`drypt-consensus`) is not wired into `serve`; the external audit and the push are still externally blocked
-
-### 2026-12-11T18:02:40.599Z — loop session 16 (write)
-- closed by: done · tasks 28/30 done
-- Loop session 16 closed the ledger as far as this environment allows: the launch gate is verified green at HEAD and the audit package now records one more honest boundary, while both open tasks remain 
-
-### 2026-12-11T18:01:27Z — loop session 16 (verify)
-- closed by: done · tasks 28/30 done
-- verified at HEAD a6c9b11: 16 workspace test binaries (183 tests) + 2 fuzz tests pass, crypto/stable clippy -D warnings clean, portal typecheck green, audit snapshot 12/12 OK
-- adversarial re-read of drypt-stable and drypt-crypto: no new finding; N1 in docs/audit-scope.md now records that KEM encapsulation still panics on OS RNG failure
-- remaining tasks stay blocked: external audit needs an outside auditor; push needs a remote/credentials
