@@ -259,6 +259,28 @@ mod tests {
     }
 
     #[test]
+    fn asset_registry_speaks_the_contract() {
+        let mut node = DryptNode::new();
+        let listed = node.handle(r#"{"method":"assets"}"#);
+        assert!(listed.contains("\"symbol\":\"DRYPT\""), "{listed}");
+        assert!(
+            listed.contains("\"id\":\"0000000000000000000000000000000000000000000000000000000000000000\""),
+            "{listed}"
+        );
+
+        let native = node.handle(
+            r#"{"method":"asset","params":{"id":"0000000000000000000000000000000000000000000000000000000000000000"}}"#,
+        );
+        assert!(native.contains("\"asset\":{"), "{native}");
+        assert_eq!(
+            node.handle(
+                r#"{"method":"asset","params":{"id":"0909090909090909090909090909090909090909090909090909090909090909"}}"#
+            ),
+            r#"{"asset":null}"#
+        );
+    }
+
+    #[test]
     fn malformed_json_is_a_structured_parse_error() {
         let mut node = DryptNode::new();
         let response = node.handle("{");
