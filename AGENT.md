@@ -71,10 +71,14 @@ HOME into the workspace:
 - `POST /vault` is the portal's stable-unit sandbox (open, deposit, mint,
   stability, unstake, claim, liquidate, redeem, reset, status). It runs the
   real `drypt-stable` engine and is deliberately separate from `drypt-rpc`.
-- `POST /amm` is the portal's pool sandbox (add, remove, swap, reset, status)
-  over the real `drypt-amm` constant-product pool. `portal/src/sandbox.ts`
-  strictly decodes both sandbox shapes (their golden shapes are covered by
-  `portal/tests/sandbox.test.ts`).
+- `POST /amm` is the portal's pool sandbox (add, remove, swap, quote, reset,
+  status) over the real `drypt-amm` exchange. Pools are keyed by a canonical
+  asset pair, so every action names `asset_a`/`asset_b` (32-byte hex ids) and
+  side `a` is the smaller id; `quote` previews a swap without moving reserves,
+  and a swap may pass `tolerance_bps` instead of a raw `min_out` (the node
+  derives the floor from its own quote and enforces the stricter bound).
+  `portal/src/sandbox.ts` strictly decodes both sandbox shapes (their golden
+  shapes are covered by `portal/tests/sandbox.test.ts`).
 - The contract fixture lives at `crates/drypt-rpc/tests/fixtures/wire.json`: the
   Rust test renders it from the real types and `portal/tests/wire.test.ts`
   decodes it. After an intentional contract change run

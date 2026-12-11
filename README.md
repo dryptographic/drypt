@@ -32,8 +32,9 @@ the client hears about it - so a wallet's funds, its vault position and the
 pool survive a restart. The desktop shell passes its app-local data directory
 automatically.
 
-The portal has four screens - Wallet, Vault, Trade and Cloud - and can run the
-node in the page with `VITE_DRYPT_TRANSPORT=wasm` after `pnpm -C portal wasm`.
+The portal has five screens - Wallet, Assets, Vault, Trade and Cloud - and can
+run the node in the page with `VITE_DRYPT_TRANSPORT=wasm` after `pnpm -C portal
+wasm`.
 The Wallet screen also spends notes: `WasmWallet` derives keys from a recovery
 phrase in the page, and the node only ever sees commitments and nullifiers.
 The desktop shell (`desktop/`) embeds the built portal in Tauri 2 and keeps

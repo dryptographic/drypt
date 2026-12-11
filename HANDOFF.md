@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 1/15 tasks open · updated 2026-12-11T16:17:58.588Z
+> dabba perpetual ledger — 1/16 tasks open · updated 2026-12-11T16:46:36.000Z
 
 ## Goal
 
@@ -27,9 +27,23 @@ the protocol underneath it.
 - [x] Wire-contract parity between `drypt-rpc` and the portal's TS mirror.
 - [x] Durable node state so a wallet's funds survive a restart.
 - [x] Wallet note custody in the portal: import, hold, spend, keep the change.
+- [x] Trading desk: pools per asset pair, quotes and slippage (product spec roadmap 4).
 
 ## State
 
+- Session 14 (2026-12-11): the trading surface caught up with the product
+  spec's roadmap item 4. `drypt-amm` now keeps one constant-product pool per
+  canonical asset pair (`Pair`, `Pools`), previews swaps with a read-only
+  `Quote` (amount out, fee, price impact), and exposes `min_out(amount,
+  tolerance_bps)`; `swap` shares the same fill formula and is unchanged. The
+  `/amm` sandbox is pair-addressed, has a `quote` action and accepts
+  `tolerance_bps` (an explicit `min_out` can only raise the floor), and resets
+  one pair or all. The Trade screen picks a pair from the asset registry, shows
+  that pool's reserves/price/shares, previews each swap live and executes with
+  the slippage floor. Verified: `drypt-amm` 13 tests, `drypt-cli` 13, clippy
+  `-D warnings` clean on both, portal 27 tests + typecheck + build, and a
+  headless-Chrome run against a live node (add 100/100, quote 10 -> 9.0661 at
+  9.34% impact, swap, re-quote).
 - Session 13 (2026-12-11): the portal wallet can now hold and move funds
   instead of asking for raw ciphertexts. `portal/src/notes.ts` owns custody
   (strict decoding, a versioned store, dedupe), the Wallet screen imports a
@@ -158,9 +172,45 @@ the protocol underneath it.
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 1/15 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision.. Read HANDOFF.md first, verify state, then finish the remai…
+/daloop continue the HANDOFF.md ledger in this repo — the external audit is still blocked on an outside auditor (the only open task). Trading (product spec roadmap 4) is done. Next real gap: roadmap 5 (multi-node testnet, faucet, indexer), or close the desktop-shell item once a machine with screen capture can check it. Read HANDOFF.md first, verify state, then continue.
 
 ## Log
+
+### 2026-12-11 - loop session 14
+
+- Surveyed the ledger first: the only open task is the external audit, which
+  no in-workspace work can close. The product spec (`docs/product-spec.md`)
+  is now the live plan, and its roadmap item 4 - trading with pools per asset
+  pair, quotes and slippage - was the next real product gap.
+- `drypt-amm`: `Pair` (canonical, smaller id first; one asset is rejected),
+  `Quote { amount_in, amount_out, fee, price_impact }`, `Amm::quote` (read-only;
+  `swap` and `quote` now share `Amm::fill`, and `swap` keeps its exact
+  behavior), `Pools` (a `BTreeMap` registry with add/remove/swap/quote,
+  `remove` and `clear`), and `min_out(amount, tolerance_bps)` (rounds down,
+  `None` above 100%). 6 new tests.
+- `drypt serve` `/amm`: actions are pair-addressed with `asset_a`/`asset_b`
+  hex ids, `quote` previews without moving reserves, `tolerance_bps` makes the
+  node derive and enforce the slippage floor (validated before quoting), and
+  `reset` is pair-scoped or global. The state is now
+  `{pools:[{pair,pool,price}], quote, event, error}` and the write-ahead
+  journal replays it (the reopen test passes).
+- Portal: `sandbox.ts` strictly decodes the pool list and quote; the Trade
+  screen has a canonical pair picker fed by the asset registry, a per-pair pool
+  card (reserves, price, shares, gauge), a live quote (out, fee, impact, min
+  out from the slippage %) and pair-scoped add/remove/swap/reset. A debounced
+  quote re-runs after every action so the desk never shows a stale preview.
+- Verified: `drypt-amm` 13 passed, `drypt-cli` 13 passed, clippy
+  `-D warnings` clean on both, portal 27 tests, typecheck and build green; and
+  a headless-Chrome run on a private build against `drypt serve` on 8792:
+  added 100/100 liquidity, quoted 10 DRYPT -> 9.066108938801491315 SOLR
+  (9.34% impact, 9.0207 min out at 0.5%), swapped, and saw the pool re-quote
+  (5 in -> 3.6142 out) after the reserves moved.
+- Environment: the desktop-shell roadmap item (3) cannot be verified here -
+  `screencapture` is denied in this sandbox. The workspace was also edited
+  concurrently by another session (desktop/*, portal main.ts/index.html/
+  styles.css, titlebar.ts); I kept to my files, and after the shared
+  `portal/dist` was rebuilt underneath me I used a private build directory for
+  the browser check.
 
 ### 2026-12-11T16:17:58.588Z — loop session 11 (write)
 - closed by: done · tasks 14/15 done
