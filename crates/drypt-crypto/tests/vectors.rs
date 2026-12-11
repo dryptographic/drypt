@@ -55,7 +55,7 @@ fn note_commitment_and_nullifier_vectors() {
         amount: 1234,
         owner: [0x33; 32],
         rho: [0x44; 32],
-        policy: [0x55; 32],
+        asset: [0x55; 32],
     };
     assert_eq!(
         hex(&note.commitment(&hasher)),

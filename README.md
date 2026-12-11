@@ -22,7 +22,8 @@ Requires Rust 1.87+ (edition 2024) and, for the portal, pnpm.
 
 `drypt serve` exposes `POST /rpc` (the node contract), `POST /vault` (stable
 unit sandbox), `POST /amm` (pool sandbox), and `GET /health`. Set
-`DRYPT_SERVE_TOKEN` to require a bearer token on the POST routes.
+`DRYPT_SERVE_TOKEN` to require a bearer token on the POST routes; build the
+portal with the same value in `VITE_DRYPT_TOKEN` so it can send it.
 
 Pass `--data-dir PATH` (or set `DRYPT_DATA_DIR`) to make the served state
 durable: the node replays its block log and the sandboxes replay their action
@@ -45,7 +46,8 @@ secrets in the OS keychain.
   `drypt` CLI.
 - `portal/` - the Vite + TypeScript web portal.
 - `desktop/` - the Tauri 2 macOS shell (keychain, settings, sidecar node).
-- `docs/` - audit scope, research spikes, connector contract.
+- `docs/` - audit scope, research spikes, connector contract, and ADRs
+  (`docs/adr/`).
 
 The node's durable state is two append-only files: `<data-dir>/blocks.log`
 (hex blocks, one per line) and `<data-dir>/sandbox.jsonl` (the vault and pool

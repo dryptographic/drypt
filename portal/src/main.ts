@@ -2,6 +2,7 @@ import "./styles.css";
 import { desktopSettings } from "./desktop";
 import { setEndpoint, setTransport } from "./rpc";
 import { loadWasmNode } from "./wasm";
+import { mountAssets } from "./screens/assets";
 import { mountCloud } from "./screens/cloud";
 import { mountTrade } from "./screens/trade";
 import { mountVault } from "./screens/vault";
@@ -16,6 +17,7 @@ type Screen = {
 
 const screens: Screen[] = [
   { id: "wallet", label: "Wallet", mount: mountWallet },
+  { id: "assets", label: "Assets", mount: mountAssets },
   { id: "vault", label: "Vault", mount: mountVault },
   { id: "trade", label: "Trade", mount: mountTrade },
   { id: "cloud", label: "Cloud", mount: mountCloud },

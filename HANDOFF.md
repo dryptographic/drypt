@@ -1,7 +1,6 @@
 # HANDOFF
 
-Loop ledger for this repository. Read this first; keep it current as you work.
-`TODO.md` is the human-facing work list; this file is the session-to-session state.
+> dabba perpetual ledger — 1/15 tasks open · updated 2026-12-11T16:17:58.588Z
 
 ## Goal
 
@@ -14,139 +13,31 @@ the protocol underneath it.
 ## Tasks
 
 - [x] Desktop shell: OS keychain + local storage wiring (Tauri 2, `desktop/`).
-      Evidence: `desktop/src/settings.rs` (atomic JSON settings, corrupt-file
-      quarantine, endpoint validation), `desktop/src/keychain.rs` (OS keychain
-      via `keyring`, `SecretStore` trait), commands `settings_get`,
-      `settings_set_node_endpoint`, `secret_set/get/delete` in
-      `desktop/src/main.rs`; window placement saved/restored; portal bridge
-      `portal/src/desktop.ts` feeds the stored endpoint into `rpc.ts`.
-      `cargo test` in `desktop/`: 11 passed. Portal build green.
 - [x] Portal wasm transport.
-      Evidence: `crates/drypt-wasm` now builds for wasm32 (`cdylib` + `rlib`,
-      wasm-bindgen pinned `=0.2.130`, getrandom `wasm_js`/`js` feature bridges);
-      `portal/build-wasm.sh` (also `pnpm wasm`) generates the glue into
-      `portal/public/wasm/`, `portal/src/wasm.ts` loads it lazily, and
-      `setTransport("wasm")` routes `/rpc` through it (`VITE_DRYPT_TRANSPORT=wasm`,
-      vault stays HTTP). `pnpm wasm:check` reports
-      `wasm node ok: drypt/0, height 0, 0 notes`; headless Chrome on the dev
-      server and on `vite preview` of the built app rendered the Cloud status
-      from the in-page node with no HTTP node running.
 - [x] thaypley-side connector adapter behind a feature flag (see `docs/thaypley-connector.md`).
-      Evidence: `crates/drypt-connectors/src/thaypley.rs` behind the `thaypley`
-      feature: `subject`, `ThaypleyVerifier` (binds the subject commitment and
-      verifies the ML-DSA-65 signature over the challenge) and `register`;
-      `drypt-cli` enables the feature and its demo now uses the library
-      adapter. `cargo test -p drypt-connectors --features thaypley`: 11 passed;
-      `drypt demo` connector section verifies a claim and rejects a forgery.
 - [x] Peer networking and fork choice for the sequencer (`crates/drypt-consensus`).
-      Evidence: `chain.rs` block tree + fork choice, `peer.rs` peer set /
-      announcements / orphan pool, `wire.rs` framed TCP transport;
-      `cargo test -p drypt-consensus`: 34 passed.
 - [x] Research spikes 1-3: PQ threshold signatures, PQ VRFs, shielded staking.
-      Evidence: `docs/research-spikes.md` now carries verified primary sources
-      (ePrint 2025/872, 2025/849, 2025/1789, 2020/1222, RFC 9381), a
-      construction comparison table per spike, a stake/unbond/slash state
-      machine with a public/private/revealed field map, and written decisions.
-      Spike 2's fallback is shipped: `crates/drypt-consensus/src/beacon.rs`
-      (commit-reveal beacon, 10 tests; 128-peer round 69.6 µs via `drypt bench`).
-      `cargo test -p drypt-consensus`: 44 passed.
 - [x] Research spike 4: prototype circuit for a range proof + amount
-      conservation on a shielded transfer, with measured proof size, prove time
-      and verify time.
-      Evidence: `crates/drypt-research` (Goldilocks field, NTT/LDE, BLAKE3
-      Merkle commitments, FRI, and the range circuit) - 19 tests. Release
-      measurement for a 2-in/2-out 64-bit transfer (256 rows, domain 4,096):
-      proof 95,488 B, prove 18.9 ms, verify 1.22 ms. Adoption is still gated on
-      the external audit (see `docs/research-spikes.md`).
 - [x] Stability-pool share accounting (F4) and the internal-audit follow-ups.
-      Evidence: `PoolShare` plus owner-keyed `deposit_stability` /
-      `withdraw_stability` / `claim_collateral` in `drypt-stable`, with
-      pro-rata liquidation distribution (exact sums, deterministic remainder);
-      F5 atomicity on overflow paths; `SealError::Rng`, redacting
-      `NotePlaintext` Debug, `DSA_CONTEXT`, and `Params::max_price` in the
-      crypto/stable crates. `drypt-stable` 21 passed, `drypt-crypto` 12 + 4
-      KATs, workspace clippy clean under `-D warnings`, portal typecheck and
-      build green.
 - [~] External audit of `drypt-crypto` and the stable-unit math before any launch decision.
-      BLOCKED EXTERNALLY: needs an outside auditor; no in-workspace work can
-      close it. Re-scoped in session 9 so the loop stops re-mining it.
-      Progress 2026-12-10 (session 7): the package is re-grounded and pinned -
-      `docs/audit-scope.md` (scope, trust model, invariants C1-C8 / S1-S8,
-      findings F1-F5, notes N1-N10, open questions), every file:line citation
-      checked against the tree and every cited test verified to exist, plus
-      `docs/audit-snapshot.sha256` (SHA-256 pin; the workspace has no `.git`).
-      New in-crate evidence for C6 and C8 (two tests in `seal.rs`). Remaining:
-      engage an auditor.
-      Progress 2026-12-10 (session 8): evidence hardened - `drypt-stable` has a
-      differential 256-bit math test and a 2,000-step randomized state-machine
-      test (S1-S7 plus atomicity), the N2 redaction assertion (which could
-      never fail) is fixed, `docs/audit-scope.md` is updated and the snapshot
-      re-pinned. Workspace 14 binaries / 164 tests green, clippy clean.
-      Remaining: engage an auditor.
 - [x] Trading surface in the portal over the real AMM (`/amm` sandbox).
-      Evidence: `drypt serve` serves `POST /amm` (add, remove, swap, reset,
-      status) over `drypt-amm`, gated by the same bearer token as `/vault`;
-      `portal/src/screens/trade.ts` renders the live pool (price, reserves,
-      shares, constant-product gauge) and drives every action. Verified:
-      `cargo test -p drypt-cli` 8 passed (new `amm_surface_runs_the_pool`),
-      clippy `-D warnings` clean, portal typecheck and build green, and
-      headless Chrome on the built app rendered the pool after a swap
-      (price 0.9803, reserves 101 / 99.012841965602938702, 100 shares).
 - [x] Repository README (the root had none).
-      Evidence: `README.md` - what drypt is, the quick-start commands, the
-      served routes, the layout, the unaudited status, and the MIT license.
 - [x] Portal test runner (Node's built-in runner, zero new dependencies).
-      Evidence: `portal/tests/format.test.ts` covers parseWad boundaries and
-      rejection, exact formatWad rendering, the format/parse round-trip,
-      basis-point percentages and shortHex; `pnpm -C portal test`: 6 passed.
-      The boundary test caught a wrong assumption about parseWad's range.
 - [x] Wallet spend/send flow in the portal and strict sandbox decoders.
-      Evidence: `drypt-wallet` (phrase -> view/spend seeds, open/scan, seal
-      output, spend = commitment + nullifier; seeds zeroized, `Debug`
-      redacted); `drypt-rpc` gains `draft`/`drafted` (the node assembles the
-      next block without applying it; `portal/src/wire.ts` and the golden
-      fixture updated); `drypt-wasm` exposes `WasmWallet` (address, open_note,
-      seal_note) next to `WasmNode`; `portal/src/screens/wallet.ts` spends a
-      note end to end and `portal/src/sandbox.ts` strictly decodes the vault
-      and pool sandboxes. Verified: workspace 174 tests / 16 binaries green,
-      clippy `-D warnings` clean on the changed crates, portal 18 tests,
-      typecheck and build green, `pnpm wasm:check` ran the whole seal -> open
-      -> draft -> submit loop on the built wasm, and headless Chrome sent 400
-      drops with 600 change through the Wallet screen (block at height 4).
 - [x] Wire-contract parity between `drypt-rpc` and the portal's TS mirror.
-      Evidence: `crates/drypt-rpc/tests/wire_fixture.rs` renders every Request
-      and Response variant from the real types into
-      `crates/drypt-rpc/tests/fixtures/wire.json` (regenerate with
-      `DRYPT_UPDATE_WIRE_FIXTURES=1`); `portal/src/wire.ts` is the mirror
-      (types, request builders, strict decoders rejecting unknown, missing or
-      mistyped fields) and `portal/src/rpc.ts` is transport only;
-      `portal/tests/wire.test.ts` pins the mirror to the fixture. Verified:
-      `cargo test -p drypt-rpc` 5 passed, clippy `-D warnings` clean, portal 11
-      tests, typecheck and build green; drift proven red in both directions
-      (changed fixture value → Rust gate fails; injected field → portal gate
-      fails with `Malformed status`).
-
 - [x] Durable node state so a wallet's funds survive a restart.
-      Evidence: `crates/drypt-node/src/store.rs` - an append-only hex block log
-      (`<data-dir>/blocks.log`) with a crash-safe tail: a torn final line is
-      truncated on open, any other malformed line is reported as corruption,
-      and every append is flushed and fsynced. `Node::open(dir)` replays the
-      chain and rebuilds the commitment index; `Node::submit` validates on a
-      copy and persists before committing, so memory never runs ahead of disk.
-      The vault and pool sandboxes are journaled the same way
-      (`<data-dir>/sandbox.jsonl`, write-ahead, replayed in order), so vault
-      positions and pool reserves also survive a restart.
-      `drypt serve [addr] [--data-dir PATH]` (or `DRYPT_DATA_DIR`), and the
-      desktop shell passes its app-local data dir to the sidecar. Verified:
-      `drypt-node` 13 tests (5 new: reopen/index, torn tail, corrupt middle,
-      rejected block not persisted, replay mismatch), `drypt-cli` 12 tests (4
-      new: serve option parsing, an HTTP submit replayed after reopen, a
-      sandbox reopen, a torn journal tail), desktop 12 tests (new
-      `node_args`), and a live check on the real binary: submit, kill,
-      restart kept height 1, 1 note, same tip and roots.
+- [x] Wallet note custody in the portal: import, hold, spend, keep the change.
 
 ## State
 
+- Session 13 (2026-12-11): the portal wallet can now hold and move funds
+  instead of asking for raw ciphertexts. `portal/src/notes.ts` owns custody
+  (strict decoding, a versioned store, dedupe), the Wallet screen imports a
+  sender's sealed note, shows the balance, spends from the selected note and
+  keeps the change, and the store reopens after a reload. Verified: portal 26
+  tests (8 new), typecheck and build green, and a full headless-Chrome run on
+  the built app against a live node: import 1,000 drops, send 400, hold 600
+  change, reload, reopen to 600.
 - Session 12 (2026-12-11): made the node durable. `drypt-node` gained a
   crash-safe block log: `Node::open(dir)` replays the chain and the
   commitment index, `submit` persists before committing, and a torn tail from
@@ -267,15 +158,61 @@ the protocol underneath it.
 
 ## Resume
 
-The external audit (`[~]`) is blocked on an outside auditor: the package is
-ready and pinned in `docs/audit-scope.md` + `docs/audit-snapshot.sha256`, no
-internal finding is open (F1-F5 fixed, N1-N5 resolved, N6-N10 documented).
-Session 12 closed the last durability gap in the product surface: the node's
-chain (and therefore a wallet's funds) now survives restarts, and the desktop
-shell passes its data dir to the sidecar. The audit is the only remaining gate
-before a launch decision.
+/daloop continue the HANDOFF.md ledger in this repo — 1/15 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision.. Read HANDOFF.md first, verify state, then finish the remai…
 
 ## Log
+
+### 2026-12-11T16:17:58.588Z — loop session 11 (write)
+- closed by: done · tasks 14/15 done
+- Loop session 13 delivered the portal's wallet note-custody feature, the missing primitives ADR, and bearer-token support, all verified. - **Wallet custody** — `portal/src/notes.ts` strictly decodes se
+
+### 2026-12-11 - loop session 13
+
+- Surveyed the ledger first: the only open task is the external audit, which
+  no in-workspace work can close (re-scoped in session 9). Took the next real
+  product gap instead: the Wallet screen could spend a note only if the user
+  pasted its raw ciphertexts, and it forgot the change it created - the portal
+  could not actually hold funds.
+- `portal/src/notes.ts` (new): the wallet's custody. `parseSealedNote` /
+  `readSealedNote` strictly decode `{envelope:{view_ct,spend_ct,counter},
+  payload}` (unknown, missing or mistyped fields are rejected; hex is
+  canonicalized to lower case), and `loadNotes` / `saveNotes` / `addNote` /
+  `removeNote` keep a versioned localStorage list keyed by commitment. `load`
+  tolerates corrupt storage and skips undecodable entries instead of blocking
+  the wallet; `save` surfaces quota failures to the caller.
+- `portal/src/screens/wallet.ts`: one unlock now drives everything. Held notes
+  list with amounts and a running balance once unlocked; an import box takes
+  the sealed JSON a sender hands over, opens it, checks the commitment is on
+  chain and stores it; the send card picks a held note instead of raw fields,
+  seals the recipient output plus change, drafts and submits, then removes the
+  spent note and stores the change output. Opening verifies the derived
+  commitment against the stored one - ML-KEM rejects implicitly, so the
+  commitment (not an error) is what proves the note is addressed here. An
+  in-flight open cannot cross wallets (generation counter), and removing a
+  held note needs a second confirming click.
+- Portal CSS: `select` joins the input styling, `.card h3` gets the section
+  hierarchy, and note rows wrap on narrow screens.
+- `docs/adr/0001-primitives.md`: the ADR `crates/drypt-ledger/src/lib.rs:6`
+  already cited but that never existed. It records the shipped choices
+  (domain-separated BLAKE3 behind `NodeHasher`, ML-KEM-768 view/spend keys with
+  the implicit-rejection caveat, context-bound deterministic ML-DSA-65, and the
+  unadopted Goldilocks/FRI research code) with file citations and measured
+  sizes. README points at `docs/adr/` now.
+- Portal auth: `drypt serve` protects `/rpc`, `/vault`, `/amm` and `/asset`
+  with a bearer token when `DRYPT_SERVE_TOKEN` is set, but the portal never
+  sent one, so the documented deployment mode was unusable from the UI.
+  `portal/src/rpc.ts` now carries a token (`VITE_DRYPT_TOKEN` at build time,
+  `setAuthToken` for the desktop shell) on every POST; README and AGENT.md
+  say how. Verified in headless Chrome against a token-protected node: the
+  Cloud screen read height 0 / drypt/0, and the same request without the
+  header got 401.
+- Verified: `pnpm -C portal test` 26 passed (8 new in `notes.test.ts`),
+  `tsc --noEmit` and `vite build` green; and a browser run against a live node
+  (`drypt serve` on 8791, built app on 4181): imported a 1,000-drop note,
+  balance showed 1,000, sent 400 to the same address at height 3, the spent
+  note was removed, the 600-drop change was stored and reopened, and after a
+  fresh page load the note showed locked then reopened to 600 on unlock.
+- No `.git` in this workspace, so nothing was committed.
 
 ### 2026-12-11 - loop session 12
 
@@ -404,167 +341,3 @@ before a launch decision.
 - Sandbox note: the stale node on 8787 and Vite on 5173 cannot be killed
   (signals denied), so the end-to-end check used 8788 / 4174.
 - No `.git` in this workspace, so nothing was committed.
-
-### 2026-12-10 - loop session 8
-
-- Worked the only open task (external audit) as far as the workspace allows:
-  added real evidence instead of re-reading the brief.
-- `drypt-stable`: `mul_div_matches_a_limb_reference` checks `full_mul` against
-  an independent 32-bit-limb schoolbook product over edge and seeded random
-  values, then checks `div_rem_256` by the definition of division
-  (`q * d + r == a * b`, `r < d`, `None` iff `d == 0` or `hi >= d`).
-- `drypt-stable`: `random_operations_preserve_invariants_and_failure_is_atomic`
-  drives 2,000 deterministic random operations over every mutating method
-  (amounts near `u128::MAX`, prices from 0 to `u128::MAX`), asserting
-  vault/pool accounting after every step, that any error leaves the engine
-  unchanged - the general form of F5 - and the per-operation bounds: health
-  after mint/withdraw (S3), exact pool deltas after liquidation (S4/S5), and
-  collateral value <= stable burned after redemption (S6).
-- `drypt-crypto`: fixed `debug_output_redacts_note_contents`. The old rho
-  assertion compared a decimal Debug rendering against `"07".repeat(32)` and
-  could never fail; it now checks decimal and hex renderings of every field
-  and that exactly three fields are redacted (N2).
-- Updated `docs/audit-scope.md` (test counts, S1/S2/S5/S7 evidence, N2) and
-  regenerated `docs/audit-snapshot.sha256`.
-- Verified: `drypt-crypto` 14 + 4 KATs, `drypt-stable` 23, workspace 14 test
-  binaries / 164 tests green, workspace clippy `-D warnings` exit 0.
-- No `.git` in this workspace, so nothing was committed. The external audit
-  task stays open: it needs an outside auditor.
-
-### 2026-12-10 - loop session 7
-
-- Worked the only open task (external audit) as far as the workspace allows.
-- Verified the audit brief against the code instead of trusting it: ran the
-  gates (crypto+stable 35 passed + 4 KATs, portal typecheck), then checked
-  every file:line citation and every cited test name. All test names exist;
-  the `drypt-stable` line citations had drifted after session 6's F4/F5 work,
-  and C6's second test lives in `drypt-note`, not the audited crate.
-- Added two tests to `crates/drypt-crypto/src/seal.rs`:
-  `view_only_holder_reads_the_amount_but_cannot_open_owner_keys` (C6, real
-  ML-KEM) and `malformed_envelopes_and_payloads_fail_closed_without_panicking`
-  (C8: every payload truncation, a long extension, and every single-byte flip
-  in the payload, counter and both KEM ciphertexts).
-- The C6 test found N10: `Envelope::open` with a wrong-but-well-formed spend
-  seed succeeds via ML-KEM implicit rejection and returns non-matching keys,
-  so callers must compare the derived owner tag with the note's owner. Only
-  the CLI demo and the note tests call it today; documented for the auditor.
-- Re-grounded all citations in `docs/audit-scope.md` and generated
-  `docs/audit-snapshot.sha256` (the no-VCS pin the brief asks for).
-- Verified: workspace 14 test binaries / 162 tests green, workspace clippy
-  `-D warnings` exit 0, portal `tsc --noEmit` green.
-
-### 2026-12-10 - loop session 6
-
-- Audited the build plan against the running code instead of trusting the
-  ledger: 14 workspace test binaries (151 tests) green when run directly,
-  `desktop/` 11 passed, portal `tsc` and `vite build` green, clippy red with
-  two findings (and more behind them).
-- Implemented F4 as owner-keyed per-depositor shares: `PoolShare`, deposit /
-  withdraw / claim on the pool, and a liquidation that burns each stake
-  pro-rata and credits collateral by the same fraction with exact sums. The
-  aggregate `Pool` is always the sum of the shares. Exposed it through the CLI
-  `/vault` sandbox (`stability`, `unstake`, `claim`, `pool_share`) and the
-  portal Vault screen.
-- Found and fixed F5: `deposit`, `mint` and `liquidate` could mutate state and
-  then fail on a checked total overflow. All fallible work now precedes the
-  first mutation, with three regression tests.
-- Resolved N1 (typed `SealError::Rng`), N2 (redacting Debug), N3 (documented
-  indistinguishability), N4 (`DSA_CONTEXT` context string, KAT updated) and
-  N5 (`Params::max_price`). Fixed the workspace clippy debt.
-- Verified: `drypt-stable` 21, `drypt-crypto` 12 + 4 KATs, `drypt-cli` 7,
-  workspace clippy exit 0, portal typecheck and build green.
-
-### 2026-12-10 - loop session 5
-
-- Took the one open task (external audit) as far as this workspace allows:
-  wrote `docs/audit-scope.md` - scope by file:line, trust model, 8 crypto and
-  8 stable-unit invariants each mapped to its test, findings, open questions
-  and reproduction commands.
-- Reviewed both crates line by line and fixed three findings: F1 the note
-  payload AAD did not bind `spend_ct` (a swapped spend ciphertext still
-  authenticated and a view-only scan accepted the note); F2 `redeem` could
-  return an error after mutating earlier vaults; F3 `redeem` burned the full
-  vault debt even when the collateral could not cover it.
-- Added regression tests and known-answer vectors
-  (`crates/drypt-crypto/tests/vectors.rs`) for the hash framing, note key
-  derivation, commitment/nullifier and deterministic ML-DSA encoding.
-- Verified: drypt-crypto 11 passed, drypt-stable 13 passed, vectors 4 passed,
-  clippy clean on both crates, and all 14 workspace test binaries exit 0.
-  `cargo test --workspace` itself hangs during orchestration in this sandbox
-  (see State); the binaries are green when run directly.
-- Left F4 open on purpose: the stability pool has no share accounting, so
-  liquidation collateral cannot be withdrawn. That is a design decision, not a
-  rush fix.
-
-### 2026-12-10 - loop session 4
-
-- Re-verified the two claimed blockers instead of trusting them: the wasm32
-  target *could* be installed by pointing rustup at a workspace-local
-  `RUSTUP_HOME`, so the wasm transport was in reach after all.
-- Shipped it end to end: `crates/drypt-wasm` now emits a wasm artifact
-  (`cdylib` + `rlib`, wasm-bindgen pinned `=0.2.130`, getrandom `wasm_js` and
-  `js` bridges for the 0.4 and 0.2 copies), `portal/build-wasm.sh` (pnpm wasm)
-  generates the glue, `portal/src/wasm.ts` loads it lazily and
-  `VITE_DRYPT_TRANSPORT=wasm` routes `/rpc` through it while the vault stays on
-  HTTP.
-- Verified: wasm build finished (13m 25s cold) and `pnpm wasm:check` reports
-  `wasm node ok: drypt/0, height 0, 0 notes`; the portal rendered Cloud status
-  from the in-page node in headless Chrome on both the dev server and a
-  `vite preview` of the built app with no HTTP node running; workspace suite
-  142 passed, 0 failed; portal typecheck and build green.
-- Sandbox note: the wasm toolchain lives in `.rustup-home` with a
-  `.wasm-sysroot` shim and wasm builds use `CARGO_TARGET_DIR=target/wasm-build`
-  because a stale cargo process holds the default target lock.
-- The external audit task stays open: it needs an outside auditor.
-
-### 2026-12-10 - loop session 3
-
-- Moved the research task for real: fetched primary sources for all four
-  spikes and recorded them in `docs/research-spikes.md` (threshold survey,
-  threshold Dilithium, TRaccoon, Olingo, RFC 9381, LB-VRF, LaBRADOR toolkit,
-  RoKoko, RoK and Roll, Greyhound). Every _[verify]_ on spikes 1, 2 and 4 is
-  now either sourced or replaced with a measured number.
-- Shipped the commit-reveal randomness beacon
-  (`crates/drypt-consensus/src/beacon.rs`, 10 tests) as spike 2's documented
-  fallback: epoch-bound commitments and output, reveal order cannot affect the
-  result, withheld reveals stall instead of biasing.
-- Added `drypt bench` to the CLI: exact sizes and per-op timings for ML-DSA-65,
-  ML-KEM-768, BLAKE3, MMR inclusion proofs and the beacon. These numbers back
-  the decisions: a ~100 KB lattice proof is ~3x a devnet block payload, and a
-  720 B MMR proof verifies in 4.4 µs.
-- Wrote spike 1's comparison table and recommendation (policy multisig for
-  custody now, threshold ML-DSA only after standardization) and spike 3's
-  stake/unbond/slash state machine with its visibility map and stage-1
-  decision.
-- Built the spike-4 prototype in `crates/drypt-research`: field, NTT/LDE,
-  Merkle commitments, FRI and the range + conservation circuit (19 tests).
-  Release numbers: 95,488 B proof, 18.9 ms prove, 1.22 ms verify. It is a
-  measurement prototype (no ZK masking), so adoption stays behind the audit.
-- No `.git` in this workspace, so nothing was committed.
-
-### 2026-12-10 - loop session 2
-
-- Wrote `docs/research-spikes.md`: PQ threshold signatures, PQ VRFs, shielded
-  staking and lattice SNARKs, each with why it matters, sourced background,
-  options, risks and an exit criterion. Spikes stay open until measured.
-- Search access was partial this session; unsourced specifics are marked
-  _[verify]_ rather than asserted.
-
-- Confirmed the previous session's consensus work against the real gate:
-  `drypt-consensus` has 34 passing tests covering fork choice, reorgs, peer
-  bookkeeping, orphan handling and the wire codec; checked it off.
-- Implemented the desktop keychain + local-storage wiring end to end (Rust
-  modules, Tauri commands, portal bridge, endpoint consumption, window
-  placement) and verified with `cargo test` in `desktop/` (11 passed) plus the
-  portal build.
-- Shipped the thaypley connector verifier behind a `thaypley` feature in
-  `drypt-connectors` and moved the CLI demo onto it; workspace suite now 113
-  passed, 0 failed.
-- Recovered `portal/src/format.ts` from the built bundle after an accidental
-  overwrite; portal typecheck and build are green again.
-
-### 2026-12-10 - loop session 1
-
-- Bootstrapped this ledger from `TODO.md`.
-- Baseline gates: Rust suite 78 passed; portal typecheck green.
-- Started the consensus peer/fork-choice task.

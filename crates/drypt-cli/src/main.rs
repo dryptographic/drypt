@@ -16,6 +16,7 @@ use drypt_agent::{
     Agent, Capability, Keychain, MemoryKeychain, Outcome, ProviderConfig, Tool, redact,
 };
 use drypt_amm::{Amm, Side};
+use drypt_asset::{AssetId, Descriptor, NATIVE_ASSET, Registry as AssetRegistry};
 use drypt_connectors::{Claim, Registry, challenge, thaypley};
 use drypt_consensus::{Beacon, beacon_commitment};
 use drypt_crypto::{
@@ -25,7 +26,7 @@ use drypt_crypto::{
 use drypt_ledger::{Ledger, Mmr, verify as verify_inclusion};
 use drypt_node::Node as RpcNode;
 use drypt_note::{Address, Kem};
-use drypt_rpc::PROTOCOL_VERSION;
+use drypt_rpc::{PROTOCOL_VERSION, Request, Response};
 use drypt_stable::{Params, StableEngine, WAD, mul_div, mul_wad};
 
 const RULE: usize = 68;
@@ -166,7 +167,7 @@ fn run_demo(phrase: &str) -> Result<(), String> {
     let plaintext = NotePlaintext {
         amount: 1_000,
         rho: seed32(phrase, b"rho"),
-        policy: [0u8; 32],
+        asset: [0u8; 32],
     };
     let (sealed, sender_keys) =
         seal(&kem, &hasher, &address, 0, &plaintext).map_err(|error| error.to_string())?;
@@ -548,6 +549,7 @@ struct ServeState {
     node: RpcNode,
     engine: StableEngine,
     amm: Amm,
+    assets: AssetRegistry,
     price: u128,
     /// Bearer token required on the stateful routes, when set.
     token: Option<String>,
@@ -912,6 +914,167 @@ fn handle_amm(state: &mut ServeState, body: &str) -> String {
     }
 }
 
+/// Renders the asset registry as the Assets screen's JSON state.
+fn asset_state(
+    registry: &AssetRegistry,
+    minted: Option<serde_json::Value>,
+    event: Option<String>,
+    error: Option<String>,
+) -> String {
+    let assets: Vec<serde_json::Value> = registry
+        .list()
+        .map(|asset| {
+            serde_json::json!({
+                "id": hex::encode(asset.id),
+                "name": asset.descriptor.name,
+                "symbol": asset.descriptor.symbol,
+                "decimals": asset.descriptor.decimals,
+                "minted": asset.minted.to_string(),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "assets": assets,
+        "minted": minted,
+        "event": event.filter(|event| !event.is_empty()),
+        "error": error,
+    })
+    .to_string()
+}
+
+/// Applies one asset action and returns the full registry state.
+///
+/// `replay` restores journaled state at boot: registry mutations are applied,
+/// but a mint never seals or submits again - the note was created once and the
+/// node's block log already holds its commitment.
+fn handle_asset(state: &mut ServeState, body: &str, replay: bool) -> String {
+    let request: serde_json::Value = match serde_json::from_str(body) {
+        Ok(request) => request,
+        Err(error) => return asset_state(&state.assets, None, None, Some(error.to_string())),
+    };
+    let mut minted = None;
+    let outcome: Result<String, String> = match request["action"].as_str().unwrap_or_default() {
+        "status" => Ok(String::new()),
+        "reset" => {
+            state.assets = AssetRegistry::new();
+            Ok("registry reset".into())
+        }
+        "register" => register_asset(state, &request),
+        "mint" => mint_asset(state, &request, replay, &mut minted),
+        other => Err(format!("unknown action {other:?}")),
+    };
+    match outcome {
+        Ok(event) => asset_state(&state.assets, minted, Some(event), None),
+        Err(error) => asset_state(&state.assets, minted, None, Some(error)),
+    }
+}
+
+fn register_asset(state: &mut ServeState, request: &serde_json::Value) -> Result<String, String> {
+    let name = request["name"].as_str().ok_or("name is required")?;
+    let symbol = request["symbol"].as_str().ok_or("symbol is required")?;
+    let decimals = request["decimals"].as_u64().ok_or("decimals is required")?;
+    let decimals = u8::try_from(decimals).map_err(|_| "decimals must fit in a byte")?;
+    let descriptor = Descriptor::new(name, symbol, decimals).map_err(|error| error.to_string())?;
+    let id = state
+        .assets
+        .register(descriptor)
+        .map_err(|error| error.to_string())?;
+    Ok(format!("registered {symbol} · {}", hex::encode(id)))
+}
+
+fn mint_asset(
+    state: &mut ServeState,
+    request: &serde_json::Value,
+    replay: bool,
+    minted: &mut Option<serde_json::Value>,
+) -> Result<String, String> {
+    let asset = match request["asset"].as_str().unwrap_or("native") {
+        "native" => NATIVE_ASSET,
+        raw => {
+            let bytes = hex::decode(raw).map_err(|_| "asset is not hex")?;
+            AssetId::try_from(bytes.as_slice()).map_err(|_| "asset must be 32 bytes")?
+        }
+    };
+    let amount = request["amount"]
+        .as_str()
+        .ok_or("amount must be a decimal string")?
+        .parse::<u64>()
+        .map_err(|_| "amount must be a u64 decimal string")?;
+
+    // Mint into a copy first: a sealing or submission failure must leave the
+    // registry exactly as it was.
+    let mut registry = state.assets.clone();
+    let total = registry.mint(asset, amount).map_err(|error| error.to_string())?;
+    let symbol = registry
+        .get(&asset)
+        .map(|asset| asset.descriptor.symbol.clone())
+        .unwrap_or_default();
+
+    if replay {
+        state.assets = registry;
+        return Ok(format!("replayed mint of {amount} {symbol}"));
+    }
+
+    let view_pk = hex::decode(request["address"]["view_pk"].as_str().unwrap_or_default())
+        .map_err(|_| "address.view_pk is not hex")?;
+    let spend_pk = hex::decode(request["address"]["spend_pk"].as_str().unwrap_or_default())
+        .map_err(|_| "address.spend_pk is not hex")?;
+    let address = Address { view_pk, spend_pk };
+
+    let mut rho = [0u8; 32];
+    getrandom::fill(&mut rho).map_err(|_| "the OS random number generator failed")?;
+    let mut counter = [0u8; 8];
+    getrandom::fill(&mut counter).map_err(|_| "the OS random number generator failed")?;
+    let plaintext = NotePlaintext {
+        amount,
+        rho,
+        asset,
+    };
+    let (sealed, keys) = seal(
+        &MlKem768Kem,
+        &Blake3Hasher,
+        &address,
+        u64::from_le_bytes(counter),
+        &plaintext,
+    )
+    .map_err(|error| error.to_string())?;
+    let commitment = plaintext
+        .to_note(&keys, &Blake3Hasher)
+        .commitment(&Blake3Hasher);
+
+    let block = match state.node.handle(Request::Draft {
+        notes: vec![hex::encode(commitment)],
+        nullifiers: Vec::new(),
+    }) {
+        Response::Drafted { block, .. } => block,
+        Response::Error(error) => return Err(error.message),
+        other => return Err(format!("unexpected draft answer: {other:?}")),
+    };
+    match state.node.handle(Request::Submit { block }) {
+        Response::Submitted { block_id } => {
+            *minted = Some(serde_json::json!({
+                "asset": hex::encode(asset),
+                "amount": amount.to_string(),
+                "commitment": hex::encode(commitment),
+                "envelope": {
+                    "view_ct": hex::encode(&sealed.envelope.view_ct),
+                    "spend_ct": hex::encode(&sealed.envelope.spend_ct),
+                    "counter": sealed.envelope.counter,
+                },
+                "payload": hex::encode(&sealed.payload),
+            }));
+            state.assets = registry;
+            Ok(format!(
+                "minted {amount} {symbol} · total {total} · note {} · block {}",
+                &hex::encode(commitment)[..12],
+                &block_id[..12.min(block_id.len())]
+            ))
+        }
+        Response::Error(error) => Err(error.message),
+        other => Err(format!("unexpected submit answer: {other:?}")),
+    }
+}
+
 /// Serves the drypt-rpc contract over HTTP until the process is stopped.
 ///
 /// With a data directory the node's chain and the sandbox engines are
@@ -927,6 +1090,7 @@ fn run_serve(addr: &str, data_dir: Option<PathBuf>) -> Result<(), String> {
     println!("  POST /rpc     the drypt-rpc JSON contract");
     println!("  POST /vault   the stable unit sandbox");
     println!("  POST /amm     the ownerless pool sandbox");
+    println!("  POST /asset   the fungible asset sandbox");
     println!("  GET  /health  liveness and protocol version");
     if let Some(dir) = &data_dir {
         println!("  data          {} (chain and sandboxes survive restarts)", dir.display());
@@ -968,6 +1132,7 @@ fn serve_state(data_dir: Option<&Path>, token: Option<String>) -> Result<ServeSt
         node,
         engine,
         amm: Amm::new(),
+        assets: AssetRegistry::new(),
         price: WAD,
         token,
         journal,
@@ -979,6 +1144,9 @@ fn serve_state(data_dir: Option<&Path>, token: Option<String>) -> Result<ServeSt
             }
             "amm" => {
                 handle_amm(&mut state, body);
+            }
+            "asset" => {
+                handle_asset(&mut state, body, true);
             }
             other => return Err(format!("sandbox journal has unknown route {other:?}")),
         }
@@ -1049,7 +1217,7 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
 
     let protected = matches!(
         (method.as_str(), path.as_str()),
-        ("POST", "/rpc") | ("POST", "/vault") | ("POST", "/amm")
+        ("POST", "/rpc") | ("POST", "/vault") | ("POST", "/amm") | ("POST", "/asset")
     );
     if protected {
         let authorized = {
@@ -1097,6 +1265,16 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
                 match state.record("amm", &body) {
                     Ok(()) => handle_amm(&mut state, &body),
                     Err(error) => amm_state(&state.amm, None, Some(error)),
+                }
+            };
+            respond(reader.get_mut(), "200 OK", "application/json", &response)
+        }
+        ("POST", "/asset") => {
+            let response = {
+                let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
+                match state.record("asset", &body) {
+                    Ok(()) => handle_asset(&mut state, &body, false),
+                    Err(error) => asset_state(&state.assets, None, None, Some(error)),
                 }
             };
             respond(reader.get_mut(), "200 OK", "application/json", &response)
@@ -1359,6 +1537,7 @@ mod tests {
                 node: RpcNode::new(),
                 engine: StableEngine::new(Params::default()).expect("params"),
                 amm: Amm::new(),
+                assets: AssetRegistry::new(),
                 price: WAD,
                 token: token.map(str::to_owned),
                 journal: None,
@@ -1412,6 +1591,7 @@ mod tests {
             node: RpcNode::open(&dir).expect("open"),
             engine: StableEngine::new(Params::default()).expect("params"),
             amm: Amm::new(),
+            assets: AssetRegistry::new(),
             price: WAD,
             token: None,
             journal: None,
@@ -1587,6 +1767,7 @@ mod tests {
             node: RpcNode::new(),
             engine: StableEngine::new(Params::default()).expect("params"),
             amm: Amm::new(),
+            assets: AssetRegistry::new(),
             price: WAD,
             token: None,
             journal: None,
@@ -1642,6 +1823,7 @@ mod tests {
             node: RpcNode::new(),
             engine: StableEngine::new(Params::default()).expect("params"),
             amm: Amm::new(),
+            assets: AssetRegistry::new(),
             price: WAD,
             token: None,
             journal: None,
@@ -1691,5 +1873,67 @@ mod tests {
         let reset = handle_amm(&mut state, r#"{"action":"reset"}"#);
         assert!(reset.contains("pool reset"), "{reset}");
         assert!(reset.contains("\"shares\":\"0\""), "{reset}");
+    }
+
+    #[test]
+    fn asset_surface_registers_and_mints() {
+        let mut state = ServeState {
+            node: RpcNode::new(),
+            engine: StableEngine::new(Params::default()).expect("params"),
+            amm: Amm::new(),
+            assets: AssetRegistry::new(),
+            price: WAD,
+            token: None,
+            journal: None,
+        };
+        let registered = handle_asset(
+            &mut state,
+            r#"{"action":"register","name":"Solar","symbol":"SOLR","decimals":6}"#,
+            false,
+        );
+        assert!(registered.contains("registered SOLR"), "{registered}");
+        assert!(registered.contains("\"symbol\":\"SOLR\""), "{registered}");
+
+        let view = kem_keypair(&[7u8; 64]);
+        let spend = kem_keypair(&[9u8; 64]);
+        let body = serde_json::json!({
+            "action": "mint",
+            "asset": "native",
+            "amount": "100",
+            "address": {
+                "view_pk": hex::encode(&view.public_key),
+                "spend_pk": hex::encode(&spend.public_key),
+            }
+        })
+        .to_string();
+        let minted = handle_asset(&mut state, &body, false);
+        assert!(minted.contains("\"amount\":\"100\""), "{minted}");
+        assert!(minted.contains("\"commitment\":\""), "{minted}");
+        assert!(minted.contains("\"minted\":\"100\""), "{minted}");
+        match state.node.handle(Request::Status) {
+            Response::Status(status) => assert_eq!(status.height, 1),
+            other => panic!("unexpected status {other:?}"),
+        }
+
+        // Replaying the journal restores the registry but never submits again.
+        let mut replayed = ServeState {
+            node: RpcNode::new(),
+            engine: StableEngine::new(Params::default()).expect("params"),
+            amm: Amm::new(),
+            assets: AssetRegistry::new(),
+            price: WAD,
+            token: None,
+            journal: None,
+        };
+        let answer = handle_asset(&mut replayed, &body, true);
+        assert!(answer.contains("replayed mint"), "{answer}");
+        assert_eq!(
+            replayed.assets.get(&NATIVE_ASSET).expect("native").minted,
+            100
+        );
+        match replayed.node.handle(Request::Status) {
+            Response::Status(status) => assert_eq!(status.height, 0),
+            other => panic!("unexpected status {other:?}"),
+        }
     }
 }

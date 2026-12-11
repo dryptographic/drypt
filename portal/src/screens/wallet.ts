@@ -1,5 +1,14 @@
 import { shortHex } from "../format";
 import { count, exact, object, text, wad } from "../json.ts";
+import {
+  addNote,
+  loadNotes,
+  parseSealedNote,
+  removeNote,
+  saveNotes,
+  type SealedNote,
+  type StoredNote,
+} from "../notes.ts";
 import { draftBlock, fetchNote, submitBlock, type NoteView } from "../rpc";
 import { el, message, problem, screenHead, spinner } from "../ui";
 import { loadWasmWallet, type WasmWallet } from "../wasm";
@@ -16,6 +25,13 @@ type SealedOutput = {
   payload: string;
   commitment: string;
 };
+
+/** What the unlocked wallet knows about one stored note. */
+type NoteState =
+  | { kind: "opening" }
+  | { kind: "held"; note: OpenedNote; onChain: boolean }
+  | { kind: "foreign" }
+  | { kind: "failed"; detail: string };
 
 export function mountWallet(root: HTMLElement): () => void {
   const input = el("input", {
@@ -131,7 +147,7 @@ export function mountWallet(root: HTMLElement): () => void {
       form,
       result,
     ),
-    spendCard(track),
+    ...walletCards(track),
     el(
       "section",
       { class: "card" },
@@ -146,11 +162,14 @@ export function mountWallet(root: HTMLElement): () => void {
 }
 
 /**
- * Unlocks a wallet from a phrase and spends one of its notes: open the input,
- * prove it is on chain, seal the recipient's output plus change back to the
- * wallet, then draft and submit the block.
+ * The wallet proper: one phrase unlocks the page, the notes you hold live in
+ * this browser, and spending picks one of them and keeps the change.
+ *
+ * A note is only reachable with its sealed ciphertext, so custody is the whole
+ * game: the sender hands over JSON, the recipient imports it, and every spend
+ * stores its change output back into the same store.
  */
-function spendCard(track: (commitment: string) => void): HTMLElement {
+function walletCards(track: (commitment: string) => void): HTMLElement[] {
   const phrase = el("input", {
     name: "phrase",
     type: "password",
@@ -161,27 +180,194 @@ function spendCard(track: (commitment: string) => void): HTMLElement {
   });
   const unlock = el("button", { class: "button", type: "button" }, "Unlock");
   const addressSlot = el("div", { class: "slot", "aria-live": "polite" });
-  const feedback = el("p", { class: "feedback", "aria-live": "polite" });
-  const receipt = el("div", { class: "slot", "aria-live": "polite" });
+  const keyFeedback = el("p", { class: "feedback", "aria-live": "polite" });
 
-  const inputView = hexField("view ct");
-  const inputSpend = hexField("spend ct");
-  const inputCounter = el("input", { name: "counter", value: "0", inputmode: "numeric", "aria-label": "Counter" });
-  const inputPayload = hexField("payload");
+  const balance = el(
+    "p",
+    { class: "card-note", "aria-live": "polite" },
+    "Locked. Unlock your wallet to see amounts.",
+  );
+  const notesList = el("ul", { class: "notes" });
+  const importInput = el("textarea", {
+    name: "sealed",
+    rows: "2",
+    spellcheck: "false",
+    placeholder: '{"envelope":{"view_ct":"…","spend_ct":"…","counter":0},"payload":"…"}',
+    "aria-label": "Sealed note JSON",
+  });
+  const importButton = el("button", { class: "button ghost", type: "button" }, "Import note");
+  const notesFeedback = el("p", { class: "feedback", "aria-live": "polite" });
+
+  const noteSelect = el("select", { name: "note", "aria-label": "Note to spend" });
   const toView = hexField("recipient view key");
   const toSpend = hexField("recipient spend key");
-  const amount = el("input", { name: "amount", value: "100", inputmode: "numeric", "aria-label": "Amount in drops" });
-
+  const amount = el("input", {
+    name: "amount",
+    value: "100",
+    inputmode: "numeric",
+    "aria-label": "Amount in drops",
+  });
   const send = el("button", { class: "button", type: "button" }, "Send");
   send.disabled = true;
+  const sendFeedback = el("p", { class: "feedback", "aria-live": "polite" });
+  const receipt = el("div", { class: "slot", "aria-live": "polite" });
 
   let wallet: WasmWallet | null = null;
   let own: Address | null = null;
+  let notes: StoredNote[] = loadNotes();
+  const opened = new Map<string, NoteState>();
+  /** Bumped on every unlock so an in-flight open cannot cross wallets. */
+  let generation = 0;
+
+  function persist(): string | null {
+    try {
+      saveNotes(notes);
+      return null;
+    } catch (error) {
+      return `Could not save notes: ${message(error)}`;
+    }
+  }
+
+  function render(): void {
+    renderNotes();
+    renderBalance();
+    renderSelect();
+    send.disabled = !wallet || notes.length === 0;
+  }
+
+  function renderNotes(): void {
+    notesList.replaceChildren();
+    if (notes.length === 0) {
+      notesList.append(
+        el(
+          "li",
+          {},
+          el("div", { class: "empty" }, "No notes yet. Import a sealed note from a sender."),
+        ),
+      );
+      return;
+    }
+    for (const note of notes) {
+      const state = opened.get(note.commitment);
+      const status = el("span", { class: "note-status" }, describe(state));
+      if (state?.kind === "held" && state.onChain) status.dataset.tone = "ok";
+      notesList.append(
+        el(
+          "li",
+          { class: "note-row" },
+          el("code", { title: note.commitment }, shortHex(note.commitment)),
+          el("span", { class: "grow" }),
+          status,
+          copyButton(JSON.stringify(note.sealed), "Copy sealed note"),
+          removeControl(note.commitment, state?.kind === "held"),
+        ),
+      );
+    }
+  }
+
+  function renderBalance(): void {
+    if (!wallet) {
+      balance.textContent =
+        notes.length === 0
+          ? "No notes held."
+          : `${plural(notes.length, "note")} held · unlock to see amounts.`;
+      return;
+    }
+    let total = 0n;
+    let onChain = 0;
+    for (const note of notes) {
+      const state = opened.get(note.commitment);
+      if (state?.kind === "held" && state.onChain) {
+        total += BigInt(state.note.amount);
+        onChain += 1;
+      }
+    }
+    if (notes.length === 0) {
+      balance.textContent = "No notes held.";
+      return;
+    }
+    const pending = notes.length - onChain;
+    balance.textContent = `Holding ${total} drops in ${plural(onChain, "note")}${
+      pending > 0 ? ` · ${pending} not on chain` : ""
+    }.`;
+  }
+
+  function renderSelect(): void {
+    const previous = noteSelect.value;
+    noteSelect.replaceChildren();
+    for (const note of notes) {
+      const state = opened.get(note.commitment);
+      const label =
+        state?.kind === "held"
+          ? `${shortHex(note.commitment)} · ${state.note.amount} drops`
+          : shortHex(note.commitment);
+      noteSelect.append(el("option", { value: note.commitment }, label));
+    }
+    if (notes.some((note) => note.commitment === previous)) noteSelect.value = previous;
+  }
+
+  function removeControl(commitment: string, held: boolean): HTMLElement {
+    const button = el(
+      "button",
+      { class: "copy", type: "button", "aria-label": `Forget ${shortHex(commitment)}` },
+      "remove",
+    );
+    let armed = false;
+    let timer = 0;
+    button.addEventListener("click", () => {
+      // A held note is money: the first click only arms, the second removes.
+      if (held && !armed) {
+        armed = true;
+        button.textContent = "confirm";
+        timer = window.setTimeout(() => {
+          armed = false;
+          button.textContent = "remove";
+        }, 3_000);
+        return;
+      }
+      window.clearTimeout(timer);
+      const previous = notes;
+      notes = removeNote(notes, commitment);
+      opened.delete(commitment);
+      const failure = persist();
+      if (failure) {
+        notes = previous;
+        notesFeedback.textContent = failure;
+        notesFeedback.dataset.tone = "error";
+      }
+      render();
+    });
+    return button;
+  }
+
+  async function openStored(note: StoredNote): Promise<void> {
+    const active = wallet;
+    if (!active) return;
+    const current = opened.get(note.commitment);
+    if (current?.kind === "held") return;
+    const token = generation;
+    opened.set(note.commitment, { kind: "opening" });
+    render();
+    try {
+      const read = openedNote(active.open_note(JSON.stringify(note.sealed)));
+      if (read.commitment !== note.commitment) {
+        // ML-KEM decapsulation rejects implicitly, so the commitment - not an
+        // error - is what proves the note is really addressed to this wallet.
+        opened.set(note.commitment, { kind: "foreign" });
+      } else {
+        const onChain = await fetchNote(note.commitment);
+        opened.set(note.commitment, { kind: "held", note: read, onChain: onChain !== null });
+      }
+    } catch (error) {
+      opened.set(note.commitment, { kind: "failed", detail: message(error) });
+    }
+    if (token === generation) render();
+  }
 
   unlock.addEventListener("click", () => {
     if (!phrase.value.trim()) {
-      feedback.textContent = "Enter your recovery phrase.";
-      feedback.dataset.tone = "error";
+      keyFeedback.textContent = "Enter your recovery phrase.";
+      keyFeedback.dataset.tone = "error";
       return;
     }
     unlock.disabled = true;
@@ -199,76 +385,121 @@ function spendCard(track: (commitment: string) => void): HTMLElement {
         }
         wallet = loaded;
         own = addressOf(loaded.address());
+        generation += 1;
+        opened.clear();
         addressSlot.replaceChildren(addressView(own));
-        send.disabled = false;
         phrase.value = "";
-        feedback.textContent = "Unlocked. The phrase stays in this page.";
-        feedback.dataset.tone = "ok";
+        keyFeedback.textContent = "Unlocked. The phrase stays in this page.";
+        keyFeedback.dataset.tone = "ok";
+        render();
+        for (const note of [...notes]) void openStored(note);
+      })
+      .catch((error: unknown) => {
+        addressSlot.replaceChildren(problem("Unlock failed", message(error)));
       })
       .finally(() => {
         unlock.disabled = false;
       });
   });
 
+  importButton.addEventListener("click", () => {
+    void runImport();
+  });
+
+  async function runImport(): Promise<void> {
+    const active = wallet;
+    if (!active) {
+      notesFeedback.textContent = "Unlock your wallet first: opening a note needs your keys.";
+      notesFeedback.dataset.tone = "error";
+      return;
+    }
+    let sealed: SealedNote;
+    try {
+      sealed = parseSealedNote(importInput.value.trim());
+    } catch (error) {
+      notesFeedback.textContent = message(error);
+      notesFeedback.dataset.tone = "error";
+      return;
+    }
+    importButton.disabled = true;
+    notesFeedback.textContent = "Opening the note…";
+    delete notesFeedback.dataset.tone;
+    try {
+      const note = openedNote(active.open_note(JSON.stringify(sealed)));
+      if (!(await fetchNote(note.commitment))) {
+        throw new Error("The node has no note with that commitment yet.");
+      }
+      const already = notes.some((entry) => entry.commitment === note.commitment);
+      const previous = notes;
+      notes = addNote(notes, { commitment: note.commitment, sealed });
+      const failure = persist();
+      if (failure) {
+        notes = previous;
+        throw new Error(failure);
+      }
+      opened.set(note.commitment, { kind: "held", note, onChain: true });
+      importInput.value = "";
+      notesFeedback.textContent = already
+        ? "Already held · refreshed."
+        : `Imported · ${note.amount} drops.`;
+      notesFeedback.dataset.tone = "ok";
+      track(note.commitment);
+      render();
+    } catch (error) {
+      notesFeedback.textContent = message(error);
+      notesFeedback.dataset.tone = "error";
+    } finally {
+      importButton.disabled = false;
+    }
+  }
+
   send.addEventListener("click", () => {
-    if (!wallet || !own) return;
     void runSend();
   });
 
   async function runSend(): Promise<void> {
-    if (!wallet || !own) return;
-    const viewCt = inputView.value.trim();
-    const spendCt = inputSpend.value.trim();
-    const payload = inputPayload.value.trim();
-    const counter = Number(inputCounter.value.trim());
-    if (!/^(0|[1-9][0-9]*)$/.test(inputCounter.value.trim())) {
-      feedback.textContent = "The counter is the note's unsigned integer.";
-      feedback.dataset.tone = "error";
+    const active = wallet;
+    const mine = own;
+    if (!active || !mine) return;
+    const commitment = noteSelect.value;
+    const state = opened.get(commitment);
+    if (state?.kind !== "held" || !state.onChain) {
+      sendFeedback.textContent = "Pick a note that is on chain.";
+      sendFeedback.dataset.tone = "error";
       return;
     }
     const to = { view_pk: toView.value.trim(), spend_pk: toSpend.value.trim() };
-    if (!HEX.test(viewCt) || !HEX.test(spendCt) || !HEX.test(payload)) {
-      feedback.textContent = "The sealed note is hex: view ct, spend ct and payload.";
-      feedback.dataset.tone = "error";
-      return;
-    }
     if (!HEX.test(to.view_pk) || !HEX.test(to.spend_pk)) {
-      feedback.textContent = "The recipient address is hex: a view key and a spend key.";
-      feedback.dataset.tone = "error";
-      return;
-    }
-    if (!Number.isSafeInteger(counter) || counter < 0) {
-      feedback.textContent = "The counter is the note's unsigned integer.";
-      feedback.dataset.tone = "error";
+      sendFeedback.textContent = "The recipient address is hex: a view key and a spend key.";
+      sendFeedback.dataset.tone = "error";
       return;
     }
     if (!/^(0|[1-9][0-9]*)$/.test(amount.value.trim())) {
-      feedback.textContent = "The amount is a whole number of drops.";
-      feedback.dataset.tone = "error";
+      sendFeedback.textContent = "The amount is a whole number of drops.";
+      sendFeedback.dataset.tone = "error";
+      return;
+    }
+    const sending = BigInt(amount.value.trim());
+    const total = BigInt(state.note.amount);
+    if (sending === 0n) {
+      sendFeedback.textContent = "The amount is zero.";
+      sendFeedback.dataset.tone = "error";
+      return;
+    }
+    if (sending > total) {
+      sendFeedback.textContent = "The amount exceeds the note.";
+      sendFeedback.dataset.tone = "error";
       return;
     }
 
-    const sending = BigInt(amount.value.trim());
     send.disabled = true;
     receipt.replaceChildren();
-    feedback.textContent = "Opening your note…";
-    delete feedback.dataset.tone;
+    sendFeedback.textContent = "Sealing outputs…";
+    delete sendFeedback.dataset.tone;
     try {
-      const note = openedNote(
-        wallet.open_note(
-          JSON.stringify({ envelope: { view_ct: viewCt, spend_ct: spendCt, counter }, payload }),
-        ),
-      );
-      const onChain = await fetchNote(note.commitment);
-      if (!onChain) throw new Error("That note is not on chain under this wallet's key.");
-      const total = BigInt(note.amount);
-      if (sending === 0n) throw new Error("The amount is zero.");
-      if (sending > total) throw new Error("The amount exceeds the note.");
-
-      feedback.textContent = "Sealing outputs…";
       const outputs: SealedOutput[] = [
         sealedOutput(
-          wallet.seal_note(
+          active.seal_note(
             JSON.stringify({
               address: to,
               counter: randomCounter(),
@@ -283,9 +514,9 @@ function spendCard(track: (commitment: string) => void): HTMLElement {
       if (change > 0n) {
         outputs.push(
           sealedOutput(
-            wallet.seal_note(
+            active.seal_note(
               JSON.stringify({
-                address: own,
+                address: mine,
                 counter: randomCounter(),
                 amount: change.toString(),
                 rho: randomHex(32),
@@ -296,62 +527,103 @@ function spendCard(track: (commitment: string) => void): HTMLElement {
         );
       }
 
-      feedback.textContent = "Drafting the block…";
+      sendFeedback.textContent = "Drafting the block…";
       const draft = await draftBlock(
         outputs.map((output) => output.commitment),
-        [note.nullifier],
+        [state.note.nullifier],
       );
-      feedback.textContent = "Submitting…";
+      sendFeedback.textContent = "Submitting…";
       const blockId = await submitBlock(draft.block);
-      feedback.textContent = `Sent · block ${shortHex(blockId)} at height ${draft.height}`;
-      feedback.dataset.tone = "ok";
+      sendFeedback.textContent = `Sent · block ${shortHex(blockId)} at height ${draft.height}`;
+      sendFeedback.dataset.tone = "ok";
       receipt.append(outputsView(outputs, change));
+
+      notes = removeNote(notes, commitment);
+      opened.delete(commitment);
+      if (change > 0n) {
+        const changeOutput = outputs[1];
+        notes = addNote(notes, {
+          commitment: changeOutput.commitment,
+          sealed: { envelope: changeOutput.envelope, payload: changeOutput.payload },
+        });
+      }
+      const failure = persist();
+      if (failure) {
+        sendFeedback.textContent = `${failure} Copy the change note from the receipt now.`;
+        sendFeedback.dataset.tone = "error";
+      }
+      render();
       for (const output of outputs) track(output.commitment);
+      if (change > 0n) {
+        const storedChange = notes.find((entry) => entry.commitment === outputs[1].commitment);
+        if (storedChange) await openStored(storedChange);
+      }
     } catch (error) {
-      feedback.textContent = message(error);
-      feedback.dataset.tone = "error";
+      sendFeedback.textContent = message(error);
+      sendFeedback.dataset.tone = "error";
     } finally {
-      send.disabled = false;
+      render();
     }
   }
 
-  return el(
-    "section",
-    { class: "card form" },
-    el("h2", {}, "Spend"),
+  render();
+
+  return [
     el(
-      "p",
-      { class: "card-note" },
-      "Your phrase derives the keys in this page; the node only sees commitments and nullifiers.",
+      "section",
+      { class: "card form" },
+      el("h2", {}, "Your wallet"),
+      el(
+        "p",
+        { class: "card-note" },
+        "Your phrase derives the keys in this page; the node only sees commitments and nullifiers.",
+      ),
+      el(
+        "div",
+        { class: "form-row" },
+        el("label", { class: "field" }, el("span", {}, "Recovery phrase"), phrase),
+      ),
+      el("div", { class: "actions" }, unlock),
+      addressSlot,
+      keyFeedback,
     ),
-    el("div", { class: "form-row" }, el("label", { class: "field" }, el("span", {}, "Recovery phrase"), phrase)),
-    el("div", { class: "actions" }, unlock),
-    addressSlot,
-    el("h3", {}, "Your note"),
     el(
-      "div",
-      { class: "form-row" },
-      el("label", { class: "field" }, el("span", {}, "View ct"), inputView),
-      el("label", { class: "field" }, el("span", {}, "Spend ct"), inputSpend),
+      "section",
+      { class: "card form" },
+      el("h2", {}, "Notes"),
+      balance,
+      notesList,
+      el("h3", {}, "Import"),
+      el(
+        "p",
+        { class: "card-note" },
+        "Paste the sealed note a sender gave you. It stays in this browser; losing it loses the funds.",
+      ),
+      importInput,
+      el("div", { class: "actions" }, importButton),
+      notesFeedback,
     ),
     el(
-      "div",
-      { class: "form-row" },
-      el("label", { class: "field" }, el("span", {}, "Counter"), inputCounter),
-      el("label", { class: "field" }, el("span", {}, "Payload"), inputPayload),
+      "section",
+      { class: "card form" },
+      el("h2", {}, "Send"),
+      el("label", { class: "field" }, el("span", {}, "Note"), noteSelect),
+      el(
+        "div",
+        { class: "form-row" },
+        el("label", { class: "field" }, el("span", {}, "Recipient view key"), toView),
+        el("label", { class: "field" }, el("span", {}, "Recipient spend key"), toSpend),
+      ),
+      el(
+        "div",
+        { class: "form-row" },
+        el("label", { class: "field" }, el("span", {}, "Amount (drops)"), amount),
+      ),
+      el("div", { class: "actions" }, send),
+      sendFeedback,
+      receipt,
     ),
-    el("h3", {}, "Send to"),
-    el(
-      "div",
-      { class: "form-row" },
-      el("label", { class: "field" }, el("span", {}, "View key"), toView),
-      el("label", { class: "field" }, el("span", {}, "Spend key"), toSpend),
-    ),
-    el("div", { class: "form-row" }, el("label", { class: "field" }, el("span", {}, "Amount (drops)"), amount)),
-    el("div", { class: "actions" }, send),
-    feedback,
-    receipt,
-  );
+  ];
 }
 
 function hexField(label: string): HTMLInputElement {
@@ -362,6 +634,26 @@ function hexField(label: string): HTMLInputElement {
     autocomplete: "off",
     "aria-label": label,
   });
+}
+
+function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+function describe(state: NoteState | undefined): string {
+  if (!state) return "locked";
+  switch (state.kind) {
+    case "opening":
+      return "opening…";
+    case "held":
+      return state.onChain
+        ? `${state.note.amount} drops`
+        : `${state.note.amount} drops · not on chain`;
+    case "foreign":
+      return "not this wallet";
+    case "failed":
+      return "unreadable";
+  }
 }
 
 function randomHex(bytes: number): string {
@@ -439,11 +731,17 @@ function addressView(address: Address): HTMLElement {
         "div",
         { class: "pair" },
         el("dt", {}, label),
-        el("dd", {}, el("code", { title: value }, shortHex(value)), copyButton(value)),
+        el("dd", {}, el("code", { title: value }, shortHex(value)), copyButton(value, `Copy ${label}`)),
       ),
     );
   }
-  return el("div", { class: "notice notice-ok" }, el("strong", {}, "Address"), stats);
+  return el(
+    "div",
+    { class: "notice notice-ok" },
+    el("strong", {}, "Receive"),
+    el("span", {}, "Hand these keys to a sender; they return the sealed note JSON to import."),
+    stats,
+  );
 }
 
 /** The sealed outputs, so the sender can hand them to the recipients. */
@@ -457,15 +755,15 @@ function outputsView(outputs: SealedOutput[], change: bigint): HTMLElement {
         "div",
         { class: "note-row" },
         el("span", { class: "grow" }, `${label} · commitment ${shortHex(output.commitment)}`),
-        copyButton(payload),
+        copyButton(payload, `Copy ${label}`),
       ),
     );
   }
   return box;
 }
 
-function copyButton(value: string): HTMLElement {
-  const button = el("button", { class: "copy", type: "button", "aria-label": "Copy" }, "copy");
+function copyButton(value: string, label = "Copy"): HTMLElement {
+  const button = el("button", { class: "copy", type: "button", "aria-label": label }, "copy");
   button.addEventListener("click", () => {
     navigator.clipboard
       .writeText(value)

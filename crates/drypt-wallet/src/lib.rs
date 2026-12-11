@@ -51,7 +51,7 @@ impl Wallet {
         }
     }
 
-    /// Opens a sealed note addressed to this wallet: amount, `rho`, policy and
+    /// Opens a sealed note addressed to this wallet: amount, `rho`, asset and
     /// the one-time keys. Fails when the note is not addressed here.
     pub fn open(&self, sealed: &SealedNote) -> Result<(NotePlaintext, NoteKeys), OpenError> {
         open(
@@ -151,7 +151,7 @@ mod tests {
         NotePlaintext {
             amount,
             rho: [4u8; 32],
-            policy: [0u8; 32],
+            asset: [0u8; 32],
         }
     }
 

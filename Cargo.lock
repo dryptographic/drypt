@@ -205,11 +205,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "drypt-asset"
+version = "0.0.1"
+dependencies = [
+ "drypt-crypto",
+]
+
+[[package]]
 name = "drypt-cli"
 version = "0.0.1"
 dependencies = [
  "drypt-agent",
  "drypt-amm",
+ "drypt-asset",
  "drypt-connectors",
  "drypt-consensus",
  "drypt-crypto",
@@ -218,6 +226,7 @@ dependencies = [
  "drypt-note",
  "drypt-rpc",
  "drypt-stable",
+ "getrandom 0.4.4",
  "hex",
  "serde_json",
 ]

@@ -51,6 +51,10 @@ the node at build time (the server answers CORS):
 
     VITE_DRYPT_ENDPOINT=http://127.0.0.1:8787 pnpm build
 
+If the node requires a bearer token (`DRYPT_SERVE_TOKEN`), give the portal the
+same value at build time: `VITE_DRYPT_TOKEN=... pnpm build`. The desktop shell
+can call `setAuthToken` at runtime instead of embedding it.
+
 If pnpm cannot read its global config or store (restricted sandboxes), redirect
 HOME into the workspace:
 

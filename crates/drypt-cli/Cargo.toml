@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 drypt-agent = { path = "../drypt-agent" }
+drypt-asset.workspace = true
 drypt-amm = { path = "../drypt-amm" }
 drypt-connectors = { path = "../drypt-connectors", features = ["thaypley"] }
 drypt-consensus = { path = "../drypt-consensus" }
@@ -21,7 +22,6 @@ drypt-node.workspace = true
 drypt-note.workspace = true
 drypt-rpc.workspace = true
 drypt-stable.workspace = true
-serde_json.workspace = true
-
-[dev-dependencies]
+getrandom.workspace = true
 hex.workspace = true
+serde_json.workspace = true

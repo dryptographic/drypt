@@ -1,6 +1,6 @@
 //! drypt-note: what a note is, who can open it, and how it is spent.
 //!
-//! A note is a commitment to `(amount, owner, rho, policy)`. The owner tag is
+//! A note is a commitment to `(amount, owner, rho, asset)`. The owner tag is
 //! derived from a one-time key seeded by two KEM shared secrets: one sealed to
 //! the recipient's *view* key and one to their *spend* key. A view-only holder
 //! can open the envelope but cannot derive the owner tag or nullifier key, which
@@ -66,7 +66,7 @@ pub struct Note {
     pub amount: u64,
     pub owner: Node,
     pub rho: Node,
-    pub policy: Node,
+    pub asset: Node,
 }
 
 impl Note {
@@ -75,14 +75,14 @@ impl Note {
         amount: u64,
         keys: &NoteKeys,
         rho: Node,
-        policy: Node,
+        asset: Node,
         hasher: &impl NoteHasher,
     ) -> Self {
         Self {
             amount,
             owner: keys.owner(hasher),
             rho,
-            policy,
+            asset,
         }
     }
 
@@ -94,7 +94,7 @@ impl Note {
                 &self.amount.to_le_bytes(),
                 &self.owner,
                 &self.rho,
-                &self.policy,
+                &self.asset,
             ],
         )
     }
@@ -362,7 +362,7 @@ mod tests {
             amount: 10,
             owner: [1u8; 32],
             rho: [2u8; 32],
-            policy: [3u8; 32],
+            asset: [3u8; 32],
         };
         let mut variants = Vec::new();
         for mutate in 0..4 {
@@ -371,7 +371,7 @@ mod tests {
                 0 => n.amount += 1,
                 1 => n.owner = [9u8; 32],
                 2 => n.rho = [9u8; 32],
-                _ => n.policy = [9u8; 32],
+                _ => n.asset = [9u8; 32],
             }
             variants.push(n.commitment(&hasher));
         }
@@ -388,7 +388,7 @@ mod tests {
             amount: 1,
             owner: [1u8; 32],
             rho: [2u8; 32],
-            policy: [0u8; 32],
+            asset: [0u8; 32],
         };
         let a = note.nullifier(&[5u8; 32], &hasher);
         let b = note.nullifier(&[6u8; 32], &hasher);

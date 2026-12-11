@@ -2,7 +2,7 @@ import { defineConfig, loadEnv } from "vite";
 
 /*
  * In development the portal is same-origin with the Rust node: Vite forwards
- * /rpc, /vault, /amm and /health to `drypt serve`. A built portal points at the
+ * /rpc, /vault, /amm, /asset and /health to `drypt serve`. A built portal points at the
  * node with VITE_DRYPT_ENDPOINT instead (the server answers CORS).
  *
  * Set DRYPT_NODE to proxy somewhere other than the default (e.g. when another
@@ -17,6 +17,7 @@ export default defineConfig(({ mode }) => {
         "/rpc": node,
         "/vault": node,
         "/amm": node,
+        "/asset": node,
         "/health": node,
       },
     },

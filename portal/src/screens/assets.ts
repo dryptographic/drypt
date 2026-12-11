@@ -1,0 +1,412 @@
+import { shortHex } from "../format";
+import { exact, object, text, wad } from "../json.ts";
+import { asset, type AssetState, type MintedNote } from "../rpc";
+import { el, message, problem, screenHead, spinner } from "../ui";
+import { loadWasmWallet, type WasmWallet } from "../wasm";
+
+const STORE_KEY = "drypt.minted";
+const NATIVE = "00".repeat(32);
+
+type Address = { view_pk: string; spend_pk: string };
+
+type TrackedMint = {
+  asset: string;
+  symbol: string;
+  amount: string;
+  commitment: string;
+  envelope: { view_ct: string; spend_ct: string; counter: number };
+  payload: string;
+};
+
+type Registry = AssetState["assets"];
+
+export function mountAssets(root: HTMLElement): () => void {
+  const registrySlot = el("div", { class: "slot", "aria-live": "polite" });
+  let registry: Registry = [];
+
+  const phrase = el("input", {
+    name: "phrase",
+    type: "password",
+    spellcheck: "false",
+    autocomplete: "off",
+    placeholder: "recovery phrase",
+    "aria-label": "Recovery phrase",
+  });
+  const assetSelect = el("select", { name: "asset", "aria-label": "Asset" });
+  const amount = el("input", {
+    name: "amount",
+    value: "100",
+    inputmode: "numeric",
+    "aria-label": "Amount in base units",
+  });
+  const mintButton = el("button", { class: "button", type: "button" }, "Mint to my address");
+  const mintFeedback = el("p", { class: "feedback", "aria-live": "polite" });
+  const receipt = el("div", { class: "slot", "aria-live": "polite" });
+
+  const name = el("input", { name: "name", placeholder: "Solar", "aria-label": "Asset name" });
+  const symbol = el("input", { name: "symbol", placeholder: "SOLR", "aria-label": "Asset symbol" });
+  const decimals = el("input", {
+    name: "decimals",
+    value: "0",
+    inputmode: "numeric",
+    "aria-label": "Display decimals",
+  });
+  const registerButton = el("button", { class: "button ghost", type: "button" }, "Register asset");
+  const registerFeedback = el("p", { class: "feedback", "aria-live": "polite" });
+
+  const holdingsSlot = el("div", { class: "slot" });
+  let tracked = readTracked();
+
+  function persist(): void {
+    localStorage.setItem(STORE_KEY, JSON.stringify(tracked));
+  }
+
+  function track(note: MintedNote, symbol: string): void {
+    if (tracked.some((entry) => entry.commitment === note.commitment)) return;
+    tracked = [
+      ...tracked,
+      {
+        asset: note.asset,
+        symbol,
+        amount: note.amount,
+        commitment: note.commitment,
+        envelope: note.envelope,
+        payload: note.payload,
+      },
+    ];
+    persist();
+    renderHoldings();
+  }
+
+  function apply(state: AssetState): void {
+    registry = state.assets;
+    registrySlot.replaceChildren(registryView(registry));
+    renderSelect();
+  }
+
+  function renderSelect(): void {
+    const previous = assetSelect.value;
+    assetSelect.replaceChildren();
+    for (const entry of registry) {
+      assetSelect.append(
+        el("option", { value: entry.id === NATIVE ? "native" : entry.id }, `${entry.symbol} · ${entry.name}`),
+      );
+    }
+    if (registry.some((entry) => (entry.id === NATIVE ? "native" : entry.id) === previous)) {
+      assetSelect.value = previous;
+    }
+  }
+
+  function renderHoldings(): void {
+    const totals = new Map<string, bigint>();
+    for (const entry of tracked) {
+      totals.set(entry.symbol, (totals.get(entry.symbol) ?? 0n) + BigInt(entry.amount));
+    }
+
+    const summary = el("dl", { class: "stats" });
+    if (totals.size === 0) {
+      summary.append(el("div", { class: "pair" }, el("dt", {}, "notes"), el("dd", {}, "none")));
+    } else {
+      for (const [ticker, total] of totals) {
+        summary.append(
+          el("div", { class: "pair" }, el("dt", {}, ticker), el("dd", {}, total.toString())),
+        );
+      }
+    }
+
+    const list = el("ul", { class: "notes" });
+    if (tracked.length === 0) {
+      list.append(el("li", {}, el("div", { class: "empty" }, "No minted notes in this browser yet.")));
+    }
+    for (const entry of tracked) {
+      const remove = el(
+        "button",
+        { class: "copy", type: "button", "aria-label": `Forget ${shortHex(entry.commitment)}` },
+        "remove",
+      );
+      remove.addEventListener("click", () => {
+        tracked = tracked.filter((candidate) => candidate.commitment !== entry.commitment);
+        persist();
+        renderHoldings();
+      });
+      list.append(
+        el(
+          "li",
+          { class: "note-row" },
+          el("span", { class: "asset-symbol" }, entry.symbol),
+          el("code", { title: entry.commitment }, shortHex(entry.commitment)),
+          el("span", { class: "grow" }),
+          el("span", { class: "note-status" }, entry.amount),
+          remove,
+        ),
+      );
+    }
+
+    holdingsSlot.replaceChildren(
+      el(
+        "section",
+        { class: "card" },
+        el("h2", {}, "Holdings"),
+        el("p", { class: "card-note" }, "Sealed notes this browser minted. Kept locally, never uploaded."),
+        summary,
+        list,
+      ),
+    );
+  }
+
+  mintButton.addEventListener("click", () => {
+    void mint();
+  });
+
+  async function mint(): Promise<void> {
+    const raw = amount.value.trim();
+    if (!/^(0|[1-9][0-9]*)$/.test(raw) || raw === "0") {
+      mintFeedback.textContent = "Amount is a positive whole number of base units.";
+      mintFeedback.dataset.tone = "error";
+      return;
+    }
+    if (!phrase.value.trim()) {
+      mintFeedback.textContent = "Enter the recovery phrase that should receive the note.";
+      mintFeedback.dataset.tone = "error";
+      return;
+    }
+    mintButton.disabled = true;
+    receipt.replaceChildren();
+    mintFeedback.textContent = "Deriving your address…";
+    delete mintFeedback.dataset.tone;
+    try {
+      const wallet = await loadWasmWallet(phrase.value.trim());
+      if (!wallet) {
+        throw new Error("The wallet bundle is unavailable. Build it with `pnpm wasm`.");
+      }
+      const address = addressOf(wallet);
+      mintFeedback.textContent = "Minting…";
+      const state = await asset({
+        action: "mint",
+        asset: assetSelect.value || "native",
+        amount: raw,
+        address,
+      });
+      apply(state);
+      if (state.error) throw new Error(state.error);
+      if (!state.minted) throw new Error("The node minted nothing.");
+      const opened = openedNote(wallet, state.minted);
+      if (opened.commitment !== state.minted.commitment) {
+        throw new Error("The node returned a note your wallet does not own.");
+      }
+      const ticker = symbolOf(registry, state.minted.asset);
+      track(state.minted, ticker);
+      receipt.append(receiptView(state.minted, ticker, opened.amount));
+      mintFeedback.textContent = `Minted ${opened.amount} ${ticker} · opened and matched by your wallet`;
+      mintFeedback.dataset.tone = "ok";
+      phrase.value = "";
+    } catch (error) {
+      mintFeedback.textContent = message(error);
+      mintFeedback.dataset.tone = "error";
+    } finally {
+      mintButton.disabled = false;
+    }
+  }
+
+  registerButton.addEventListener("click", () => {
+    void register();
+  });
+
+  async function register(): Promise<void> {
+    const parsed = Number(decimals.value.trim());
+    if (!name.value.trim() || !/^[A-Za-z0-9]{1,12}$/.test(symbol.value.trim())) {
+      registerFeedback.textContent = "A name and a 1-12 character ASCII ticker are required.";
+      registerFeedback.dataset.tone = "error";
+      return;
+    }
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 18) {
+      registerFeedback.textContent = "Decimals are an integer from 0 to 18.";
+      registerFeedback.dataset.tone = "error";
+      return;
+    }
+    registerButton.disabled = true;
+    registerFeedback.textContent = "Registering…";
+    delete registerFeedback.dataset.tone;
+    try {
+      const state = await asset({
+        action: "register",
+        name: name.value.trim(),
+        symbol: symbol.value.trim(),
+        decimals: parsed,
+      });
+      apply(state);
+      if (state.error) throw new Error(state.error);
+      registerFeedback.textContent = state.event ?? "Registered.";
+      registerFeedback.dataset.tone = "ok";
+      name.value = "";
+      symbol.value = "";
+    } catch (error) {
+      registerFeedback.textContent = message(error);
+      registerFeedback.dataset.tone = "error";
+    } finally {
+      registerButton.disabled = false;
+    }
+  }
+
+  async function load(): Promise<void> {
+    registrySlot.replaceChildren(spinner("Reading the registry…"));
+    try {
+      const state = await asset({ action: "status" });
+      apply(state);
+      if (state.error) {
+        registrySlot.replaceChildren(problem("Registry unreachable", state.error, () => void load()));
+      }
+    } catch (error) {
+      registrySlot.replaceChildren(problem("Registry unreachable", message(error), () => void load()));
+    }
+  }
+
+  root.append(
+    screenHead(
+      "Assets",
+      "The minted ecosystem",
+      "Every asset is an id anyone can recompute. Notes carry that id sealed, so ownership stays private.",
+    ),
+    registrySlot,
+    el(
+      "section",
+      { class: "card form" },
+      el("h2", {}, "Mint"),
+      el(
+        "p",
+        { class: "card-note" },
+        "Devnet faucet: seals a real note to your phrase's address and submits its commitment. Keys stay in this page.",
+      ),
+      el("div", { class: "form-row" }, el("label", { class: "field" }, el("span", {}, "Recovery phrase"), phrase)),
+      el(
+        "div",
+        { class: "form-row" },
+        el("label", { class: "field" }, el("span", {}, "Asset"), assetSelect),
+        el("label", { class: "field" }, el("span", {}, "Amount"), amount),
+      ),
+      el("div", { class: "actions" }, mintButton),
+      mintFeedback,
+      receipt,
+    ),
+    el(
+      "section",
+      { class: "card form" },
+      el("h2", {}, "Register"),
+      el("p", { class: "card-note" }, "The id is derived from the descriptor; it cannot be renamed later."),
+      el(
+        "div",
+        { class: "form-row" },
+        el("label", { class: "field" }, el("span", {}, "Name"), name),
+        el("label", { class: "field" }, el("span", {}, "Ticker"), symbol),
+        el("label", { class: "field" }, el("span", {}, "Decimals"), decimals),
+      ),
+      el("div", { class: "actions" }, registerButton),
+      registerFeedback,
+    ),
+    holdingsSlot,
+  );
+
+  renderHoldings();
+  void load();
+  return () => undefined;
+}
+
+function registryView(registry: Registry): HTMLElement {
+  const rows = registry.map((entry) =>
+    el(
+      "li",
+      { class: "asset-row" },
+      el("span", { class: "asset-symbol" }, entry.symbol),
+      el("span", { class: "asset-name" }, entry.name),
+      el("code", { title: entry.id }, shortHex(entry.id)),
+      el("span", { class: "asset-minted" }, `minted ${entry.minted}`),
+      entry.id === NATIVE ? el("span", { class: "chip ok" }, "native") : el("span", { class: "chip idle" }, `${entry.decimals} dp`),
+    ),
+  );
+  return el(
+    "section",
+    { class: "card asset-card" },
+    el("h2", {}, `Registry · ${registry.length}`),
+    el("p", { class: "card-note" }, "Ordered by id. The native unit is always first."),
+    el("ul", { class: "asset-list" }, ...rows),
+  );
+}
+
+function receiptView(note: MintedNote, symbol: string, opened: string): HTMLElement {
+  const stats = el("dl", { class: "stats" });
+  for (const [label, value] of [
+    ["asset", symbol],
+    ["opened", opened],
+    ["envelope", `counter ${note.envelope.counter}`],
+    ["commitment", shortHex(note.commitment)],
+  ]) {
+    stats.append(el("div", { class: "pair" }, el("dt", {}, label), el("dd", {}, value)));
+  }
+  return el(
+    "div",
+    { class: "notice notice-ok" },
+    el("strong", {}, "Sealed note"),
+    el("span", {}, "The node published the commitment; only your wallet can open it."),
+    stats,
+  );
+}
+
+function symbolOf(registry: Registry, id: string): string {
+  return registry.find((entry) => entry.id === id)?.symbol ?? shortHex(id);
+}
+
+function addressOf(wallet: WasmWallet): Address {
+  const value = object(JSON.parse(wallet.address()), "address");
+  exact(value, "address", ["view_pk", "spend_pk"]);
+  return {
+    view_pk: text(value.view_pk, "address.view_pk"),
+    spend_pk: text(value.spend_pk, "address.spend_pk"),
+  };
+}
+
+function openedNote(wallet: WasmWallet, note: MintedNote): { amount: string; commitment: string } {
+  const raw = wallet.open_note(JSON.stringify({ envelope: note.envelope, payload: note.payload }));
+  const value = object(JSON.parse(raw), "wallet answer");
+  if ("error" in value) {
+    exact(value, "wallet answer", ["error"]);
+    throw new Error(text(value.error, "wallet error"));
+  }
+  exact(value, "wallet answer", ["note"]);
+  const opened = object(value.note, "note");
+  exact(opened, "note", ["amount", "rho", "asset", "owner", "commitment", "nullifier"]);
+  return {
+    amount: wad(opened.amount, "note.amount"),
+    commitment: text(opened.commitment, "note.commitment"),
+  };
+}
+
+/** Local metadata only: a malformed entry is dropped, never half-read. */
+function readTracked(): TrackedMint[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(STORE_KEY) ?? "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((entry) => {
+      if (typeof entry !== "object" || entry === null) return [];
+      const value = entry as Record<string, unknown>;
+      const envelope = value.envelope as Record<string, unknown> | undefined;
+      if (
+        typeof value.asset !== "string" ||
+        typeof value.symbol !== "string" ||
+        typeof value.amount !== "string" ||
+        typeof value.commitment !== "string" ||
+        typeof value.payload !== "string" ||
+        typeof envelope !== "object" ||
+        envelope === null ||
+        typeof envelope.view_ct !== "string" ||
+        typeof envelope.spend_ct !== "string" ||
+        typeof envelope.counter !== "number"
+      ) {
+        return [];
+      }
+      return [value as TrackedMint];
+    });
+  } catch {
+    return [];
+  }
+}
+

@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
   "crates/drypt-cli",
+  "crates/drypt-asset",
   "crates/drypt-crypto",
   "crates/drypt-ledger",
   "crates/drypt-note",
@@ -18,6 +19,7 @@ members = [
 ]
 default-members = [
   "crates/drypt-cli",
+  "crates/drypt-asset",
   "crates/drypt-crypto",
   "crates/drypt-ledger",
   "crates/drypt-note",
@@ -40,6 +42,7 @@ license = "MIT"
 rust-version = "1.87"
 
 [workspace.dependencies]
+drypt-asset = { path = "crates/drypt-asset" }
 drypt-crypto = { path = "crates/drypt-crypto" }
 drypt-ledger = { path = "crates/drypt-ledger" }
 drypt-note = { path = "crates/drypt-note" }

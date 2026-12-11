@@ -65,7 +65,7 @@ impl DryptWallet {
     ///
     /// Request: `{"envelope":{"view_ct":hex,"spend_ct":hex,"counter":n},
     /// "payload":hex}`. Answer: `{"note":{"amount":n,"rho":hex,
-    /// "policy":hex,"commitment":hex,"nullifier":hex,"owner":hex}}` or
+    /// "asset":hex,"commitment":hex,"nullifier":hex,"owner":hex}}` or
     /// `{"error":message}`.
     pub fn open_note(&self, request: &str) -> String {
         match self.open_note_inner(request) {
@@ -85,7 +85,7 @@ impl DryptWallet {
             "note": {
                 "amount": spend.note.amount.to_string(),
                 "rho": hex::encode(spend.note.rho),
-                "policy": hex::encode(spend.note.policy),
+                "asset": hex::encode(spend.note.asset),
                 "owner": hex::encode(spend.note.owner),
                 "commitment": hex::encode(spend.commitment),
                 "nullifier": hex::encode(spend.nullifier),
@@ -97,7 +97,7 @@ impl DryptWallet {
     /// Seals an output note to a recipient address.
     ///
     /// Request: `{"address":{"view_pk":hex,"spend_pk":hex},"counter":n,
-    /// "amount":"n","rho":hex,"policy":hex}`. Answer:
+    /// "amount":"n","rho":hex,"asset":hex}`. Answer:
     /// `{"output":{"envelope":{...},"payload":hex,"commitment":hex}}` or
     /// `{"error":message}`.
     pub fn seal_note(&self, request: &str) -> String {
@@ -124,7 +124,7 @@ impl DryptWallet {
         let plaintext = NotePlaintext {
             amount,
             rho: node(&request["rho"], "rho")?,
-            policy: node(&request["policy"], "policy")?,
+            asset: node(&request["asset"], "asset")?,
         };
         let (sealed, note) = self
             .wallet
@@ -282,7 +282,7 @@ mod tests {
             "counter": 1,
             "amount": "1000",
             "rho": hex::encode([4u8; 32]),
-            "policy": hex::encode([0u8; 32]),
+            "asset": hex::encode([0u8; 32]),
         })
         .to_string();
         let sealed: Value = serde_json::from_str(&wallet.seal_note(&request)).expect("seal");
@@ -317,8 +317,8 @@ mod tests {
         }
         for request in [
             "{",
-            r#"{"address":{"view_pk":"00","spend_pk":"00"},"counter":0,"amount":"1","rho":"00","policy":"00"}"#,
-            r#"{"address":{"view_pk":"00","spend_pk":"00"},"counter":0,"amount":1,"rho":"00","policy":"00"}"#,
+            r#"{"address":{"view_pk":"00","spend_pk":"00"},"counter":0,"amount":"1","rho":"00","asset":"00"}"#,
+            r#"{"address":{"view_pk":"00","spend_pk":"00"},"counter":0,"amount":1,"rho":"00","asset":"00"}"#,
         ] {
             let answer: Value = serde_json::from_str(&wallet.seal_note(request)).expect("answer");
             assert!(answer.get("error").is_some(), "{request} -> {answer}");

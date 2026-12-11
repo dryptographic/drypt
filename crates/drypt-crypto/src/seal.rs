@@ -1,7 +1,7 @@
 //! Sealing notes: an ML-KEM envelope plus an authenticated payload.
 //!
 //! The envelope's two KEM ciphertexts derive the note's owner tag and
-//! nullifier key. The payload (amount, rho, policy) is encrypted under a key
+//! nullifier key. The payload (amount, rho, asset) is encrypted under a key
 //! derived from the *view* shared secret, so a view-only holder can read
 //! amounts without being able to spend.
 
@@ -15,7 +15,7 @@ use crate::hash::hash_parts;
 
 /// Nonce length prefixed to every payload.
 pub const PAYLOAD_NONCE_LEN: usize = 12;
-/// Encoded plaintext length: amount, rho, policy.
+/// Encoded plaintext length: amount, rho, asset.
 pub const NOTE_PLAINTEXT_LEN: usize = 8 + 32 + 32;
 
 /// The private contents of a note.
@@ -23,7 +23,7 @@ pub const NOTE_PLAINTEXT_LEN: usize = 8 + 32 + 32;
 pub struct NotePlaintext {
     pub amount: u64,
     pub rho: [u8; 32],
-    pub policy: [u8; 32],
+    pub asset: [u8; 32],
 }
 
 /// Debug output is deliberately redacted: amounts and `rho` are private, and
@@ -33,7 +33,7 @@ impl core::fmt::Debug for NotePlaintext {
         f.debug_struct("NotePlaintext")
             .field("amount", &"<redacted>")
             .field("rho", &"<redacted>")
-            .field("policy", &"<redacted>")
+            .field("asset", &"<redacted>")
             .finish()
     }
 }
@@ -43,7 +43,7 @@ impl NotePlaintext {
         let mut out = [0u8; NOTE_PLAINTEXT_LEN];
         out[..8].copy_from_slice(&self.amount.to_le_bytes());
         out[8..40].copy_from_slice(&self.rho);
-        out[40..].copy_from_slice(&self.policy);
+        out[40..].copy_from_slice(&self.asset);
         out
     }
 
@@ -54,13 +54,13 @@ impl NotePlaintext {
         Some(Self {
             amount: u64::from_le_bytes(bytes[..8].try_into().ok()?),
             rho: bytes[8..40].try_into().ok()?,
-            policy: bytes[40..].try_into().ok()?,
+            asset: bytes[40..].try_into().ok()?,
         })
     }
 
     /// The public note this plaintext opens to.
     pub fn to_note(&self, keys: &NoteKeys, hasher: &impl NoteHasher) -> Note {
-        Note::addressed(self.amount, keys, self.rho, self.policy, hasher)
+        Note::addressed(self.amount, keys, self.rho, self.asset, hasher)
     }
 }
 
@@ -257,7 +257,7 @@ mod tests {
         let plaintext = NotePlaintext {
             amount: 1_000,
             rho: [4u8; 32],
-            policy: [0u8; 32],
+            asset: [0u8; 32],
         };
 
         let (sealed, sender_keys) = seal(&kem, &hasher, &address, 9, &plaintext).expect("seal");
@@ -291,7 +291,7 @@ mod tests {
         let plaintext = NotePlaintext {
             amount: 500,
             rho: [1u8; 32],
-            policy: [0u8; 32],
+            asset: [0u8; 32],
         };
         let (mut sealed, _) = seal(&kem, &hasher, &address, 1, &plaintext).expect("seal");
 
@@ -314,7 +314,7 @@ mod tests {
         let plaintext = NotePlaintext {
             amount: 777,
             rho: [2u8; 32],
-            policy: [0u8; 32],
+            asset: [0u8; 32],
         };
         let (sealed, sender_keys) = seal(&kem, &hasher, &address, 3, &plaintext).expect("seal");
 
@@ -348,7 +348,7 @@ mod tests {
         let plaintext = NotePlaintext {
             amount: 42,
             rho: [6u8; 32],
-            policy: [0u8; 32],
+            asset: [0u8; 32],
         };
         let (sealed, _) = seal(&kem, &hasher, &address, 5, &plaintext).expect("seal");
         let full = sealed.payload.len();
@@ -399,7 +399,7 @@ mod tests {
         let plaintext = NotePlaintext {
             amount: 424_242,
             rho: [0xAB; 32],
-            policy: [0xCD; 32],
+            asset: [0xCD; 32],
         };
         let rendered = format!("{plaintext:?}");
         // A derived Debug would print `[u8; 32]` in decimal, so check the
@@ -415,7 +415,7 @@ mod tests {
         let plaintext = NotePlaintext {
             amount: u64::MAX,
             rho: [3u8; 32],
-            policy: [5u8; 32],
+            asset: [5u8; 32],
         };
         assert_eq!(
             NotePlaintext::decode(&plaintext.encode()).expect("decode"),

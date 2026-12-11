@@ -8,18 +8,30 @@
  * answer.
  */
 
-import { decodeAmmState, decodeVaultState } from "./sandbox";
-import type { AmmAction, AmmState, VaultAction, VaultState } from "./sandbox";
+import { decodeAmmState, decodeAssetState, decodeVaultState } from "./sandbox";
+import type { AmmAction, AmmState, AssetAction, AssetState, VaultAction, VaultState } from "./sandbox";
 import { handleWasm } from "./wasm";
 import { decodeResponse, draftRequest, noteRequest, statusRequest, submitRequest } from "./wire";
 import type { NoteView, RpcError, Status } from "./wire";
 
 export type { NoteView, RpcError, Status } from "./wire";
-export type { AmmAction, AmmState, VaultAction, VaultState } from "./sandbox";
+export type {
+  AmmAction,
+  AmmState,
+  AssetAction,
+  AssetState,
+  AssetView,
+  MintedNote,
+  VaultAction,
+  VaultState,
+} from "./sandbox";
 
 let endpoint: string = import.meta.env.VITE_DRYPT_ENDPOINT ?? "";
 
 let transport: "http" | "wasm" = "http";
+
+/** The bearer token `drypt serve` requires when DRYPT_SERVE_TOKEN is set. */
+let authToken: string = import.meta.env.VITE_DRYPT_TOKEN ?? "";
 
 /**
  * Selects where `/rpc` requests run: the HTTP node (default) or the in-page
@@ -38,6 +50,21 @@ export function setEndpoint(base: string): void {
   endpoint = base.replace(/\/+$/, "");
 }
 
+/**
+ * Sets the token sent as `Authorization: Bearer` on every POST. The web build
+ * reads `VITE_DRYPT_TOKEN`; the desktop shell can call this with a secret it
+ * holds instead of embedding one in the bundle.
+ */
+export function setAuthToken(token: string): void {
+  authToken = token.trim();
+}
+
+function headers(): Record<string, string> {
+  const values: Record<string, string> = { "content-type": "application/json" };
+  if (authToken) values.authorization = `Bearer ${authToken}`;
+  return values;
+}
+
 async function post(path: string, body: unknown): Promise<unknown> {
   if (transport === "wasm" && path === "/rpc") {
     const answer = handleWasm(JSON.stringify(body));
@@ -53,7 +80,7 @@ async function post(path: string, body: unknown): Promise<unknown> {
   try {
     response = await fetch(`${endpoint}${path}`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: headers(),
       body: JSON.stringify(body),
     });
   } catch {
@@ -114,4 +141,9 @@ export async function vault(action: VaultAction): Promise<VaultState> {
 /** The pool sandbox is served by `drypt serve`, so its shape is not drypt-rpc. */
 export async function amm(action: AmmAction): Promise<AmmState> {
   return decodeAmmState(await post("/amm", action));
+}
+
+/** The asset sandbox is served by `drypt serve`, so its shape is not drypt-rpc. */
+export async function asset(action: AssetAction): Promise<AssetState> {
+  return decodeAssetState(await post("/asset", action));
 }
