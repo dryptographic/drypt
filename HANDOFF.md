@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 2/43 tasks open (both externally blocked) · updated by loop 18
+> dabba perpetual ledger — 3/44 tasks open (2 externally blocked, 1 in progress) · updated by loop 18
 
 ## Goal
 
@@ -55,6 +55,7 @@ the protocol underneath it.
 - [x] HANDOFF.md: re-scope the two blocked tasks, check off the indexer tasks, journal (loop 18 reconciled this list; the two `[~]` tasks above remain externally blocked).
 - [x] Fuzz hardening (roadmap 6): seeded mutation fuzzing for the canonical block codec (`crates/drypt-ledger/tests/fuzz_block_codec.rs`), the node's JSON facade (`crates/drypt-node/tests/fuzz_handle_json.rs`) and the peer wire codec (`crates/drypt-consensus/tests/fuzz_wire.rs`) - 9 tests; decode never panics, accepted input is canonical (re-encoding reproduces it), hostile length prefixes fail without allocating, and a mutated block never advances the chain.
 - [x] HTTP head cap: `drypt serve` enforces its 16 KiB head budget while reading (`read_head_line`), so a client streaming an unterminated line can no longer grow memory past it; regression test sends exactly the budget and expects 431 (`crates/drypt-cli/src/main.rs`).
+- [~] Reproducible builds (roadmap 6): `scripts/repro-check.sh` rebuilds an artifact twice (incremental off, both target dirs remapped to one prefix, macOS linker UUID + ad-hoc signature stripped) and compares the bytes. Proven in parts: a `drypt-ledger` rlib rebuilds byte-identically across target dirs, and a hello-world Mach-O links byte-identically with `-no_uuid -no_adhoc_codesign`; the full `drypt-cli` run has not been re-run with the final flags (every run is a double full build) - next step: run `scripts/repro-check.sh`, then either check this off or diff the two artifacts.
 
 ## State
 
@@ -73,7 +74,16 @@ the protocol underneath it.
   Verified at the new HEAD: workspace 21 test binaries / 214 tests 0
   failures, clippy `-D warnings` clean on every touched crate, portal 30
   tests + typecheck + build, audit snapshot 12/12 OK. The two `[~]` tasks
-  remain externally blocked (auditor; remote/credentials).
+  remain externally blocked (auditor; remote/credentials). The session then
+  took roadmap 6's reproducible builds: path-independent builds are out of
+  reach (rustc's codegen hashes embed the source path), so the check is
+  same-path determinism - a clean rebuild must byte-match. Findings: rlibs
+  reproduce byte-identically once both target dirs are remapped (macOS
+  canonicalizes /var to /private/var, so both forms must be remapped), and
+  Mach-O links differ only by the random linker UUID and the ad-hoc signature
+  that hashes it, which `-Wl,-no_uuid -Wl,-no_adhoc_codesign` removes (the
+  shipped app is signed at packaging time). The script carries all of that;
+  its full `drypt-cli` run is the remaining verification.
 - Session 19 (2026-12-11, loop 17/25): the two open tasks were re-verified
   as honestly blocked (the external audit needs a human auditor; a push needs
   credentials that this sandbox does not have - `gh` config and `~/.ssh` are
@@ -305,7 +315,7 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 2/43 tasks open, both externally blocked (auditor; push credentials). Roadmap 6 hardening continues in-repo: fuzzing of the remaining decoders and reproducible builds are the next reachable items.
+/daloop continue the HANDOFF.md ledger in this repo — 3/44 tasks open: 2 externally blocked (auditor; push credentials) and reproducible builds in progress. Next: run `scripts/repro-check.sh` (a double full build) and either check it off or diff the two artifacts; then fuzz the remaining decoders.
 
 ## Log
 
@@ -315,7 +325,8 @@ audit and a push (no remote in this sandbox).
 - fuzz hardening (roadmap 6): seeded mutation fuzzing for the block codec (drypt-ledger), the node JSON facade (drypt-node) and the peer wire codec (drypt-consensus) - 9 tests; canonicality proven by re-encoding, hostile length prefixes rejected without allocating, mutated blocks never advance the chain
 - hardening fix: `drypt serve` now enforces its 16 KiB request-head budget while reading (`read_head_line`), closing an unbounded-buffer DoS on unterminated lines; regression test expects 431 at exactly the budget
 - verified at the new HEAD: workspace 21 test binaries / 214 tests 0 failures, clippy -D warnings clean on the touched crates, portal 30 tests + typecheck + build, audit snapshot 12/12 OK
-- remaining: external audit (needs an outside auditor) and a push (no remote/credentials in this sandbox) stay blocked; next reachable roadmap 6 items are fuzzing the remaining decoders and reproducible builds
+- reproducible builds: `scripts/repro-check.sh` shipped with the full recipe (target-dir remap for both logical and physical paths, macOS `-no_uuid -no_adhoc_codesign`); rlib rebuilds and Mach-O links were proven byte-identical piecewise, the full CLI run is the remaining verification
+- remaining: external audit (needs an outside auditor) and a push (no remote/credentials in this sandbox) stay blocked; next reachable roadmap 6 items are fuzzing the remaining decoders and finishing reproducible builds
 
 ### 2026-12-11T18:38:02.241Z — loop session 17 (write)
 - closed by: done · tasks 33/41 done
