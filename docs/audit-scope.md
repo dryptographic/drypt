@@ -1,6 +1,6 @@
 # Audit package: `drypt-crypto` and the stable-unit math
 
-_Internal review 2026-12-10; re-grounded in loop sessions 7-8 and 15. External auditor not yet engaged._
+_Internal review 2026-12-10; re-grounded in loop sessions 7-8 and 15, and re-verified at HEAD in loop session 16. External auditor not yet engaged._
 
 This is the brief for the external audit required before a launch decision. It
 records what is in scope, the trust model, the invariants that must hold, what
@@ -158,8 +158,12 @@ No finding remains open; the external review itself is the remaining step.
 
 ### Notes for the auditor (not fixed, by design or low severity)
 
-- **N1 - resolved.** `seal` now returns `SealError::Rng` instead of
-  panicking when the OS RNG fails.
+- **N1 - resolved, with one boundary.** `seal` now returns `SealError::Rng`
+  instead of panicking when the OS RNG fails to fill the payload nonce. KEM
+  encapsulation itself still panics if the OS RNG fails, because the
+  RustCrypto API takes an infallible RNG (`UnwrapErr(SysRng)`,
+  `crates/drypt-crypto/src/pq.rs:79`) - the same behavior as the rest of the
+  RustCrypto ecosystem, but an auditor should know where the boundary is.
 - **N2 - resolved.** `NotePlaintext` has a redacting `Debug` (no amount, `rho`
   or policy), covered by `debug_output_redacts_note_contents`, which now checks
   that no decimal or hex rendering of any field appears in the output and that
