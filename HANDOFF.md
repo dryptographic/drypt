@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 2/30 tasks open (both blocked externally) · updated 2026-12-11T17:38:10.000Z
+> dabba perpetual ledger — 2/30 tasks open · updated 2026-12-11T17:43:19.134Z
 
 ## Goal
 
@@ -230,9 +230,13 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 2/30 tasks open, both blocked externally: the external audit of `drypt-crypto` and the stable-unit math needs an outside auditor, and the final push needs a git remote. Everything else is done and verified; read ## State for the session 16 evidence.
+/daloop continue the HANDOFF.md ledger in this repo — 2/30 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: needs an outside auditor engaged; the package is r…
 
 ## Log
+
+### 2026-12-11T17:43:19.133Z — loop session 14 (write)
+- closed by: done · tasks 28/30 done
+- Closed the asset surface end to end and fixed both open audit findings; every in-repo gate is green and the ledger now has only the two externally blocked tasks left. - **Protocol** — `drypt-rpc` gain
 
 ### 2026-12-11T17:10:16.093Z — loop session 13 (write)
 - closed by: done · tasks 22/30 done
@@ -400,11 +404,3 @@ audit and a push (no remote in this sandbox).
   bundle was rebuilt (the node is compiled into it) and
   `node portal/scripts/check-wasm.mjs` passed: `wasm ok: drypt/0, spent 1 note
   into height 1, 1 note`.
-
-### 2026-12-11T17:38:10Z — loop session 16 (write)
-- closed by: done · tasks 28/30 done (2 blocked externally)
-- cli: A2 fixed - a mint is journaled only after the node accepts it, with `a_failed_mint_is_never_replayed` proving the old code resurrected it
-- rpc/node/wasm/portal: the asset registry is served by the node (`assets`/`asset`, `AssetView`), mirrored strictly in `portal/src/wire.ts`, pinned by the regenerated fixture, and read by the Assets screen
-- wallet: A4 was asset loss - the screen spoke the old `policy` field and sealed spend outputs as native; it now reads `asset` and preserves it in both outputs
-- verified: workspace 18 test binaries green, clippy `-D warnings` on the touched crates, portal 30 tests + typecheck + build, rebuilt wasm bundle + `pnpm wasm:check` (non-native asset round trip)
-- blocked: the external audit (needs an outside auditor) and the push (no git remote in this sandbox)
