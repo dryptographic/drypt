@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 2/33 tasks open · updated 2026-12-11T18:27:02Z
+> dabba perpetual ledger — 2/35 tasks open · updated 2026-12-11T18:41:00Z
 
 ## Goal
 
@@ -45,6 +45,8 @@ the protocol underneath it.
 - [x] Indexer contract: `drypt-rpc` gained `block {height}`, `blocks {from,count}` (capped at `MAX_BLOCK_WINDOW`) and `nullifier {nullifier}` with `BlockView` / `BlockHead` / `BlockWindow` / `NullifierView`; round-trip tests and the golden fixture regenerated.
 - [x] Indexer in the node: `drypt-node` keeps every applied block in order (rebuilt from the durable log on open) and serves the three queries; 15 tests pass, including a reopen test that reads block 2 back from disk.
 - [x] Indexer in the portal: `wire.ts` mirrors and strictly decodes the new variants; the Cloud screen is a chain browser (window, block detail, commitment and nullifier lookups); portal 30 tests, typecheck, build, and a live headless-Chrome run against a 3-block node.
+- [x] `BlockView.encoded`: a block view carries the canonical block encoding so a node relays what it indexed without reimplementing the ledger codec (node test decodes it back to the same id).
+- [x] Multi-node devnet: `drypt serve --peer http://host:port` (repeatable) follows a peer's chain - a dependency-free HTTP client, linear sync over the RPC contract, each block applied exactly as a submitted one, errors reported only when they change. Live 2-node check: follower tracked the sequencer 2 -> 3 blocks with the same tip and persisted them.
 
 ## State
 
@@ -66,7 +68,12 @@ the protocol underneath it.
   `-D warnings` clean on `drypt-rpc` + `drypt-node`, portal 30 tests +
   typecheck + build, audit snapshot 12/12 OK, and a live headless-Chrome run
   against a seeded 3-block node (chain rows, block #2 detail, note leaf index
-  2, nullifier spent). Remaining for roadmap 5: the multi-node testnet.
+  2, nullifier spent). The session also closed roadmap 5's network half with a
+  follower-sync devnet: `drypt serve --peer URL` pulls blocks above its tip
+  from a peer over the same RPC contract and applies them exactly as
+  submitted blocks (a live A/B run synced 2 then 1 blocks to the same tip,
+  durably). This is linear sync, not fork choice - `drypt-consensus` remains
+  the fork-aware sequencer and is not yet wired into `serve`.
 - Session 18 (2026-12-11, loop 16/25): both remaining tasks are still
   externally blocked (auditor, push), so the session re-verified the launch gate
   at HEAD (`a6c9b11`) and re-read the in-scope audit code adversarially.
@@ -274,16 +281,17 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 2/33 tasks open, both externally blocked (outside auditor; push credentials). The indexer shipped in session 19; next product slice is roadmap 5's multi-node testnet, then roadmap 6 hardening.
+/daloop continue the HANDOFF.md ledger in this repo — 2/35 tasks open, both externally blocked (outside auditor; push credentials). Session 19 shipped roadmap 5's indexer and follower-sync devnet; next product slice is wiring `drypt-consensus` fork choice into `serve` (real P2P), then roadmap 6 hardening.
 
 ## Log
 
 ### 2026-12-11T18:27:02Z — loop session 17 (write)
 - closed by: done · tasks 2/33 open
 - roadmap 5 indexer shipped end to end: `drypt-rpc` block/blocks/nullifier contract, `drypt-node` block index served over RPC, portal wire mirror, Cloud chain browser and lookups
+- roadmap 5 network half: `drypt serve --peer URL` follower sync (dependency-free HTTP client, linear sync over RPC); live 2-node run synced 2 then 1 blocks to the same tip
 - re-scoped the two open tasks with verified evidence (no remote/credentials; the audit needs a human auditor) instead of repeating the no-op verification loop
-- verified: workspace 18 test binaries 0 failures, clippy `-D warnings` clean on rpc + node, portal 30 tests + typecheck + build, audit snapshot 12/12 OK, live headless-Chrome run on a seeded 3-block node
-- remaining for roadmap 5: multi-node testnet
+- verified: workspace 18 test binaries 0 failures, clippy `-D warnings` clean on rpc + node + cli, portal 30 tests + typecheck + build, audit snapshot 12/12 OK, live headless-Chrome run on a seeded 3-block node
+- remaining: fork-aware P2P (`drypt-consensus`) is not wired into `serve`; the external audit and the push are still externally blocked
 
 ### 2026-12-11T18:02:40.599Z — loop session 16 (write)
 - closed by: done · tasks 28/30 done
