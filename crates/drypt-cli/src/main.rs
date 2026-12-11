@@ -1451,6 +1451,25 @@ fn serve_state(data_dir: Option<&Path>, token: Option<String>) -> Result<ServeSt
     Ok(state)
 }
 
+/// Reads one request-head line, never buffering more than `limit` bytes.
+///
+/// A plain `read_line` would grow without bound while a client streams bytes
+/// with no newline, so the head budget is enforced while reading, not after.
+/// Returns how many bytes were read.
+fn read_head_line(
+    reader: &mut BufReader<TcpStream>,
+    line: &mut String,
+    limit: usize,
+) -> Result<usize, String> {
+    let mut bytes = Vec::new();
+    let read = (&mut *reader)
+        .take(limit as u64)
+        .read_until(b'\n', &mut bytes)
+        .map_err(|error| error.to_string())?;
+    *line = String::from_utf8(bytes).map_err(|_| "request head is not utf-8".to_owned())?;
+    Ok(read)
+}
+
 /// Reads one HTTP/1.1 request, answers it, then closes the connection.
 fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result<(), String> {
     stream
@@ -1459,26 +1478,38 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
     let mut reader = BufReader::new(stream);
 
     let mut request_line = String::new();
-    reader
-        .read_line(&mut request_line)
-        .map_err(|error| error.to_string())?;
+    let mut head_bytes = read_head_line(&mut reader, &mut request_line, MAX_HEAD)?;
+    if head_bytes == MAX_HEAD && !request_line.ends_with('\n') {
+        return respond(
+            reader.get_mut(),
+            "431 Request Header Fields Too Large",
+            "text/plain",
+            "request head too large",
+        );
+    }
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or_default().to_owned();
     let path = parts.next().unwrap_or_default().to_owned();
 
     let mut content_length = 0usize;
     let mut authorization: Option<String> = None;
-    let mut head_bytes = request_line.len();
     loop {
+        let remaining = MAX_HEAD - head_bytes.min(MAX_HEAD);
+        if remaining == 0 {
+            return respond(
+                reader.get_mut(),
+                "431 Request Header Fields Too Large",
+                "text/plain",
+                "request head too large",
+            );
+        }
         let mut line = String::new();
-        let read = reader
-            .read_line(&mut line)
-            .map_err(|error| error.to_string())?;
+        let read = read_head_line(&mut reader, &mut line, remaining)?;
         if read == 0 || line == "\r\n" || line == "\n" {
             break;
         }
         head_bytes += read;
-        if head_bytes > MAX_HEAD {
+        if read == remaining && !line.ends_with('\n') {
             return respond(
                 reader.get_mut(),
                 "431 Request Header Fields Too Large",
@@ -2085,6 +2116,26 @@ mod tests {
         assert!(response.contains("\"protocol\":\"drypt/0\""), "{response}");
         assert!(
             response.contains("Access-Control-Allow-Origin: *"),
+            "{response}"
+        );
+    }
+
+    #[test]
+    fn an_unterminated_head_is_capped_at_the_budget() {
+        // Exactly the head budget, no newline: the server must answer 431
+        // instead of buffering without bound.
+        let response = round_trip(&"X".repeat(MAX_HEAD));
+        assert!(
+            response.starts_with("HTTP/1.1 431 Request Header Fields Too Large"),
+            "{response}"
+        );
+
+        // The same budget spent on a header line after a valid request line.
+        let line = "GET /health HTTP/1.1\r\n";
+        let request = format!("{line}{}", "X".repeat(MAX_HEAD - line.len()));
+        let response = round_trip(&request);
+        assert!(
+            response.starts_with("HTTP/1.1 431 Request Header Fields Too Large"),
             "{response}"
         );
     }
