@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 2/49 tasks open · updated 2026-12-11T19:27:16.574Z
+> dabba perpetual ledger — 2/55 tasks open · updated 2026-12-11T20:49:00.000Z
 
 ## Goal
 
@@ -61,9 +61,31 @@ the protocol underneath it.
 - [x] Re-verify remaining [~] tasks are still externally blocked
 - [x] Commit work and write session handoff
 - [x] Fuzz the remaining decoders (roadmap 6): seeded mutation fuzzing for the portal's strict JSON decoders (`portal/tests/fuzz-decoders.test.ts`) - every wire response variant and the vault/pool/asset sandbox shapes, mutated by a splitmix64 PRNG (the seed reproduces a failure); a decoder either rejects with its own `Malformed` error or accepts a canonical value (decodes to itself), missing/unknown fields are always rejected, and the run must stay non-vacuous. Found and fixed a hardening bug while reading: `decodeResponse` picked its variant with `tag in envelope`, which sees a polluted `Object.prototype`; it now uses `Object.hasOwn` (`portal/src/wire.ts:264`) with a regression test. Portal 33 tests, typecheck and build green.
+- [x] Consensus-enforced issuance in `drypt-asset`: a descriptor commits to an issuer (BLAKE3 of an ML-DSA-65 verifying key); a self-contained `Mint` record (descriptor + key + signature over asset/amount/commitment) is verified by `Registry::apply_mint`; one authorisation mints once; the faucet path is issuer-gated (14 tests).
+- [x] `drypt-ledger`: `Block.mints` (opaque records) committed by a new `Header.issuance_root`, in the canonical codec, `draft` and `apply`; block-codec fuzz sample extended (9 + 3 fuzz tests).
+- [x] `drypt-node`: the issuance rule runs at the single mutation point (draft, submit and open/replay), the registry is rebuilt from the block log on open, `reset_assets` cannot un-mint, and the contract exposes `Draft.mints` + `AssetView.issuer` (19 tests + 3 fuzz).
+- [x] `drypt-cli` `/asset`: issuer registration, signed mint records for issued assets (chain state, not journaled), native faucet kept journaled, `reset` returns to chain state (18 tests).
+- [x] Note counter across JSON: the node's mint draws a 32-bit counter and `drypt-wasm` refuses a counter above 2^53-1 (found live: a full u64 counter arrived rounded and the mint receipt would not decode).
+- [x] Portal issuer custody: wasm `issuer_commitment`, `Assets` screen registration generates and stores the issuer seed, mint reuses it; wire mirror, sandbox decoders and fuzz corpus updated (33 tests, typecheck, build); live headless-Chrome run: register, mint 40, open the receipt, restart the node and still see 40.
 
 ## State
 
+- Session 23 (2026-12-11, loop 21/25): took the spec's next protocol gate,
+  consensus-enforced issuance, instead of re-verifying the two externally
+  blocked tasks (they were re-checked once more: no remote, unreadable
+  `~/.ssh`/gh config, no token, and the audit needs a human auditor). A
+  descriptor now commits to an issuer (BLAKE3 of an ML-DSA-65 verifying key)
+  and a mint is a self-contained signed record in a block: the node verifies
+  it on draft, submit and replay, and the registry is rebuilt from the block
+  log, so issuance is chain state rather than sandbox state. The portal
+  generates the issuer seed in the page, keeps it in local storage and hands
+  it to the sandbox only to sign. The live browser run exposed a pre-existing
+  precision bug - `envelope.counter` is a u64 crossing JSON as a JavaScript
+  number - now fixed at both ends. Verified: workspace 21 binaries / 228 tests
+  0 failures, clippy `-D warnings` workspace-clean, portal 33 tests +
+  typecheck + build, `pnpm wasm:check`, audit snapshot re-pinned 12/12, and the
+  live Chrome run above. Remaining issuance limits are recorded in
+  `docs/product-spec.md` (range proof binding, client-side signing).
 - Session 22 (2026-12-11, loop 20/25): closed roadmap 6's remaining
   decoder fuzzing. Both `[~]` tasks were re-verified as still externally
   blocked (no git remote, `~/.ssh` unreadable, no token in the environment;
@@ -356,9 +378,17 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 2/49 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-works…
+/daloop continue the HANDOFF.md ledger in this repo — 2/55 tasks still open, both externally blocked (a human auditor for the crypto/stable review; a git remote + credentials to push). In-workspace next candidates, from `docs/product-spec.md`: client-side mint signing (prepare → sign → submit) and a range proof binding a mint's public amount to its hidden note.
 
 ## Log
+
+### 2026-12-11T20:49:00.000Z — loop session 21 (write)
+- closed by: done · tasks 53/55 done
+- consensus-enforced issuance (the spec's next protocol gate): issuer commitment in the asset descriptor, self-contained signed mint records in blocks behind `Header.issuance_root`, node verification on draft/submit/replay, registry rebuilt from the chain
+- portal: issuer seed custody on the Assets screen via the wasm `issuer_commitment` helper; the mint reuses the held seed
+- live-run find: a u64 note counter crossing JSON as a JS number was silently rounded - the node now draws a 32-bit counter and the wasm facade rejects anything above 2^53-1
+- verified: workspace 228 tests / 21 binaries 0 failures, clippy `-D warnings` clean, portal 33 tests + typecheck + build, `pnpm wasm:check`, audit snapshot re-pinned (12/12), live headless-Chrome register → mint 40 → receipt opened → node restart keeps 40
+- the two `[~]` tasks re-confirmed externally blocked (auditor; remote/credentials)
 
 ### 2026-12-11T19:27:16.573Z — loop session 20 (write)
 - closed by: done · tasks 47/49 done
