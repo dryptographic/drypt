@@ -209,7 +209,7 @@ the protocol underneath it.
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 8/29 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: needs an outside auditor engaged; the package is r…
+/daloop continue the HANDOFF.md ledger in this repo — 8/30 tasks still open. The external audit package is current and re-pinned but the review is blocked on an outside auditor; next in-workspace focus: fix A2 from `docs/asset-representation-audit.md` (a restart can resurrect a failed mint in the `/asset` journal replay) or expose assets through `drypt-rpc` + the portal wire mirror. Read HANDOFF.md first, verify state, then finish the remaining tasks.
 
 ## Log
 
