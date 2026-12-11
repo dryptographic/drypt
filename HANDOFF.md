@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 2/35 tasks open · updated 2026-12-11T18:41:00Z
+> dabba perpetual ledger — 8/41 tasks open · updated 2026-12-11T18:38:02.241Z
 
 ## Goal
 
@@ -47,6 +47,12 @@ the protocol underneath it.
 - [x] Indexer in the portal: `wire.ts` mirrors and strictly decodes the new variants; the Cloud screen is a chain browser (window, block detail, commitment and nullifier lookups); portal 30 tests, typecheck, build, and a live headless-Chrome run against a 3-block node.
 - [x] `BlockView.encoded`: a block view carries the canonical block encoding so a node relays what it indexed without reimplementing the ledger codec (node test decodes it back to the same id).
 - [x] Multi-node devnet: `drypt serve --peer http://host:port` (repeatable) follows a peer's chain - a dependency-free HTTP client, linear sync over the RPC contract, each block applied exactly as a submitted one, errors reported only when they change. Live 2-node check: follower tracked the sequencer 2 -> 3 blocks with the same tip and persisted them.
+- [~] drypt-rpc: block/blocks/nullifier request+response types, docs, round-trip tests
+- [ ] drypt-node: keep applied blocks, serve block/window/nullifier queries + tests
+- [ ] Regenerate the golden wire fixture
+- [ ] Portal: mirror the contract in wire.ts, add rpc calls, extend the Cloud screen
+- [ ] Verify: cargo tests, clippy, portal tests/typecheck/build, live browser check
+- [ ] HANDOFF.md: re-scope the two blocked tasks, check off the indexer tasks, journal
 
 ## State
 
@@ -281,9 +287,13 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 2/35 tasks open, both externally blocked (outside auditor; push credentials). Session 19 shipped roadmap 5's indexer and follower-sync devnet; next product slice is wiring `drypt-consensus` fork choice into `serve` (real P2P), then roadmap 6 hardening.
+/daloop continue the HANDOFF.md ledger in this repo — 8/41 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-works…
 
 ## Log
+
+### 2026-12-11T18:38:02.241Z — loop session 17 (write)
+- closed by: done · tasks 33/41 done
+- Loop session 17 shipped roadmap 5's indexer and the first multi-node devnet, all verified; the only open ledger tasks are externally blocked. - **Indexer contract** — `drypt-rpc` gained `block {height
 
 ### 2026-12-11T18:27:02Z — loop session 17 (write)
 - closed by: done · tasks 2/33 open
@@ -402,51 +412,3 @@ audit and a push (no remote in this sandbox).
 ### 2026-12-11T16:17:58.588Z — loop session 11 (write)
 - closed by: done · tasks 14/15 done
 - Loop session 13 delivered the portal's wallet note-custody feature, the missing primitives ADR, and bearer-token support, all verified. - **Wallet custody** — `portal/src/notes.ts` strictly decodes se
-
-### 2026-12-11 - loop session 13
-
-- Surveyed the ledger first: the only open task is the external audit, which
-  no in-workspace work can close (re-scoped in session 9). Took the next real
-  product gap instead: the Wallet screen could spend a note only if the user
-  pasted its raw ciphertexts, and it forgot the change it created - the portal
-  could not actually hold funds.
-- `portal/src/notes.ts` (new): the wallet's custody. `parseSealedNote` /
-  `readSealedNote` strictly decode `{envelope:{view_ct,spend_ct,counter},
-  payload}` (unknown, missing or mistyped fields are rejected; hex is
-  canonicalized to lower case), and `loadNotes` / `saveNotes` / `addNote` /
-  `removeNote` keep a versioned localStorage list keyed by commitment. `load`
-  tolerates corrupt storage and skips undecodable entries instead of blocking
-  the wallet; `save` surfaces quota failures to the caller.
-- `portal/src/screens/wallet.ts`: one unlock now drives everything. Held notes
-  list with amounts and a running balance once unlocked; an import box takes
-  the sealed JSON a sender hands over, opens it, checks the commitment is on
-  chain and stores it; the send card picks a held note instead of raw fields,
-  seals the recipient output plus change, drafts and submits, then removes the
-  spent note and stores the change output. Opening verifies the derived
-  commitment against the stored one - ML-KEM rejects implicitly, so the
-  commitment (not an error) is what proves the note is addressed here. An
-  in-flight open cannot cross wallets (generation counter), and removing a
-  held note needs a second confirming click.
-- Portal CSS: `select` joins the input styling, `.card h3` gets the section
-  hierarchy, and note rows wrap on narrow screens.
-- `docs/adr/0001-primitives.md`: the ADR `crates/drypt-ledger/src/lib.rs:6`
-  already cited but that never existed. It records the shipped choices
-  (domain-separated BLAKE3 behind `NodeHasher`, ML-KEM-768 view/spend keys with
-  the implicit-rejection caveat, context-bound deterministic ML-DSA-65, and the
-  unadopted Goldilocks/FRI research code) with file citations and measured
-  sizes. README points at `docs/adr/` now.
-- Portal auth: `drypt serve` protects `/rpc`, `/vault`, `/amm` and `/asset`
-  with a bearer token when `DRYPT_SERVE_TOKEN` is set, but the portal never
-  sent one, so the documented deployment mode was unusable from the UI.
-  `portal/src/rpc.ts` now carries a token (`VITE_DRYPT_TOKEN` at build time,
-  `setAuthToken` for the desktop shell) on every POST; README and AGENT.md
-  say how. Verified in headless Chrome against a token-protected node: the
-  Cloud screen read height 0 / drypt/0, and the same request without the
-  header got 401.
-- Verified: `pnpm -C portal test` 26 passed (8 new in `notes.test.ts`),
-  `tsc --noEmit` and `vite build` green; and a browser run against a live node
-  (`drypt serve` on 8791, built app on 4181): imported a 1,000-drop note,
-  balance showed 1,000, sent 400 to the same address at height 3, the spent
-  note was removed, the 600-drop change was stored and reopened, and after a
-  fresh page load the note showed locked then reopened to 600 on unlock.
-- No `.git` in this workspace, so nothing was committed.
