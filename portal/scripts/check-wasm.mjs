@@ -74,7 +74,11 @@ const drafted = JSON.parse(
   node.handle(
     JSON.stringify({
       method: "draft",
-      params: { notes: [sealed.output.commitment], nullifiers: [opened.note.nullifier] },
+      params: {
+        notes: [sealed.output.commitment],
+        nullifiers: [opened.note.nullifier],
+        mints: [],
+      },
     }),
   ),
 );
@@ -94,6 +98,17 @@ if (after.status?.height !== 1 || after.status?.notes !== 1) {
   fail("the spend did not advance the chain:", after);
 }
 
+// The issuer helper derives the public commitment in the page: a seed is
+// never sent to the node, only the 32-byte commitment it produces.
+const issuer = JSON.parse(glue.issuer_commitment("03".repeat(32)));
+if (!/^[0-9a-f]{64}$/.test(issuer.issuer ?? "") || !/^[0-9a-f]+$/.test(issuer.verifying_key ?? "")) {
+  fail("issuer commitment is not a 32-byte hash and a verifying key:", issuer);
+}
+const badIssuer = JSON.parse(glue.issuer_commitment("zz"));
+if (typeof badIssuer.error !== "string") {
+  fail("a malformed issuer seed was not refused:", badIssuer);
+}
+
 console.log(
-  `wasm ok: ${status.status.protocol}, spent 1 note into height ${after.status.height}, ${after.status.notes} note`,
+  `wasm ok: ${status.status.protocol}, spent 1 note into height ${after.status.height}, ${after.status.notes} note, issuer ${issuer.issuer.slice(0, 12)}`,
 );

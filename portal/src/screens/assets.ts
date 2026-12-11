@@ -2,10 +2,41 @@ import { shortHex } from "../format";
 import { exact, object, text, wad } from "../json.ts";
 import { asset, fetchAssets, type AssetState, type MintedNote } from "../rpc";
 import { el, message, problem, screenHead, spinner } from "../ui";
-import { loadWasmWallet, type WasmWallet } from "../wasm";
+import { issuerCommitment, loadWasmWallet, type WasmWallet } from "../wasm";
 
 const STORE_KEY = "drypt.minted";
+const ISSUER_KEY = "drypt.issuers";
 const NATIVE = "00".repeat(32);
+
+/** Issuer seeds by issuer commitment. The node never sees them at rest. */
+type IssuerStore = Record<string, string>;
+
+function readIssuers(): IssuerStore {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(ISSUER_KEY) ?? "{}");
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    const out: IssuerStore = {};
+    for (const [issuer, seed] of Object.entries(parsed)) {
+      if (/^[0-9a-f]{64}$/.test(issuer) && typeof seed === "string" && /^[0-9a-f]{64}$/.test(seed)) {
+        out[issuer] = seed;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveIssuer(issuer: string, seed: string): void {
+  localStorage.setItem(ISSUER_KEY, JSON.stringify({ ...readIssuers(), [issuer]: seed }));
+}
+
+/** A fresh 32-byte signing seed, generated in the page. */
+function newSeed(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 
 type Address = { view_pk: string; spend_pk: string };
 
@@ -42,6 +73,16 @@ export function mountAssets(root: HTMLElement): () => void {
   const mintButton = el("button", { class: "button", type: "button" }, "Mint to my address");
   const mintFeedback = el("p", { class: "feedback", "aria-live": "polite" });
   const receipt = el("div", { class: "slot", "aria-live": "polite" });
+  const issuerSeed = el("input", {
+    name: "issuer-seed",
+    spellcheck: "false",
+    autocomplete: "off",
+    placeholder: "32-byte hex seed",
+    "aria-label": "Issuer seed",
+  });
+  const issuerSeedLabel = el("span", {}, "Issuer seed");
+  const issuerSeedField = el("label", { class: "field" }, issuerSeedLabel, issuerSeed);
+  issuerSeedField.hidden = true;
 
   const name = el("input", { name: "name", placeholder: "Solar", "aria-label": "Asset name" });
   const symbol = el("input", { name: "symbol", placeholder: "SOLR", "aria-label": "Asset symbol" });
@@ -53,6 +94,9 @@ export function mountAssets(root: HTMLElement): () => void {
   });
   const registerButton = el("button", { class: "button ghost", type: "button" }, "Register asset");
   const registerFeedback = el("p", { class: "feedback", "aria-live": "polite" });
+  const issuerGated = el("input", { name: "issuer-gated", type: "checkbox" });
+  issuerGated.checked = true;
+  const issuerNotice = el("div", { class: "slot", "aria-live": "polite" });
 
   const holdingsSlot = el("div", { class: "slot" });
   let tracked = readTracked();
@@ -99,6 +143,27 @@ export function mountAssets(root: HTMLElement): () => void {
     if (registry.some((entry) => (entry.id === NATIVE ? "native" : entry.id) === previous)) {
       assetSelect.value = previous;
     }
+    renderIssuerField();
+  }
+
+  /** The issuer commitment of the selected asset, if it has one. */
+  function selectedIssuer(): string | null {
+    const value = assetSelect.value;
+    const entry = registry.find((candidate) => (candidate.id === NATIVE ? "native" : candidate.id) === value);
+    return entry?.issuer ?? null;
+  }
+
+  /** An issued asset needs its seed to mint: offer the one this browser holds. */
+  function renderIssuerField(): void {
+    const issuer = selectedIssuer();
+    issuerSeedField.hidden = issuer === null;
+    if (issuer === null) {
+      issuerSeed.value = "";
+      return;
+    }
+    const held = readIssuers()[issuer];
+    issuerSeed.value = held ?? "";
+    issuerSeedLabel.textContent = held ? "Issuer seed · held" : "Issuer seed";
   }
 
   function renderHoldings(): void {
@@ -158,6 +223,8 @@ export function mountAssets(root: HTMLElement): () => void {
     );
   }
 
+  assetSelect.addEventListener("change", renderIssuerField);
+
   mintButton.addEventListener("click", () => {
     void mint();
   });
@@ -184,12 +251,21 @@ export function mountAssets(root: HTMLElement): () => void {
         throw new Error("The wallet bundle is unavailable. Build it with `pnpm wasm`.");
       }
       const address = addressOf(wallet);
+      const issuer = selectedIssuer();
+      let seed: string | undefined;
+      if (issuer !== null) {
+        seed = issuerSeed.value.trim();
+        if (!/^[0-9a-f]{64}$/.test(seed)) {
+          throw new Error("This asset is issuer-gated: a 32-byte hex issuer seed is required.");
+        }
+      }
       mintFeedback.textContent = "Minting…";
       const state = await asset({
         action: "mint",
         asset: assetSelect.value || "native",
         amount: raw,
         address,
+        ...(seed === undefined ? {} : { issuer_seed: seed }),
       });
       apply(state);
       if (state.error) throw new Error(state.error);
@@ -231,15 +307,41 @@ export function mountAssets(root: HTMLElement): () => void {
     registerButton.disabled = true;
     registerFeedback.textContent = "Registering…";
     delete registerFeedback.dataset.tone;
+    issuerNotice.replaceChildren();
     try {
+      // An issuer-gated asset gets a fresh key in this page: the node stores
+      // only the commitment, and the seed stays in this browser.
+      let issuer: string | undefined;
+      let seed: string | undefined;
+      if (issuerGated.checked) {
+        seed = newSeed();
+        const keys = await issuerCommitment(seed);
+        if (!keys) {
+          throw new Error("The issuer helper is unavailable. Build the wasm bundle with `pnpm wasm`.");
+        }
+        issuer = keys.issuer;
+      }
       const state = await asset({
         action: "register",
         name: name.value.trim(),
         symbol: symbol.value.trim(),
         decimals: parsed,
+        ...(issuer === undefined ? {} : { issuer }),
       });
       apply(state);
       if (state.error) throw new Error(state.error);
+      if (issuer !== undefined && seed !== undefined) {
+        saveIssuer(issuer, seed);
+        issuerNotice.replaceChildren(
+          el(
+            "div",
+            { class: "notice notice-ok" },
+            el("strong", {}, "Issuer key"),
+            el("span", {}, "The only key that can mint this asset. It is kept in this browser: back up the seed."),
+            el("code", {}, seed),
+          ),
+        );
+      }
       registerFeedback.textContent = state.event ?? "Registered.";
       registerFeedback.dataset.tone = "ok";
       name.value = "";
@@ -283,6 +385,7 @@ export function mountAssets(root: HTMLElement): () => void {
         { class: "form-row" },
         el("label", { class: "field" }, el("span", {}, "Asset"), assetSelect),
         el("label", { class: "field" }, el("span", {}, "Amount"), amount),
+        issuerSeedField,
       ),
       el("div", { class: "actions" }, mintButton),
       mintFeedback,
@@ -299,9 +402,11 @@ export function mountAssets(root: HTMLElement): () => void {
         el("label", { class: "field" }, el("span", {}, "Name"), name),
         el("label", { class: "field" }, el("span", {}, "Ticker"), symbol),
         el("label", { class: "field" }, el("span", {}, "Decimals"), decimals),
+        el("label", { class: "field field-check" }, issuerGated, el("span", {}, "Issuer-gated")),
       ),
       el("div", { class: "actions" }, registerButton),
       registerFeedback,
+      issuerNotice,
     ),
     holdingsSlot,
   );
@@ -320,7 +425,11 @@ function registryView(registry: Registry): HTMLElement {
       el("span", { class: "asset-name" }, entry.name),
       el("code", { title: entry.id }, shortHex(entry.id)),
       el("span", { class: "asset-minted" }, `minted ${entry.minted}`),
-      entry.id === NATIVE ? el("span", { class: "chip ok" }, "native") : el("span", { class: "chip idle" }, `${entry.decimals} dp`),
+      entry.id === NATIVE
+        ? el("span", { class: "chip ok" }, "native")
+        : entry.issuer
+          ? el("span", { class: "chip ok" }, "issued")
+          : el("span", { class: "chip idle" }, `${entry.decimals} dp`),
     ),
   );
   return el(

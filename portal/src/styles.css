@@ -19,6 +19,11 @@
   box-sizing: border-box;
 }
 
+/* `hidden` must win over any layout rule a component sets. */
+[hidden] {
+  display: none !important;
+}
+
 html {
   height: 100%;
 }
@@ -424,6 +429,29 @@ a:focus-visible {
   letter-spacing: 0.08em;
   color: var(--muted);
   font-weight: 600;
+}
+
+/* A checkbox reads as one control, not as a stacked label. */
+.field-check {
+  grid-auto-flow: column;
+  justify-content: start;
+  align-items: center;
+  gap: 8px;
+  align-self: end;
+  padding-bottom: 10px;
+}
+
+.field-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--aqua);
+}
+
+.field-check span {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 0.9rem;
+  font-weight: 500;
 }
 
 .actions {
