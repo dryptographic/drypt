@@ -25,6 +25,26 @@ export type Status = {
 
 export type NoteView = { commitment: string; index: number };
 
+/** One block: header fields plus the commitments and nullifiers it introduced. */
+export type BlockView = {
+  height: number;
+  id: string;
+  prev: string;
+  notes_root: string;
+  nullifier_root: string;
+  notes: string[];
+  nullifiers: string[];
+};
+
+/** A block without its payload, for browsing the chain. */
+export type BlockHead = { height: number; id: string; notes: number; nullifiers: number };
+
+/** A window of the chain, oldest first. `from` is the first height it holds. */
+export type BlockWindow = { from: number; tip: number; blocks: BlockHead[] };
+
+/** One nullifier's spend status. */
+export type NullifierView = { nullifier: string; spent: boolean };
+
 /** One registered asset. `minted` is a decimal string: it is a u128. */
 export type AssetView = {
   id: string;
@@ -40,6 +60,9 @@ export type RpcError = { code: number; message: string };
 export type Request =
   | { method: "status" }
   | { method: "note"; params: { commitment: string } }
+  | { method: "block"; params: { height: number } }
+  | { method: "blocks"; params: { from: number; count: number } }
+  | { method: "nullifier"; params: { nullifier: string } }
   | { method: "assets" }
   | { method: "asset"; params: { id: string } }
   | { method: "draft"; params: { notes: string[]; nullifiers: string[] } }
@@ -49,6 +72,9 @@ export type Request =
 export type Response =
   | { status: Status }
   | { note: NoteView | null }
+  | { block: BlockView | null }
+  | { blocks: BlockWindow }
+  | { nullifier: NullifierView }
   | { assets: AssetView[] }
   | { asset: AssetView | null }
   | { drafted: { block: string; height: number } }
@@ -61,6 +87,18 @@ export function statusRequest(): Request {
 
 export function noteRequest(commitment: string): Request {
   return { method: "note", params: { commitment } };
+}
+
+export function blockRequest(height: number): Request {
+  return { method: "block", params: { height } };
+}
+
+export function blocksRequest(from: number, count: number): Request {
+  return { method: "blocks", params: { from, count } };
+}
+
+export function nullifierRequest(nullifier: string): Request {
+  return { method: "nullifier", params: { nullifier } };
 }
 
 export function assetsRequest(): Request {
@@ -116,6 +154,67 @@ export function decodeNoteView(value: unknown): NoteView {
   };
 }
 
+function strings(value: unknown, path: string): string[] {
+  if (!Array.isArray(value)) malformed(path, "an array");
+  return value.map((entry, index) => text(entry, `${path}[${index}]`));
+}
+
+const BLOCK_FIELDS = [
+  "height",
+  "id",
+  "prev",
+  "notes_root",
+  "nullifier_root",
+  "notes",
+  "nullifiers",
+] as const;
+
+export function decodeBlockView(value: unknown): BlockView {
+  const block = object(value, "block");
+  exact(block, "block", BLOCK_FIELDS);
+  return {
+    height: count(block.height, "block.height"),
+    id: text(block.id, "block.id"),
+    prev: text(block.prev, "block.prev"),
+    notes_root: text(block.notes_root, "block.notes_root"),
+    nullifier_root: text(block.nullifier_root, "block.nullifier_root"),
+    notes: strings(block.notes, "block.notes"),
+    nullifiers: strings(block.nullifiers, "block.nullifiers"),
+  };
+}
+
+export function decodeBlockHead(value: unknown): BlockHead {
+  const head = object(value, "block head");
+  exact(head, "block head", ["height", "id", "notes", "nullifiers"]);
+  return {
+    height: count(head.height, "block head.height"),
+    id: text(head.id, "block head.id"),
+    notes: count(head.notes, "block head.notes"),
+    nullifiers: count(head.nullifiers, "block head.nullifiers"),
+  };
+}
+
+export function decodeBlockWindow(value: unknown): BlockWindow {
+  const window = object(value, "blocks");
+  exact(window, "blocks", ["from", "tip", "blocks"]);
+  if (!Array.isArray(window.blocks)) malformed("blocks.blocks", "an array");
+  return {
+    from: count(window.from, "blocks.from"),
+    tip: count(window.tip, "blocks.tip"),
+    blocks: window.blocks.map((head) => decodeBlockHead(head)),
+  };
+}
+
+export function decodeNullifierView(value: unknown): NullifierView {
+  const nullifier = object(value, "nullifier");
+  exact(nullifier, "nullifier", ["nullifier", "spent"]);
+  if (typeof nullifier.spent !== "boolean") malformed("nullifier.spent", "a boolean");
+  return {
+    nullifier: text(nullifier.nullifier, "nullifier.nullifier"),
+    spent: nullifier.spent,
+  };
+}
+
 const ASSET_FIELDS = ["id", "name", "symbol", "decimals", "minted"] as const;
 
 export function decodeAssetView(value: unknown): AssetView {
@@ -139,7 +238,18 @@ export function decodeRpcError(value: unknown): RpcError {
   };
 }
 
-const RESPONSE_TAGS = ["status", "note", "assets", "asset", "drafted", "submitted", "error"] as const;
+const RESPONSE_TAGS = [
+  "status",
+  "note",
+  "block",
+  "blocks",
+  "nullifier",
+  "assets",
+  "asset",
+  "drafted",
+  "submitted",
+  "error",
+] as const;
 
 /** Validates one node response and returns it as the typed union. */
 export function decodeResponse(value: unknown): Response {
@@ -155,6 +265,12 @@ export function decodeResponse(value: unknown): Response {
       return { status: decodeStatus(envelope.status) };
     case "note":
       return { note: envelope.note === null ? null : decodeNoteView(envelope.note) };
+    case "block":
+      return { block: envelope.block === null ? null : decodeBlockView(envelope.block) };
+    case "blocks":
+      return { blocks: decodeBlockWindow(envelope.blocks) };
+    case "nullifier":
+      return { nullifier: decodeNullifierView(envelope.nullifier) };
     case "assets": {
       if (!Array.isArray(envelope.assets)) malformed("assets", "an array");
       return { assets: envelope.assets.map((entry) => decodeAssetView(entry)) };

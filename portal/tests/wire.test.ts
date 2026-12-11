@@ -13,10 +13,13 @@ import test from "node:test";
 import {
   assetRequest,
   assetsRequest,
+  blockRequest,
+  blocksRequest,
   decodeResponse,
   draftRequest,
   encodeRequest,
   noteRequest,
+  nullifierRequest,
   statusRequest,
   submitRequest,
 } from "../src/wire.ts";
@@ -34,6 +37,15 @@ const fixture: Fixture = JSON.parse(
 test("request builders match the Rust contract", () => {
   assert.deepEqual(JSON.parse(encodeRequest(statusRequest())), fixture.requests.status);
   assert.deepEqual(JSON.parse(encodeRequest(noteRequest("00ff"))), fixture.requests.note);
+  assert.deepEqual(JSON.parse(encodeRequest(blockRequest(2))), fixture.requests.block);
+  assert.deepEqual(
+    JSON.parse(encodeRequest(blocksRequest(1, 10))),
+    fixture.requests.blocks,
+  );
+  assert.deepEqual(
+    JSON.parse(encodeRequest(nullifierRequest("22".repeat(32)))),
+    fixture.requests.nullifier,
+  );
   assert.deepEqual(JSON.parse(encodeRequest(assetsRequest())), fixture.requests.assets);
   assert.deepEqual(
     JSON.parse(encodeRequest(assetRequest("00".repeat(32)))),
@@ -58,8 +70,9 @@ test("the portal speaks the contract's protocol version", () => {
   assert.equal(response.status.protocol, fixture.protocol);
 });
 
-test("a missing note or asset is a valid null answer", () => {
+test("a missing note, block or asset is a valid null answer", () => {
   assert.deepEqual(decodeResponse({ note: null }), { note: null });
+  assert.deepEqual(decodeResponse({ block: null }), { block: null });
   assert.deepEqual(decodeResponse({ asset: null }), { asset: null });
 });
 
@@ -82,6 +95,14 @@ test("the decoder rejects anything off-contract", () => {
     ["an asset missing a symbol", { asset: { id: "00", name: "D", decimals: 0, minted: "1" } }],
     ["an asset with a fractional decimals field", { asset: { id: "00", name: "D", symbol: "D", decimals: 1.5, minted: "1" } }],
     ["a negative note index", { note: { commitment: "aa", index: -1 } }],
+    ["a block with a missing prev", { block: { height: 1, id: "aa", notes_root: "bb", nullifier_root: "cc", notes: [], nullifiers: [] } }],
+    ["a block whose note list is not an array", { block: { height: 1, id: "aa", prev: "bb", notes_root: "cc", nullifier_root: "dd", notes: "ee", nullifiers: [] } }],
+    ["a block whose note is not a string", { block: { height: 1, id: "aa", prev: "bb", notes_root: "cc", nullifier_root: "dd", notes: [7], nullifiers: [] } }],
+    ["a block window without a tip", { blocks: { from: 1, blocks: [] } }],
+    ["a block window whose list is not an array", { blocks: { from: 1, tip: 1, blocks: {} } }],
+    ["a block head with a negative height", { blocks: { from: 1, tip: 1, blocks: [{ height: -1, id: "aa", notes: 0, nullifiers: 0 }] } }],
+    ["a nullifier status that is not a boolean", { nullifier: { nullifier: "22", spent: "yes" } }],
+    ["a nullifier status missing the nullifier", { nullifier: { spent: true } }],
     ["a block id that is not a string", { submitted: { block_id: 7 } }],
     ["a drafted block without a height", { drafted: { block: "00" } }],
     ["a drafted height that is negative", { drafted: { block: "00", height: -1 } }],

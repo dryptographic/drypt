@@ -806,6 +806,87 @@ a:focus-visible {
   }
 }
 
+/* Cloud: the chain is a dense index, like the asset registry. */
+.chain-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  border-top: 1px solid var(--hairline);
+}
+
+.chain-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--hairline);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+}
+
+.chain-row:last-child {
+  border-bottom: 0;
+}
+
+.chain-height {
+  color: var(--aqua);
+  font-weight: 700;
+}
+
+.chain-id {
+  justify-self: start;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.chain-id:hover,
+.chain-id:focus-visible {
+  color: var(--aqua);
+}
+
+.chain-count {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.lookup-block {
+  display: grid;
+  gap: 6px;
+}
+
+.cargo {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.cargo code {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+@media (max-width: 640px) {
+  .chain-row {
+    grid-template-columns: 52px minmax(0, 1fr) auto;
+  }
+  .chain-row .chain-count:last-child {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

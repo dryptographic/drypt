@@ -14,15 +14,34 @@ import { handleWasm } from "./wasm";
 import {
   assetRequest,
   assetsRequest,
+  blockRequest,
+  blocksRequest,
   decodeResponse,
   draftRequest,
   noteRequest,
+  nullifierRequest,
   statusRequest,
   submitRequest,
 } from "./wire";
-import type { AssetView as WireAssetView, NoteView, RpcError, Status } from "./wire";
+import type {
+  AssetView as WireAssetView,
+  BlockView,
+  BlockWindow,
+  NoteView,
+  NullifierView,
+  RpcError,
+  Status,
+} from "./wire";
 
-export type { NoteView, RpcError, Status } from "./wire";
+export type {
+  BlockHead,
+  BlockView,
+  BlockWindow,
+  NoteView,
+  NullifierView,
+  RpcError,
+  Status,
+} from "./wire";
 export type {
   AmmAction,
   AmmState,
@@ -127,6 +146,30 @@ export async function fetchAsset(id: string): Promise<WireAssetView | null> {
   if ("error" in response) throw failed(response);
   if (!("asset" in response)) throw new Error("Unexpected response to asset.");
   return response.asset;
+}
+
+/** One block by height, or null for genesis and heights past the tip. */
+export async function fetchBlock(height: number): Promise<BlockView | null> {
+  const response = decodeResponse(await post("/rpc", blockRequest(height)));
+  if ("error" in response) throw failed(response);
+  if (!("block" in response)) throw new Error("Unexpected response to block.");
+  return response.block;
+}
+
+/** A window of block summaries, oldest first. */
+export async function fetchBlocks(from: number, count: number): Promise<BlockWindow> {
+  const response = decodeResponse(await post("/rpc", blocksRequest(from, count)));
+  if ("error" in response) throw failed(response);
+  if (!("blocks" in response)) throw new Error("Unexpected response to blocks.");
+  return response.blocks;
+}
+
+/** Whether a nullifier is spent. */
+export async function fetchNullifier(nullifier: string): Promise<NullifierView> {
+  const response = decodeResponse(await post("/rpc", nullifierRequest(nullifier)));
+  if ("error" in response) throw failed(response);
+  if (!("nullifier" in response)) throw new Error("Unexpected response to nullifier.");
+  return response.nullifier;
 }
 
 export async function fetchNote(commitment: string): Promise<NoteView | null> {
