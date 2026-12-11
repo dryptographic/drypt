@@ -16,7 +16,7 @@ use drypt_agent::{
     Agent, Capability, Keychain, MemoryKeychain, Outcome, ProviderConfig, Tool, redact,
 };
 use drypt_amm::{Amm, Pair, Pools, Quote, Side, min_out as amm_min_out};
-use drypt_asset::{AssetId, Descriptor, NATIVE_ASSET, Registry as AssetRegistry};
+use drypt_asset::{AssetId, Descriptor, Mint, NATIVE_ASSET, Registry as AssetRegistry, issuer_key};
 use drypt_connectors::{Claim, Registry, challenge, thaypley};
 use drypt_consensus::{Beacon, beacon_commitment};
 use drypt_crypto::{
@@ -223,7 +223,7 @@ fn run_demo(phrase: &str) -> Result<(), String> {
     let commitment = note.commitment(&hasher);
     let mut ledger = Ledger::new(Blake3Hasher);
     let block = ledger
-        .draft(vec![commitment], vec![])
+        .draft(vec![commitment], vec![], vec![])
         .map_err(|error| error.to_string())?;
     ledger.apply(&block).map_err(|error| error.to_string())?;
     row(
@@ -253,7 +253,7 @@ fn run_demo(phrase: &str) -> Result<(), String> {
     section("05 · spend");
     let nullifier = note.nullifier(&receiver_keys.nullifier_key, &hasher);
     let spend_block = ledger
-        .draft(vec![], vec![nullifier])
+        .draft(vec![], vec![nullifier], vec![])
         .map_err(|error| error.to_string())?;
     ledger
         .apply(&spend_block)
@@ -266,12 +266,12 @@ fn run_demo(phrase: &str) -> Result<(), String> {
             spend_block.nullifiers.len()
         ),
     );
-    match ledger.draft(vec![], vec![nullifier]) {
+    match ledger.draft(vec![], vec![nullifier], vec![]) {
         Err(error) => row("double spend", format!("rejected · {error}")),
         Ok(_) => return Err("double spend was accepted".into()),
     }
     let mut tampered = ledger
-        .draft(vec![[7u8; 32]], vec![])
+        .draft(vec![[7u8; 32]], vec![], vec![])
         .map_err(|error| error.to_string())?;
     tampered.header.notes_root[0] ^= 1;
     match ledger.apply(&tampered) {
@@ -1080,6 +1080,7 @@ fn asset_state(
                 "symbol": asset.descriptor.symbol,
                 "decimals": asset.descriptor.decimals,
                 "minted": asset.minted.to_string(),
+                "issuer": asset.descriptor.issuer.map(hex::encode),
             })
         })
         .collect();
@@ -1117,8 +1118,10 @@ fn handle_asset(state: &mut ServeState, body: &str, replay: bool) -> String {
     let outcome: Result<String, String> = match action {
         "status" => Ok(String::new()),
         "reset" => {
-            *state.node.assets_mut() = AssetRegistry::new();
-            Ok("registry reset".into())
+            // Sandbox registrations and the native faucet total go; anything
+            // the chain has issued stays, because a block cannot be unwritten.
+            state.node.reset_assets();
+            Ok("registry reset to chain state".into())
         }
         "register" => register_asset(state, &request),
         "mint" => mint_asset(state, &request, body, replay, &mut minted),
@@ -1135,13 +1138,31 @@ fn register_asset(state: &mut ServeState, request: &serde_json::Value) -> Result
     let symbol = request["symbol"].as_str().ok_or("symbol is required")?;
     let decimals = request["decimals"].as_u64().ok_or("decimals is required")?;
     let decimals = u8::try_from(decimals).map_err(|_| "decimals must fit in a byte")?;
-    let descriptor = Descriptor::new(name, symbol, decimals).map_err(|error| error.to_string())?;
+    let descriptor = match request["issuer"].as_str() {
+        Some(raw) if !raw.is_empty() => {
+            let bytes = hex::decode(raw).map_err(|_| "issuer is not hex")?;
+            let issuer = <[u8; 32]>::try_from(bytes.as_slice())
+                .map_err(|_| "issuer must be 32 bytes")?;
+            Descriptor::issued(name, symbol, decimals, issuer)
+        }
+        _ => Descriptor::new(name, symbol, decimals),
+    }
+    .map_err(|error| error.to_string())?;
     let id = state
         .node
         .assets_mut()
         .register(descriptor)
         .map_err(|error| error.to_string())?;
     Ok(format!("registered {symbol} · {}", hex::encode(id)))
+}
+
+/// Reads the issuer's signing seed from a mint request.
+fn issuer_seed(request: &serde_json::Value) -> Result<[u8; 32], String> {
+    let raw = request["issuer_seed"]
+        .as_str()
+        .ok_or("issuer_seed is required to mint an issued asset")?;
+    let bytes = hex::decode(raw).map_err(|_| "issuer_seed is not hex")?;
+    <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| "issuer_seed must be 32 bytes".to_owned())
 }
 
 fn mint_asset(
@@ -1163,19 +1184,28 @@ fn mint_asset(
         .ok_or("amount must be a decimal string")?
         .parse::<u64>()
         .map_err(|_| "amount must be a u64 decimal string")?;
-
-    // Mint into a copy first: a sealing or submission failure must leave the
-    // registry exactly as it was.
-    let mut registry = state.node.assets().clone();
-    let total = registry.mint(asset, amount).map_err(|error| error.to_string())?;
-    let symbol = registry
+    let descriptor = state
+        .node
+        .assets()
         .get(&asset)
-        .map(|asset| asset.descriptor.symbol.clone())
-        .unwrap_or_default();
+        .map(|asset| asset.descriptor.clone())
+        .ok_or_else(|| format!("asset {} is not registered", hex::encode(asset)))?;
+    let issuer = descriptor.issuer;
+    let symbol = descriptor.symbol.clone();
 
+    // An issued asset's total is chain state: the block carries the signed
+    // authorisation, so a journal replay must not count it a second time.
+    // Only the native faucet total is journaled.
     if replay {
-        *state.node.assets_mut() = registry;
-        return Ok(format!("replayed mint of {amount} {symbol}"));
+        if issuer.is_some() {
+            return Ok(format!("mint of {amount} {symbol} is chain state"));
+        }
+        let total = state
+            .node
+            .assets_mut()
+            .mint(asset, amount)
+            .map_err(|error| error.to_string())?;
+        return Ok(format!("replayed mint of {amount} {symbol} · total {total}"));
     }
 
     let view_pk = hex::decode(request["address"]["view_pk"].as_str().unwrap_or_default())
@@ -1186,7 +1216,10 @@ fn mint_asset(
 
     let mut rho = [0u8; 32];
     getrandom::fill(&mut rho).map_err(|_| "the OS random number generator failed")?;
-    let mut counter = [0u8; 8];
+    // The counter crosses JSON as a JavaScript number on its way to the
+    // portal, so it stays inside the exactly-representable range. It is a
+    // domain separator, not a secret: the KEM secrets are fresh per note.
+    let mut counter = [0u8; 4];
     getrandom::fill(&mut counter).map_err(|_| "the OS random number generator failed")?;
     let plaintext = NotePlaintext {
         amount,
@@ -1197,7 +1230,7 @@ fn mint_asset(
         &MlKem768Kem,
         &Blake3Hasher,
         &address,
-        u64::from_le_bytes(counter),
+        u64::from(u32::from_le_bytes(counter)),
         &plaintext,
     )
     .map_err(|error| error.to_string())?;
@@ -1205,9 +1238,29 @@ fn mint_asset(
         .to_note(&keys, &Blake3Hasher)
         .commitment(&Blake3Hasher);
 
+    // An issued asset is minted by a signed record that the node verifies and
+    // the chain keeps; the native unit is a devnet faucet with a journaled
+    // total and no issuance record.
+    let (mints, faucet) = match issuer {
+        Some(expected) => {
+            let seed = issuer_seed(request)?;
+            if issuer_key(&dsa_verifying_key(&seed)) != expected {
+                return Err("issuer_seed is not the key this asset was registered to".into());
+            }
+            let mint = Mint::authorize(&seed, descriptor, amount, commitment);
+            (vec![hex::encode(mint.encode())], None)
+        }
+        None => {
+            let mut registry = state.node.assets().clone();
+            registry.mint(asset, amount).map_err(|error| error.to_string())?;
+            (Vec::new(), Some(registry))
+        }
+    };
+
     let block = match state.node.handle(Request::Draft {
         notes: vec![hex::encode(commitment)],
         nullifiers: Vec::new(),
+        mints,
     }) {
         Response::Drafted { block, .. } => block,
         Response::Error(error) => return Err(error.message),
@@ -1226,12 +1279,19 @@ fn mint_asset(
                 },
                 "payload": hex::encode(&sealed.payload),
             }));
-            *state.node.assets_mut() = registry;
+            if let Some(registry) = faucet {
+                *state.node.assets_mut() = registry;
+            }
+            let total = state.node.assets().get(&asset).map_or(0, |asset| asset.minted);
             let event = format!(
                 "minted {amount} {symbol} · total {total} · note {} · block {}",
                 &hex::encode(commitment)[..12],
                 &block_id[..12.min(block_id.len())]
             );
+            if issuer.is_some() {
+                // The chain is the record; there is nothing to journal.
+                return Ok(event);
+            }
             // The note is on chain now, so the mint stands even if the
             // journal write fails; the warning makes the durability gap
             // visible instead of pretending the mint did not happen.
@@ -1941,7 +2001,7 @@ mod tests {
         };
         let raw = hex::encode(
             Ledger::new(Blake3Hasher)
-                .draft(vec![[9u8; 32]], Vec::new())
+                .draft(vec![[9u8; 32]], Vec::new(), Vec::new())
                 .expect("draft")
                 .encode(),
         );
@@ -1968,6 +2028,7 @@ mod tests {
         let raw = match peer_node.handle(Request::Draft {
             notes: vec![hex::encode([5u8; 32])],
             nullifiers: Vec::new(),
+            mints: Vec::new(),
         }) {
             Response::Drafted { block, .. } => block,
             other => panic!("expected draft, got {other:?}"),
@@ -2465,6 +2526,70 @@ mod tests {
             Response::Status(status) => assert_eq!(status.height, 0),
             other => panic!("unexpected status {other:?}"),
         }
+    }
+
+    #[test]
+    fn an_issued_asset_mints_by_signed_record_and_cannot_be_reset() {
+        let dir = std::env::temp_dir().join(format!("drypt-issued-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let seed = [3u8; 32];
+        let issuer = issuer_key(&dsa_verifying_key(&seed));
+        let mut state = serve_state(Some(&dir), None).expect("open");
+
+        let registered = handle_asset(
+            &mut state,
+            &serde_json::json!({
+                "action": "register",
+                "name": "Solar",
+                "symbol": "SOLR",
+                "decimals": 6,
+                "issuer": hex::encode(issuer),
+            })
+            .to_string(),
+            false,
+        );
+        assert!(registered.contains("registered SOLR"), "{registered}");
+        let id = state
+            .node
+            .assets()
+            .list()
+            .find(|asset| asset.descriptor.symbol == "SOLR")
+            .expect("registered")
+            .id;
+
+        let view = kem_keypair(&[7u8; 64]);
+        let spend = kem_keypair(&[9u8; 64]);
+        let mint_body = |seed: &str| {
+            serde_json::json!({
+                "action": "mint",
+                "asset": hex::encode(id),
+                "amount": "40",
+                "issuer_seed": seed,
+                "address": {
+                    "view_pk": hex::encode(&view.public_key),
+                    "spend_pk": hex::encode(&spend.public_key),
+                },
+            })
+            .to_string()
+        };
+
+        // A key that is not the registered issuer is refused, and nothing is sealed.
+        let wrong = handle_asset(&mut state, &mint_body(&hex::encode([9u8; 32])), false);
+        assert!(wrong.contains("not the key"), "{wrong}");
+        assert_eq!(state.node.assets().get(&id).expect("asset").minted, 0);
+
+        let minted = handle_asset(&mut state, &mint_body(&hex::encode(seed)), false);
+        assert!(minted.contains("\"minted\":\"40\""), "{minted}");
+        assert_eq!(state.node.assets().get(&id).expect("asset").minted, 40);
+
+        // The block log is the record: a reopen re-derives the total, and a
+        // reset cannot un-mint it.
+        let mut reopened = serve_state(Some(&dir), None).expect("reopen");
+        assert_eq!(reopened.node.assets().get(&id).expect("asset").minted, 40);
+        let reset = handle_asset(&mut reopened, r#"{"action":"reset"}"#, false);
+        assert!(reset.contains("reset"), "{reset}");
+        assert_eq!(reopened.node.assets().get(&id).expect("asset").minted, 40);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
