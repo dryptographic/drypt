@@ -34,7 +34,9 @@ if (typeof broken.error?.code !== "number") {
   fail("malformed request did not produce a parse error:", broken);
 }
 
-// A wallet seals a note to itself, opens it, then spends it through the node.
+// A wallet seals a non-native note to itself, opens it, then spends it
+// through the node. The asset id must survive the round trip.
+const asset = "ab".repeat(32);
 const wallet = new glue.WasmWallet("wasm check");
 const address = JSON.parse(wallet.address());
 if (!address.view_pk || !address.spend_pk) {
@@ -48,7 +50,7 @@ const sealed = JSON.parse(
       counter: 1,
       amount: "1000",
       rho: "04".repeat(32),
-      policy: "00".repeat(32),
+      asset,
     }),
   ),
 );
@@ -63,6 +65,9 @@ const opened = JSON.parse(
 );
 if (opened.error || opened.note?.commitment !== sealed.output.commitment) {
   fail("wallet could not reopen its own note:", opened);
+}
+if (opened.note?.asset !== asset) {
+  fail("the wallet lost the note's asset:", opened);
 }
 
 const drafted = JSON.parse(

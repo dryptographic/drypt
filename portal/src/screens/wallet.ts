@@ -16,10 +16,10 @@ import { loadWasmWallet, type WasmWallet } from "../wasm";
 const STORE_KEY = "drypt.tracked";
 const COMMITMENT = /^[0-9a-fA-F]{64}$/;
 const HEX = /^([0-9a-fA-F]{2})+$/;
-const ZERO_POLICY = "00".repeat(32);
+const NATIVE_ASSET = "00".repeat(32);
 
 type Address = { view_pk: string; spend_pk: string };
-type OpenedNote = { amount: string; commitment: string; nullifier: string };
+type OpenedNote = { amount: string; commitment: string; nullifier: string; asset: string };
 type SealedOutput = {
   envelope: { view_ct: string; spend_ct: string; counter: number };
   payload: string;
@@ -273,12 +273,13 @@ function walletCards(track: (commitment: string) => void): HTMLElement[] {
           : `${plural(notes.length, "note")} held · unlock to see amounts.`;
       return;
     }
-    let total = 0n;
+    const totals = new Map<string, bigint>();
     let onChain = 0;
     for (const note of notes) {
       const state = opened.get(note.commitment);
       if (state?.kind === "held" && state.onChain) {
-        total += BigInt(state.note.amount);
+        const asset = state.note.asset;
+        totals.set(asset, (totals.get(asset) ?? 0n) + BigInt(state.note.amount));
         onChain += 1;
       }
     }
@@ -286,8 +287,13 @@ function walletCards(track: (commitment: string) => void): HTMLElement[] {
       balance.textContent = "No notes held.";
       return;
     }
+    if (onChain === 0) {
+      balance.textContent = `${plural(notes.length, "note")} held · none on chain yet.`;
+      return;
+    }
     const pending = notes.length - onChain;
-    balance.textContent = `Holding ${total} drops in ${plural(onChain, "note")}${
+    const held = [...totals].map(([asset, total]) => `${total} ${unit(asset)}`).join(" · ");
+    balance.textContent = `Holding ${held} in ${plural(onChain, "note")}${
       pending > 0 ? ` · ${pending} not on chain` : ""
     }.`;
   }
@@ -299,7 +305,7 @@ function walletCards(track: (commitment: string) => void): HTMLElement[] {
       const state = opened.get(note.commitment);
       const label =
         state?.kind === "held"
-          ? `${shortHex(note.commitment)} · ${state.note.amount} drops`
+          ? `${shortHex(note.commitment)} · ${state.note.amount} ${unit(state.note.asset)}`
           : shortHex(note.commitment);
       noteSelect.append(el("option", { value: note.commitment }, label));
     }
@@ -441,7 +447,7 @@ function walletCards(track: (commitment: string) => void): HTMLElement[] {
       importInput.value = "";
       notesFeedback.textContent = already
         ? "Already held · refreshed."
-        : `Imported · ${note.amount} drops.`;
+        : `Imported · ${note.amount} ${unit(note.asset)}.`;
       notesFeedback.dataset.tone = "ok";
       track(note.commitment);
       render();
@@ -505,7 +511,7 @@ function walletCards(track: (commitment: string) => void): HTMLElement[] {
               counter: randomCounter(),
               amount: sending.toString(),
               rho: randomHex(32),
-              policy: ZERO_POLICY,
+              asset: state.note.asset,
             }),
           ),
         ),
@@ -520,7 +526,7 @@ function walletCards(track: (commitment: string) => void): HTMLElement[] {
                 counter: randomCounter(),
                 amount: change.toString(),
                 rho: randomHex(32),
-                policy: ZERO_POLICY,
+                asset: state.note.asset,
               }),
             ),
           ),
@@ -536,7 +542,7 @@ function walletCards(track: (commitment: string) => void): HTMLElement[] {
       const blockId = await submitBlock(draft.block);
       sendFeedback.textContent = `Sent · block ${shortHex(blockId)} at height ${draft.height}`;
       sendFeedback.dataset.tone = "ok";
-      receipt.append(outputsView(outputs, change));
+      receipt.append(outputsView(outputs, change, state.note.asset));
 
       notes = removeNote(notes, commitment);
       opened.delete(commitment);
@@ -640,15 +646,20 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+/** The native unit reads as drops; any other asset as its short id. */
+function unit(asset: string): string {
+  return asset === NATIVE_ASSET ? "drops" : shortHex(asset);
+}
+
 function describe(state: NoteState | undefined): string {
   if (!state) return "locked";
   switch (state.kind) {
     case "opening":
       return "opening…";
-    case "held":
-      return state.onChain
-        ? `${state.note.amount} drops`
-        : `${state.note.amount} drops · not on chain`;
+    case "held": {
+      const amount = `${state.note.amount} ${unit(state.note.asset)}`;
+      return state.onChain ? amount : `${amount} · not on chain`;
+    }
     case "foreign":
       return "not this wallet";
     case "failed":
@@ -694,11 +705,12 @@ function openedNote(raw: string): OpenedNote {
   const value = answer(raw);
   exact(value, "note answer", ["note"]);
   const note = object(value.note, "note");
-  exact(note, "note", ["amount", "rho", "policy", "owner", "commitment", "nullifier"]);
+  exact(note, "note", ["amount", "rho", "asset", "owner", "commitment", "nullifier"]);
   return {
     amount: wad(note.amount, "note.amount"),
     commitment: text(note.commitment, "note.commitment"),
     nullifier: text(note.nullifier, "note.nullifier"),
+    asset: text(note.asset, "note.asset"),
   };
 }
 
@@ -745,10 +757,10 @@ function addressView(address: Address): HTMLElement {
 }
 
 /** The sealed outputs, so the sender can hand them to the recipients. */
-function outputsView(outputs: SealedOutput[], change: bigint): HTMLElement {
+function outputsView(outputs: SealedOutput[], change: bigint, asset: string): HTMLElement {
   const box = el("div", { class: "notice notice-ok" }, el("strong", {}, "Sealed outputs"));
   for (const [index, output] of outputs.entries()) {
-    const label = index === 1 && change > 0n ? `change ${change} drops` : `note ${index + 1}`;
+    const label = index === 1 && change > 0n ? `change ${change} ${unit(asset)}` : `note ${index + 1}`;
     const payload = JSON.stringify({ envelope: output.envelope, payload: output.payload });
     box.append(
       el(
