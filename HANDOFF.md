@@ -193,6 +193,34 @@ the protocol underneath it.
 
 ## Log
 
+### 2026-12-11 - desktop + portal polish (concurrent session)
+
+- Fixed the three desktop blockers from the product brief:
+  - **No more white blank window**: `portal/src/main.ts` always renders after
+    boot (settings/wasm failures are contained), a screen that throws gets a
+    visible notice, `error` / `unhandledrejection` fall back to a boot-failure
+    surface, and `portal/index.html` keeps a dark static fallback until the
+    module runs.
+  - **Devtools**: the Tauri `devtools` feature, an `open_devtools` command, a
+    `>_` titlebar button, Cmd+Alt+I, and `DRYPT_DEVTOOLS=1` at launch.
+  - **Squared window**: `decorations: false` plus a custom titlebar
+    (`portal/src/titlebar.ts`) with a drag region and `window_minimize`,
+    `window_toggle_maximize`, `window_close`; the capability grants
+    `core:window:allow-start-dragging`. The portal's design roots are squared:
+    every border radius is 0, cards/buttons/tabs are flat, the Assets screen is
+    a dense registry table.
+- Verified: desktop 12 tests + clippy `-D warnings`; portal 30 tests,
+  typecheck and production build; `drypt-asset` 6, `drypt-cli` 13, changed
+  crates clippy clean. Headless Chrome rendered the Assets screen.
+- Not verified here: the live registry in the browser (Chrome's `fetch` never
+  resolves in this sandbox; the `/asset` handler was verified with curl) and
+  the Tauri window itself (`screencapture` is denied, no display).
+- Push is blocked in this sandbox: no remote is configured and the git
+  credential helper cannot read `gh`/SSH config. From a machine with
+  credentials:
+  `gh repo create <owner>/drypt --private --source=. --remote=origin --push`
+  (or `git remote add origin git@github.com:<owner>/drypt.git && git push -u origin main`).
+
 ### 2026-12-11T16:57:00Z — loop session 15 (write)
 - audit package: re-grounded citations, re-pinned snapshot, gates green; external review still blocked on an outside auditor
 - verified: `shasum -a 256 -c` all OK, crypto 14 + 4 KATs, stable 23, clippy clean, portal typecheck green
