@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 2/49 tasks open · updated 2026-12-11T19:26:34Z
+> dabba perpetual ledger — 2/49 tasks open · updated 2026-12-11T19:27:16.574Z
 
 ## Goal
 
@@ -356,9 +356,13 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 2/49 tasks still open, both externally blocked: the external audit of `drypt-crypto` + stable-unit math (needs an outside auditor) and the push (no remote/credentials in this sandbox). Roadmap 6 is now fully addressed in-workspace (fuzzing, reproducible builds); next reachable work is a new product item from docs/product-spec.md or re-verifying HEAD.
+/daloop continue the HANDOFF.md ledger in this repo — 2/49 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-works…
 
 ## Log
+
+### 2026-12-11T19:27:16.573Z — loop session 20 (write)
+- closed by: done · tasks 47/49 done
+- Loop session 20 (20/25) closed roadmap 6's last in-workspace item: the portal's strict decoders are now fuzzed, and one real hardening bug was fixed on the way. - **Fuzz suite** — `portal/tests/fuzz-d
 
 ### 2026-12-11T19:26:34Z — loop session 20 (write)
 - closed by: done · tasks 47/49 done
@@ -472,43 +476,3 @@ audit and a push (no remote in this sandbox).
 ### 2026-12-11T16:52:42.816Z — loop session 12 (write)
 - closed by: done · tasks 20/21 done
 - Trading desk shipped end to end — pools per asset pair, read-only quotes and slippage as a first-class bound (product spec roadmap 4) — committed as 6e4f7c7 and 572d2be on main, never pushed; all back
-
-### 2026-12-11 - loop session 14
-
-- Surveyed the ledger first: the only open task is the external audit, which
-  no in-workspace work can close. The product spec (`docs/product-spec.md`)
-  is now the live plan, and its roadmap item 4 - trading with pools per asset
-  pair, quotes and slippage - was the next real product gap.
-- `drypt-amm`: `Pair` (canonical, smaller id first; one asset is rejected),
-  `Quote { amount_in, amount_out, fee, price_impact }`, `Amm::quote` (read-only;
-  `swap` and `quote` now share `Amm::fill`, and `swap` keeps its exact
-  behavior), `Pools` (a `BTreeMap` registry with add/remove/swap/quote,
-  `remove` and `clear`), and `min_out(amount, tolerance_bps)` (rounds down,
-  `None` above 100%). 6 new tests.
-- `drypt serve` `/amm`: actions are pair-addressed with `asset_a`/`asset_b`
-  hex ids, `quote` previews without moving reserves, `tolerance_bps` makes the
-  node derive and enforce the slippage floor (validated before quoting), and
-  `reset` is pair-scoped or global. The state is now
-  `{pools:[{pair,pool,price}], quote, event, error}` and the write-ahead
-  journal replays it (the reopen test passes).
-- Portal: `sandbox.ts` strictly decodes the pool list and quote; the Trade
-  screen has a canonical pair picker fed by the asset registry, a per-pair pool
-  card (reserves, price, shares, gauge), a live quote (out, fee, impact, min
-  out from the slippage %) and pair-scoped add/remove/swap/reset. A debounced
-  quote re-runs after every action so the desk never shows a stale preview.
-- Verified: `drypt-amm` 13 passed, `drypt-cli` 13 passed, clippy
-  `-D warnings` clean on both, portal 27 tests, typecheck and build green; and
-  a headless-Chrome run on a private build against `drypt serve` on 8792:
-  added 100/100 liquidity, quoted 10 DRYPT -> 9.066108938801491315 SOLR
-  (9.34% impact, 9.0207 min out at 0.5%), swapped, and saw the pool re-quote
-  (5 in -> 3.6142 out) after the reserves moved.
-- Environment: the desktop-shell roadmap item (3) cannot be verified here -
-  `screencapture` is denied in this sandbox. The workspace was also edited
-  concurrently by another session (desktop/*, portal main.ts/index.html/
-  styles.css, titlebar.ts); I kept to my files, and after the shared
-  `portal/dist` was rebuilt underneath me I used a private build directory for
-  the browser check.
-
-### 2026-12-11T16:17:58.588Z — loop session 11 (write)
-- closed by: done · tasks 14/15 done
-- Loop session 13 delivered the portal's wallet note-custody feature, the missing primitives ADR, and bearer-token support, all verified. - **Wallet custody** — `portal/src/notes.ts` strictly decodes se
