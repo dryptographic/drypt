@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 2/30 tasks open · updated 2026-12-11T17:43:19.134Z
+> dabba perpetual ledger — 2/30 tasks open · updated 2026-12-11T17:47:34.300Z
 
 ## Goal
 
@@ -20,7 +20,7 @@ the protocol underneath it.
 - [x] Research spike 4: prototype circuit for a range proof + amount
 - [x] Stability-pool share accounting (F4) and the internal-audit follow-ups.
 - [x] Audit package current: citations re-grounded to the post-asset-registry tree, snapshot re-pinned, gates re-run (crypto 14 + 4 KATs + 2 fuzz, stable 23, clippy clean). Workspace launch gate: `cargo test --workspace` exit 0 (32 targets, 0 failures), workspace clippy `-D warnings` exit 0.
-- [~] External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: needs an outside auditor engaged; the package is ready).
+- [~] External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: needs an outside auditor engaged; the package is current at HEAD: snapshot 12/12 OK and the 43-test + clippy gate re-run 2026-12-11).
 - [x] Trading surface in the portal over the real AMM (`/amm` sandbox).
 - [x] Repository README (the root had none).
 - [x] Portal test runner (Node's built-in runner, zero new dependencies).
@@ -45,6 +45,15 @@ the protocol underneath it.
 
 ## State
 
+- Session 17 (2026-12-11, loop): the audit package had gone stale again and is
+  now current at HEAD. `Cargo.lock` drifted after the asset-RPC commit
+  (f7f9b2c added the `drypt-asset` dependency to `drypt-node`), so
+  `shasum -a 256 -c docs/audit-snapshot.sha256` failed on that one file.
+  Regenerated the pin with the documented command (12/12 OK) and re-ran the
+  audit gates: crypto 14 + 4 KATs + 2 fuzz, stable 23 (43 total), clippy
+  `-D warnings` clean on both crates, and portal typecheck green. Nothing else
+  is in reach: the external review still needs an outside auditor and the push
+  still needs a remote/credentials.
 - Session 16 (2026-12-11, loop): the asset surface is closed end to end and
 the wallet's asset bug is fixed. A2: `/asset` mints are journaled only after
 the node accepts the note, so a restart can no longer resurrect a mint that
@@ -230,9 +239,15 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 2/30 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: needs an outside auditor engaged; the package is r…
+/daloop continue the HANDOFF.md ledger in this repo - 2/30 tasks open, both blocked outside the workspace: the external audit needs an outside auditor and the push needs a git remote/credentials. In-repo work is exhausted (audit pin verifies 12/12 at HEAD, all gates green): re-verify and close, do not invent new scope.
 
 ## Log
+
+### 2026-12-11T17:47:34.300Z — loop session 15 (write)
+- closed by: done · tasks 28/30 done
+- audit: re-pinned `docs/audit-snapshot.sha256` at HEAD (`Cargo.lock` drifted after f7f9b2c); `shasum -c` 12/12 OK
+- verified: crypto 14 + 4 KATs + 2 fuzz, stable 23, clippy `-D warnings` clean, portal 30 tests + typecheck green
+- remaining tasks stay blocked: external audit needs an outside auditor; push needs a remote/credentials
 
 ### 2026-12-11T17:43:19.133Z — loop session 14 (write)
 - closed by: done · tasks 28/30 done
