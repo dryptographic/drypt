@@ -47,7 +47,7 @@ fn main() -> ExitCode {
         Some("serve") => {
             let env_dir = std::env::var_os("DRYPT_DATA_DIR").map(PathBuf::from);
             match serve_options(args, env_dir) {
-                Ok((addr, data_dir)) => match run_serve(&addr, data_dir) {
+                Ok((addr, data_dir, peers)) => match run_serve(&addr, data_dir, peers) {
                     Ok(()) => ExitCode::SUCCESS,
                     Err(error) => {
                         eprintln!("drypt: {error}");
@@ -79,15 +79,17 @@ fn main() -> ExitCode {
     }
 }
 
-/// Parses `serve` arguments: an optional `addr` plus `--data-dir PATH`.
+/// Parses `serve` arguments: an optional `addr`, `--data-dir PATH`, and
+/// repeatable `--peer http://host:port` peers to follow.
 ///
 /// `env_data_dir` is the fallback from `DRYPT_DATA_DIR`; an explicit flag wins.
 fn serve_options(
     args: impl Iterator<Item = String>,
     env_data_dir: Option<PathBuf>,
-) -> Result<(String, Option<PathBuf>), String> {
+) -> Result<(String, Option<PathBuf>, Vec<String>), String> {
     let mut addr = "127.0.0.1:8787".to_owned();
     let mut data_dir = env_data_dir;
+    let mut peers = Vec::new();
     let mut args = args;
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -95,10 +97,14 @@ fn serve_options(
                 let path = args.next().ok_or("--data-dir needs a path")?;
                 data_dir = Some(PathBuf::from(path));
             }
+            "--peer" => {
+                let peer = args.next().ok_or("--peer needs a URL")?;
+                peers.push(peer);
+            }
             other => addr = other.to_owned(),
         }
     }
-    Ok((addr, data_dir))
+    Ok((addr, data_dir, peers))
 }
 
 fn print_help() {
@@ -106,9 +112,10 @@ fn print_help() {
     println!();
     println!("usage:");
     println!("  drypt demo [phrase]   walk the protocol end to end");
-    println!("  drypt serve [addr] [--data-dir PATH]");
+    println!("  drypt serve [addr] [--data-dir PATH] [--peer URL]...");
     println!("                        the node contract over HTTP (default 127.0.0.1:8787);");
-    println!("                        with a data dir the chain survives restarts");
+    println!("                        with a data dir the chain survives restarts;");
+    println!("                        each --peer follows another node's chain");
     println!("  drypt bench           measure the primitives (run with --release)");
     println!("  drypt --help          this text");
 }
@@ -1238,12 +1245,134 @@ fn mint_asset(
     }
 }
 
+/// Posts one JSON request to a peer's `/rpc` and returns the decoded answer.
+///
+/// One connection per call keeps the client dependency-free: a peer is a plain
+/// HTTP/1.1 node (`Connection: close`), and every sync request is idempotent.
+fn peer_rpc(peer: &str, request: &str) -> Result<serde_json::Value, String> {
+    let rest = peer
+        .strip_prefix("http://")
+        .ok_or_else(|| format!("peer {peer:?} is not an http:// URL"))?
+        .trim_end_matches('/');
+    let (host, port) = match rest.rsplit_once(':') {
+        Some((host, port)) => (
+            host,
+            port.parse::<u16>()
+                .map_err(|_| format!("peer {peer:?} has an invalid port"))?,
+        ),
+        None => (rest, 80),
+    };
+    let addr = format!("{host}:{port}");
+    let mut stream =
+        TcpStream::connect(&addr).map_err(|error| format!("connect {addr}: {error}"))?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .map_err(|error| error.to_string())?;
+    let head = format!(
+        "POST /rpc HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        request.len()
+    );
+    stream
+        .write_all(head.as_bytes())
+        .and_then(|()| stream.write_all(request.as_bytes()))
+        .map_err(|error| format!("write {addr}: {error}"))?;
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .map_err(|error| format!("read {addr}: {error}"))?;
+    let (head, body) = response
+        .split_once("\r\n\r\n")
+        .ok_or_else(|| format!("peer {addr} sent no response body"))?;
+    if !head.starts_with("HTTP/1.1 200") {
+        return Err(format!(
+            "peer {addr} answered {}",
+            head.lines().next().unwrap_or_default()
+        ));
+    }
+    serde_json::from_str(body).map_err(|error| format!("peer {addr} sent malformed JSON: {error}"))
+}
+
+/// One follower pass against one peer: copies every block above the local tip.
+///
+/// This is the devnet's linear sync, not the fork-aware sequencer in
+/// `drypt-consensus`: a peer is trusted to be ahead, and each block is applied
+/// by the node exactly as a submitted block is, so a bad one is rejected and
+/// changes nothing.
+fn sync_once(peer: &str, state: &Mutex<ServeState>) -> Result<u64, String> {
+    let status = peer_rpc(peer, "{\"method\":\"status\"}")?;
+    let peer_height = status["status"]["height"]
+        .as_u64()
+        .ok_or_else(|| format!("peer {peer} status has no height"))?;
+    let mut synced = 0;
+    loop {
+        let local = state
+            .lock()
+            .map_err(|_| "state lock poisoned".to_owned())?
+            .node
+            .ledger()
+            .header()
+            .height;
+        if local >= peer_height {
+            return Ok(synced);
+        }
+        let height = local + 1;
+        let view = peer_rpc(
+            peer,
+            &format!("{{\"method\":\"block\",\"params\":{{\"height\":{height}}}}}"),
+        )?;
+        let encoded = view["block"]["encoded"]
+            .as_str()
+            .ok_or_else(|| format!("peer {peer} has no block at height {height}"))?;
+        let submit = format!(
+            "{{\"method\":\"submit\",\"params\":{{\"block\":\"{encoded}\"}}}}"
+        );
+        let answer: serde_json::Value = {
+            let mut guard = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
+            serde_json::from_str(&guard.node.handle_json(&submit))
+                .map_err(|error| error.to_string())?
+        };
+        if let Some(error) = answer.get("error") {
+            return Err(format!(
+                "block {height} rejected: {}",
+                error["message"].as_str().unwrap_or("unknown error")
+            ));
+        }
+        synced += 1;
+    }
+}
+
+/// Follows peers in the background: one pass per peer per tick. An error is
+/// reported only when it changes, so a down peer does not spam the log.
+fn spawn_peer_sync(peers: Vec<String>, state: Arc<Mutex<ServeState>>) {
+    std::thread::spawn(move || {
+        let mut last_error: Vec<Option<String>> = vec![None; peers.len()];
+        loop {
+            for (index, peer) in peers.iter().enumerate() {
+                match sync_once(peer, &state) {
+                    Ok(0) => last_error[index] = None,
+                    Ok(count) => {
+                        last_error[index] = None;
+                        println!("drypt · synced {count} block(s) from {peer}");
+                    }
+                    Err(error) => {
+                        if last_error[index].as_deref() != Some(error.as_str()) {
+                            eprintln!("drypt · sync {peer}: {error}");
+                            last_error[index] = Some(error);
+                        }
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+}
+
 /// Serves the drypt-rpc contract over HTTP until the process is stopped.
 ///
 /// With a data directory the node's chain and the sandbox engines are
 /// replayed at boot, and every accepted block or sandbox action is written
 /// durably before the client hears about it.
-fn run_serve(addr: &str, data_dir: Option<PathBuf>) -> Result<(), String> {
+fn run_serve(addr: &str, data_dir: Option<PathBuf>, peers: Vec<String>) -> Result<(), String> {
     let listener = TcpListener::bind(addr).map_err(|error| format!("bind {addr}: {error}"))?;
     let local = listener.local_addr().map_err(|error| error.to_string())?;
     let token = std::env::var("DRYPT_SERVE_TOKEN")
@@ -1263,7 +1392,13 @@ fn run_serve(addr: &str, data_dir: Option<PathBuf>) -> Result<(), String> {
     if token.is_some() {
         println!("  auth          bearer token required (DRYPT_SERVE_TOKEN is set)");
     }
+    if !peers.is_empty() {
+        println!("  peers         following {}", peers.join(", "));
+    }
     let state = Arc::new(Mutex::new(serve_state(data_dir.as_deref(), token)?));
+    if !peers.is_empty() {
+        spawn_peer_sync(peers, Arc::clone(&state));
+    }
     for stream in listener.incoming() {
         let stream = stream.map_err(|error| error.to_string())?;
         let state = Arc::clone(&state);
@@ -1735,21 +1870,30 @@ mod tests {
     #[test]
     fn serve_options_defaults_to_the_env_dir_and_prefers_the_flag() {
         let none = serve_options(std::iter::empty(), None).expect("defaults");
-        assert_eq!(none, ("127.0.0.1:8787".to_owned(), None));
+        assert_eq!(none, ("127.0.0.1:8787".to_owned(), None, Vec::new()));
 
         let env = Some(PathBuf::from("/from/env"));
         let from_env = serve_options(std::iter::empty(), env.clone()).expect("env");
         assert_eq!(from_env.1, env);
 
-        let args = ["0.0.0.0:9000", "--data-dir", "/from/flag"]
-            .into_iter()
-            .map(String::from);
+        let args = [
+            "0.0.0.0:9000",
+            "--data-dir",
+            "/from/flag",
+            "--peer",
+            "http://127.0.0.1:9001",
+        ]
+        .into_iter()
+        .map(String::from);
         let parsed = serve_options(args, Some(PathBuf::from("/from/env"))).expect("flag");
         assert_eq!(parsed.0, "0.0.0.0:9000");
         assert_eq!(parsed.1, Some(PathBuf::from("/from/flag")));
+        assert_eq!(parsed.2, vec!["http://127.0.0.1:9001".to_owned()]);
 
         let missing = ["--data-dir"].into_iter().map(String::from);
         assert!(serve_options(missing, None).is_err());
+        let missing_peer = ["--peer"].into_iter().map(String::from);
+        assert!(serve_options(missing_peer, None).is_err());
     }
 
     #[test]
@@ -1784,6 +1928,58 @@ mod tests {
         assert_eq!(reopened.ledger().header().height, 1);
         assert_eq!(reopened.ledger().note_count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_follows_a_peer_chain() {
+        // The peer serves one block; the follower starts at genesis.
+        let mut peer_node = RpcNode::new();
+        let raw = match peer_node.handle(Request::Draft {
+            notes: vec![hex::encode([5u8; 32])],
+            nullifiers: Vec::new(),
+        }) {
+            Response::Drafted { block, .. } => block,
+            other => panic!("expected draft, got {other:?}"),
+        };
+        let _ = peer_node.handle(Request::Submit { block: raw });
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let peer = std::thread::spawn(move || {
+            let state = Arc::new(Mutex::new(ServeState {
+                node: peer_node,
+                engine: StableEngine::new(Params::default()).expect("params"),
+                amm: Pools::new(),
+                price: WAD,
+                token: None,
+                journal: None,
+            }));
+            // One pass makes exactly two requests: status, then block 1.
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().expect("accept");
+                handle_connection(stream, Arc::clone(&state)).expect("connection");
+            }
+        });
+
+        let follower = Mutex::new(ServeState {
+            node: RpcNode::new(),
+            engine: StableEngine::new(Params::default()).expect("params"),
+            amm: Pools::new(),
+            price: WAD,
+            token: None,
+            journal: None,
+        });
+        let synced = sync_once(&format!("http://{addr}"), &follower).expect("sync");
+        peer.join().expect("peer");
+        assert_eq!(synced, 1);
+        let mut follower = follower.into_inner().expect("follower");
+        assert_eq!(follower.node.ledger().header().height, 1);
+        match follower.node.handle(Request::Block { height: 1 }) {
+            Response::Block(Some(view)) => {
+                assert_eq!(view.notes, vec![hex::encode([5u8; 32])]);
+            }
+            other => panic!("expected block, got {other:?}"),
+        }
     }
 
     #[test]
