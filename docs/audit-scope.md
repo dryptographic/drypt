@@ -15,10 +15,10 @@ Audit findings should be filed against the invariants by ID.
   `shasum -a 256 -c docs/audit-snapshot.sha256` (regenerate with the command
   under "How to reproduce"). Every in-scope source must match; the pin is
   self-contained, so it does not depend on which commit is current.
-- Gates, all run offline: `cargo test -p drypt-crypto -p drypt-stable` (37
-  passed: 14 + 23), `cargo test -p drypt-crypto --test vectors` (4 known-answer
-  vectors), and `cargo clippy -p drypt-crypto -p drypt-stable --all-targets
-  --no-deps -- -D warnings` clean. The full workspace suite is the launch gate
+- Gates, all run offline: `cargo test -p drypt-crypto -p drypt-stable` (43
+  passed: crypto 14 + 4 known-answer vectors + 2 mutation-fuzz, stable 23), and
+  `cargo clippy -p drypt-crypto -p drypt-stable --all-targets --no-deps --
+  -D warnings` clean. The full workspace suite is the launch gate
   (`cargo test --workspace`).
 
 ## Scope
@@ -81,7 +81,7 @@ a view key without the spend key. Does not break the standardized primitives.
 | C5 | ML-DSA signing is deterministic for a given seed and message | `dsa_sign` | `signatures_are_deterministic` |
 | C6 | A view-only holder can read the amount but cannot derive the owner tag or nullifier key | `scan`, `Envelope::view_secret` | `seal_open_scan_roundtrip`, `view_only_holder_reads_the_amount_but_cannot_open_owner_keys`; the protocol-shape case is `drypt-note/src/lib.rs:337` |
 | C7 | Secret material is zeroized on drop (`Zeroizing` for shared secrets, seeds, key seeds) | seeds and shared secrets | reviewed, not testable |
-| C8 | Malformed payloads (short, long, tampered) return `None`/`Err`, never panic | `decrypt_payload` | `malformed_envelopes_and_payloads_fail_closed_without_panicking` (every payload truncation, a long extension, and every single-byte flip in the payload, counter and both KEM ciphertexts); `plaintext_encoding_roundtrips` for the codec |
+| C8 | Malformed payloads (short, long, tampered) return `None`/`Err`, never panic | `decrypt_payload` | `malformed_envelopes_and_payloads_fail_closed_without_panicking` (every payload truncation, a long extension, and every single-byte flip in the payload, counter and both KEM ciphertexts); `plaintext_encoding_roundtrips` for the codec; and `mutated_notes_never_open_to_a_different_plaintext` + `plaintext_decode_accepts_exactly_the_canonical_length` (`tests/fuzz_decoders.rs`: seeded multi-byte corruption, bursts, arbitrary payload and ciphertext lengths; a scan or open that accepts a mutation must return the original plaintext) |
 
 ## Stable-unit invariants
 
