@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 2/70 tasks open · updated 2026-12-11T22:22:29Z
+> dabba perpetual ledger — 2/70 tasks open · updated 2026-12-11T22:24:20.987Z
 
 ## Goal
 
@@ -437,9 +437,13 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 2/70 tasks open, both externally blocked: the external audit of `drypt-crypto` + stable-unit math needs an outside auditor, and the push needs a remote and credentials. Nothing in-workspace is left; next reachable work is product scope from docs/product-spec.md.
+/daloop continue the HANDOFF.md ledger in this repo — 2/70 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-works…
 
 ## Log
+
+### 2026-12-11T22:24:20.987Z — loop session 24 (write)
+- closed by: done · tasks 68/70 done
+- Loop session 24 (iteration 24/25): the HANDOFF.md ledger is fully reconciled and green at HEAD, with no in-workspace task left. - **Ledger** — the last 5 open checklist items were stale duplicates of 
 
 ### 2026-12-11T22:22:29Z — loop session 24 (write)
 - closed by: done · tasks 68/70 done (2 externally blocked)
@@ -543,21 +547,3 @@ audit and a push (no remote in this sandbox).
 - verified at HEAD a6c9b11: 16 workspace test binaries (183 tests) + 2 fuzz tests pass, crypto/stable clippy -D warnings clean, portal typecheck green, audit snapshot 12/12 OK
 - adversarial re-read of drypt-stable and drypt-crypto: no new finding; N1 in docs/audit-scope.md now records that KEM encapsulation still panics on OS RNG failure
 - remaining tasks stay blocked: external audit needs an outside auditor; push needs a remote/credentials
-
-### 2026-12-11T17:48:00.662Z — loop session 15 (write)
-- closed by: done · tasks 28/30 done
-- Audit package restored to a verifiable state at HEAD; nothing else was in reach, so the session handed off cleanly. - **Audit** — `docs/audit-snapshot.sha256` was stale: `Cargo.lock` drifted after `f7
-
-### 2026-12-11T17:47:34.300Z — loop session 15 (write)
-- closed by: done · tasks 28/30 done
-- audit: re-pinned `docs/audit-snapshot.sha256` at HEAD (`Cargo.lock` drifted after f7f9b2c); `shasum -c` 12/12 OK
-- verified: crypto 14 + 4 KATs + 2 fuzz, stable 23, clippy `-D warnings` clean, portal 30 tests + typecheck green
-- remaining tasks stay blocked: external audit needs an outside auditor; push needs a remote/credentials
-
-### 2026-12-11T17:43:19.133Z — loop session 14 (write)
-- closed by: done · tasks 28/30 done
-- Closed the asset surface end to end and fixed both open audit findings; every in-repo gate is green and the ledger now has only the two externally blocked tasks left. - **Protocol** — `drypt-rpc` gain
-
-### 2026-12-11T17:10:16.093Z — loop session 13 (write)
-- closed by: done · tasks 22/30 done
-- Audit package repaired and re-pinned, seeded mutation fuzzing added, and the asset representation audited with one durability fix landed. The only task that cannot be closed in-workspace is the extern
