@@ -1,0 +1,2666 @@
+//! `drypt`: the command line walkthrough of the drypt protocol.
+//!
+//! Runs the real pipeline on production primitives: ML-DSA-65 identity,
+//! ML-KEM-768 shielded notes, the append-only ledger, inclusion proofs,
+//! double-spend rejection, the stable unit, the liquidity pool, connectors
+//! and the consent-gated agent.
+//!
+//! The binary (`src/main.rs`) is only a wrapper around [`run`]. The serving
+//! surface lives here so the sandbox handlers - which parse untrusted JSON -
+//! are reachable from an integration test and can be fuzzed.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use drypt_agent::{
+    Agent, Capability, Keychain, MemoryKeychain, Outcome, ProviderConfig, Tool, redact,
+};
+use drypt_amm::{Amm, Pair, Pools, Quote, Side, min_out as amm_min_out};
+use drypt_asset::{AssetId, Descriptor, Mint, NATIVE_ASSET, Registry as AssetRegistry, issuer_key};
+use drypt_connectors::{Claim, Registry, challenge, thaypley};
+use drypt_consensus::{Beacon, beacon_commitment};
+use drypt_crypto::{
+    Blake3Hasher, MlKem768Kem, NotePlaintext, dsa_sign, dsa_verify, dsa_verifying_key, hash_parts,
+    kem_keypair, open, scan, seal,
+};
+use drypt_ledger::{Ledger, Mmr, verify as verify_inclusion};
+use drypt_node::Node as RpcNode;
+use drypt_note::{Address, Kem};
+use drypt_rpc::{PROTOCOL_VERSION, Request, Response};
+use drypt_stable::{Params, StableEngine, WAD, mul_div, mul_wad};
+
+const RULE: usize = 68;
+
+pub fn run() -> ExitCode {
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        Some("demo") => {
+            let phrase = args.next().unwrap_or_else(|| "drypto".to_owned());
+            match run_demo(&phrase) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("drypt: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("serve") => {
+            let env_dir = std::env::var_os("DRYPT_DATA_DIR").map(PathBuf::from);
+            match serve_options(args, env_dir) {
+                Ok((addr, data_dir, peers)) => match run_serve(&addr, data_dir, peers) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(error) => {
+                        eprintln!("drypt: {error}");
+                        ExitCode::FAILURE
+                    }
+                },
+                Err(error) => {
+                    eprintln!("drypt: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("bench") => match run_bench() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("drypt: {error}");
+                ExitCode::FAILURE
+            }
+        },
+        Some("-h" | "--help" | "help") | None => {
+            print_help();
+            ExitCode::SUCCESS
+        }
+        Some(other) => {
+            eprintln!("drypt: unknown command `{other}`");
+            eprintln!("try `drypt demo` or `drypt --help`");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Parses `serve` arguments: an optional `addr`, `--data-dir PATH`, and
+/// repeatable `--peer http://host:port` peers to follow.
+///
+/// `env_data_dir` is the fallback from `DRYPT_DATA_DIR`; an explicit flag wins.
+fn serve_options(
+    args: impl Iterator<Item = String>,
+    env_data_dir: Option<PathBuf>,
+) -> Result<(String, Option<PathBuf>, Vec<String>), String> {
+    let mut addr = "127.0.0.1:8787".to_owned();
+    let mut data_dir = env_data_dir;
+    let mut peers = Vec::new();
+    let mut args = args;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--data-dir" => {
+                let path = args.next().ok_or("--data-dir needs a path")?;
+                data_dir = Some(PathBuf::from(path));
+            }
+            "--peer" => {
+                let peer = args.next().ok_or("--peer needs a URL")?;
+                peers.push(peer);
+            }
+            other => addr = other.to_owned(),
+        }
+    }
+    Ok((addr, data_dir, peers))
+}
+
+fn print_help() {
+    println!("drypt · a post-quantum monetary substrate");
+    println!();
+    println!("usage:");
+    println!("  drypt demo [phrase]   walk the protocol end to end");
+    println!("  drypt serve [addr] [--data-dir PATH] [--peer URL]...");
+    println!("                        the node contract over HTTP (default 127.0.0.1:8787);");
+    println!("                        with a data dir the chain survives restarts;");
+    println!("                        each --peer follows another node's chain");
+    println!("  drypt bench           measure the primitives (run with --release)");
+    println!("  drypt --help          this text");
+}
+
+fn run_demo(phrase: &str) -> Result<(), String> {
+    let hasher = Blake3Hasher;
+    let kem = MlKem768Kem;
+
+    section("00 · phrase");
+    println!("  {phrase:?} → every seed below derives from it");
+    println!("  a real wallet draws the same seeds from OS entropy");
+
+    section("01 · identity");
+    let identity_seed = seed32(phrase, b"identity");
+    let verifying_key = dsa_verifying_key(&identity_seed);
+    let signature = dsa_sign(&identity_seed, b"drypt");
+    row(
+        "ML-DSA-65",
+        format!(
+            "verifying key {} B · signature {} B",
+            count(verifying_key.len() as u128),
+            count(signature.len() as u128)
+        ),
+    );
+    let verified = dsa_verify(&verifying_key, b"drypt", &signature);
+    let mut tampered_signature = signature.clone();
+    let last = tampered_signature.len() - 1;
+    tampered_signature[last] ^= 1;
+    let tampered_verified = dsa_verify(&verifying_key, b"drypt", &tampered_signature);
+    row("verify", format!("ok: {verified}"));
+    row("tampered", format!("rejected: {}", !tampered_verified));
+    if !verified || tampered_verified {
+        return Err("ML-DSA identity check failed".into());
+    }
+
+    section("02 · wallet");
+    let view_seed = seed64(phrase, b"view");
+    let spend_seed = seed64(phrase, b"spend");
+    let view = kem_keypair(&view_seed);
+    let spend = kem_keypair(&spend_seed);
+    let address = Address {
+        view_pk: view.public_key.clone(),
+        spend_pk: spend.public_key.clone(),
+    };
+    row(
+        "ML-KEM-768",
+        format!(
+            "view key {} B · spend key {} B",
+            count(address.view_pk.len() as u128),
+            count(address.spend_pk.len() as u128)
+        ),
+    );
+    row("split", "view reads amounts · spend authorises the note");
+
+    section("03 · seal a note");
+    let plaintext = NotePlaintext {
+        amount: 1_000,
+        rho: seed32(phrase, b"rho"),
+        asset: [0u8; 32],
+    };
+    let (sealed, sender_keys) =
+        seal(&kem, &hasher, &address, 0, &plaintext).map_err(|error| error.to_string())?;
+    row(
+        "envelope",
+        format!(
+            "view ct {} B · spend ct {} B · counter {}",
+            count(sealed.envelope.view_ct.len() as u128),
+            count(sealed.envelope.spend_ct.len() as u128),
+            sealed.envelope.counter
+        ),
+    );
+    row(
+        "payload",
+        format!(
+            "{} B · ChaCha20-Poly1305",
+            count(sealed.payload.len() as u128)
+        ),
+    );
+    let (opened, receiver_keys) =
+        open(&sealed, &kem, &hasher, &view_seed, &spend_seed).map_err(|error| error.to_string())?;
+    row(
+        "recipient",
+        format!("opens {} drops", count(opened.amount as u128)),
+    );
+    let view_only = scan(&sealed, &kem, &view_seed).map_err(|error| error.to_string())?;
+    let stranger =
+        scan(&sealed, &kem, &seed64(phrase, b"stranger")).map_err(|error| error.to_string())?;
+    row(
+        "view-only",
+        format!("reads amount: {} · owner tag: hidden", view_only.is_some()),
+    );
+    row(
+        "stranger",
+        format!("learns nothing: {}", stranger.is_none()),
+    );
+    if opened != plaintext || receiver_keys.otpk != sender_keys.otpk {
+        return Err("note sealing invariants failed".into());
+    }
+    if view_only.is_none() || stranger.is_some() {
+        return Err("view split invariants failed".into());
+    }
+
+    section("04 · ledger");
+    let note = opened.to_note(&receiver_keys, &hasher);
+    let commitment = note.commitment(&hasher);
+    let mut ledger = Ledger::new(Blake3Hasher);
+    let block = ledger
+        .draft(vec![commitment], vec![], vec![])
+        .map_err(|error| error.to_string())?;
+    ledger.apply(&block).map_err(|error| error.to_string())?;
+    row(
+        "block 1",
+        format!(
+            "height {} · {} note · {} nullifiers",
+            ledger.header().height,
+            block.notes.len(),
+            block.nullifiers.len()
+        ),
+    );
+    row("notes root", short(&ledger.notes_root()));
+    let proof = ledger
+        .prove_note(0)
+        .ok_or("no inclusion proof for note 0")?;
+    let included = verify_inclusion(&Blake3Hasher, ledger.notes_root(), &commitment, &proof);
+    let wrong_leaf = verify_inclusion(&Blake3Hasher, ledger.notes_root(), &[0u8; 32], &proof);
+    row(
+        "inclusion",
+        format!("index {} · verified: {included}", proof.leaf_index),
+    );
+    row("wrong leaf", format!("verified: {wrong_leaf}"));
+    if !included || wrong_leaf {
+        return Err("inclusion proof check failed".into());
+    }
+
+    section("05 · spend");
+    let nullifier = note.nullifier(&receiver_keys.nullifier_key, &hasher);
+    let spend_block = ledger
+        .draft(vec![], vec![nullifier], vec![])
+        .map_err(|error| error.to_string())?;
+    ledger
+        .apply(&spend_block)
+        .map_err(|error| error.to_string())?;
+    row(
+        "block 2",
+        format!(
+            "height {} · {} nullifier",
+            ledger.header().height,
+            spend_block.nullifiers.len()
+        ),
+    );
+    match ledger.draft(vec![], vec![nullifier], vec![]) {
+        Err(error) => row("double spend", format!("rejected · {error}")),
+        Ok(_) => return Err("double spend was accepted".into()),
+    }
+    let mut tampered = ledger
+        .draft(vec![[7u8; 32]], vec![], vec![])
+        .map_err(|error| error.to_string())?;
+    tampered.header.notes_root[0] ^= 1;
+    match ledger.apply(&tampered) {
+        Err(error) => row("tampered block", format!("rejected · {error}")),
+        Ok(()) => return Err("tampered block was accepted".into()),
+    }
+
+    section("06 · state");
+    row("height", ledger.header().height);
+    row("notes", ledger.note_count());
+    row("spent", ledger.is_spent(&nullifier));
+    row("tip", short(&ledger.tip()));
+
+    demo_stable()?;
+    demo_amm()?;
+    demo_connectors(&identity_seed, &verifying_key)?;
+    demo_agent(&ledger)?;
+    Ok(())
+}
+
+/// The stable unit: a CDP mints DRIP, a crash liquidates, a redemption exits.
+fn demo_stable() -> Result<(), String> {
+    section("07 · stable unit");
+    let mut engine = StableEngine::new(Params::default()).map_err(|error| error.to_string())?;
+    engine.open(1).map_err(|error| error.to_string())?;
+    engine.open(2).map_err(|error| error.to_string())?;
+    engine
+        .deposit(1, 200 * WAD)
+        .map_err(|error| error.to_string())?;
+    engine
+        .mint(1, 100 * WAD, WAD)
+        .map_err(|error| error.to_string())?;
+    engine
+        .deposit(2, 100 * WAD)
+        .map_err(|error| error.to_string())?;
+    engine
+        .mint(2, 60 * WAD, WAD)
+        .map_err(|error| error.to_string())?;
+    row(
+        "vault 1",
+        format!(
+            "200 collateral · 100 DRIP debt · {} ratio",
+            percent(engine.health(1, WAD).map_err(|error| error.to_string())?)
+        ),
+    );
+    row(
+        "vault 2",
+        format!(
+            "100 collateral · 60 DRIP debt · {} ratio",
+            percent(engine.health(2, WAD).map_err(|error| error.to_string())?)
+        ),
+    );
+    engine
+        .deposit_stability(1, 100 * WAD)
+        .map_err(|error| error.to_string())?;
+    let price = WAD * 7 / 10;
+    row("price", format!("{} USD/DRIP", wad(price)));
+    let liquidation = engine
+        .liquidate(2, price)
+        .map_err(|error| format!("liquidation failed: {error}"))?;
+    row(
+        "liquidated 2",
+        format!(
+            "{} DRIP repaid · {} collateral seized",
+            wad(liquidation.debt_repaid),
+            wad(liquidation.collateral_seized)
+        ),
+    );
+    row(
+        "pool",
+        format!(
+            "{} DRIP · {} collateral",
+            wad(engine.pool().stable),
+            wad(engine.pool().collateral)
+        ),
+    );
+    let redemption = engine
+        .redeem(40 * WAD, price)
+        .map_err(|error| error.to_string())?;
+    row(
+        "redemption",
+        format!(
+            "{} DRIP burned → {} collateral",
+            wad(redemption.stable_burned),
+            wad(redemption.collateral_out)
+        ),
+    );
+    row(
+        "vault 1 after",
+        format!(
+            "{} ratio · {} DRIP outstanding",
+            percent(engine.health(1, price).map_err(|error| error.to_string())?),
+            wad(engine.total_debt())
+        ),
+    );
+    Ok(())
+}
+
+/// The AMM: geometric-mean seeding, a fee-paying swap, slippage protection.
+fn demo_amm() -> Result<(), String> {
+    section("08 · liquidity pool");
+    let mut amm = Amm::new();
+    let seed = amm
+        .add_liquidity(4 * WAD, 9 * WAD)
+        .map_err(|error| error.to_string())?;
+    row(
+        "seed",
+        format!("4 A + 9 B → {} shares", wad(seed.shares_minted)),
+    );
+    let before = amm.pool();
+    let swap = amm
+        .swap(Side::A, WAD, 0)
+        .map_err(|error| error.to_string())?;
+    let after = amm.pool();
+    row(
+        "swap",
+        format!(
+            "1 A in → {} B out · fee {}",
+            wad(swap.amount_out),
+            wad(swap.fee)
+        ),
+    );
+    let k_before = mul_wad(before.reserve_a, before.reserve_b).ok_or("k overflow")?;
+    let k_after = mul_wad(after.reserve_a, after.reserve_b).ok_or("k overflow")?;
+    row(
+        "k",
+        format!("{} → {} · fees stay with LPs", wad(k_before), wad(k_after)),
+    );
+    match amm.swap(Side::A, WAD, 2 * WAD) {
+        Err(error) => row("min out", format!("rejected · {error}")),
+        Ok(_) => return Err("slippage bound was ignored".into()),
+    }
+    let shares = amm.pool().shares;
+    let exit = amm
+        .remove_liquidity(shares / 2)
+        .map_err(|error| error.to_string())?;
+    row(
+        "exit",
+        format!(
+            "{} shares → {} A + {} B",
+            wad(shares / 2),
+            wad(exit.amount_a),
+            wad(exit.amount_b)
+        ),
+    );
+    Ok(())
+}
+
+/// Connectors: attestation with no user table, just salted keys and epochs.
+fn demo_connectors(identity_seed: &[u8; 32], verifying_key: &[u8]) -> Result<(), String> {
+    section("09 · connectors");
+    let mut registry = Registry::new();
+    thaypley::register(&mut registry, verifying_key).map_err(|error| error.to_string())?;
+    let nonce = hash_parts(b"drypt/cli/nonce/v0", &[identity_seed]);
+    let epoch = 9;
+    let challenge = challenge(&nonce, epoch);
+    let claim = Claim {
+        connector: "thaypley".into(),
+        subject: thaypley::subject(verifying_key),
+        epoch,
+        signature: dsa_sign(identity_seed, &challenge),
+    };
+    row("challenge", short(&challenge));
+    row(
+        "verify",
+        format!("ok: {}", registry.verify(&challenge, &claim).is_ok()),
+    );
+    let mut forged = claim.clone();
+    forged.signature[0] ^= 1;
+    row(
+        "forged",
+        format!(
+            "rejected: {}",
+            registry.verify(&challenge, &forged).is_err()
+        ),
+    );
+    row("epoch nullifier", short(&registry.epoch_nullifier(&claim)));
+    row(
+        "profile keys",
+        format!(
+            "unlinkable across salts: {}",
+            registry.profile_key(&claim, b"one") != registry.profile_key(&claim, b"two")
+        ),
+    );
+    Ok(())
+}
+
+/// A tool with fixed output, enough to show the capability ladder.
+#[derive(Debug)]
+struct DemoTool {
+    name: &'static str,
+    capability: Capability,
+    output: String,
+}
+
+impl Tool for DemoTool {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn capability(&self) -> Capability {
+        self.capability
+    }
+
+    fn run(&self, _payload: &str) -> Result<String, String> {
+        Ok(self.output.clone())
+    }
+}
+
+/// The agent: reads run, drafts wait for consent, secrets stay in the keychain.
+fn demo_agent(ledger: &Ledger<Blake3Hasher>) -> Result<(), String> {
+    section("10 · agent");
+    let mut agent = Agent::new();
+    agent.register(Box::new(DemoTool {
+        name: "status",
+        capability: Capability::Read,
+        output: format!(
+            "height {} · {} note{}",
+            ledger.header().height,
+            ledger.note_count(),
+            if ledger.note_count() == 1 { "" } else { "s" }
+        ),
+    }));
+    agent.register(Box::new(DemoTool {
+        name: "simulate",
+        capability: Capability::Simulate,
+        output: "dry run: nothing changed".into(),
+    }));
+    agent.register(Box::new(DemoTool {
+        name: "transfer",
+        capability: Capability::Draft,
+        output: String::new(),
+    }));
+    row("tools", agent.tools().join(" · "));
+    match agent
+        .invoke("status", "")
+        .map_err(|error| error.to_string())?
+    {
+        Outcome::Value(value) => row("read", value),
+        Outcome::DraftQueued(_) => return Err("a read was queued as a draft".into()),
+    }
+    match agent
+        .invoke("transfer", "send 5 DRIP to drip1q…")
+        .map_err(|error| error.to_string())?
+    {
+        Outcome::DraftQueued(id) => {
+            row("draft", format!("{id} waiting · the agent cannot sign"));
+            let draft = agent.approve(id).map_err(|error| error.to_string())?;
+            row("approved", draft.payload);
+        }
+        Outcome::Value(_) => return Err("a draft executed without consent".into()),
+    }
+    let secret = "sk-demo-123";
+    row("redaction", redact(&format!("key={secret}"), &[secret]));
+    let config = ProviderConfig {
+        name: "local".into(),
+        base_url: "http://127.0.0.1:11434".into(),
+        model: "llama".into(),
+        key_ref: "drypt/provider/local".into(),
+    };
+    let mut keychain = MemoryKeychain::default();
+    keychain.set(&config.key_ref, secret);
+    row(
+        "provider key",
+        format!(
+            "resolved from keychain: {}",
+            config.resolve_key(&keychain).is_ok()
+        ),
+    );
+    Ok(())
+}
+
+/// Largest request head (request line plus headers) the server accepts.
+const MAX_HEAD: usize = 16 * 1024;
+/// Largest request body the server accepts.
+const MAX_BODY: usize = 1024 * 1024;
+/// How long a silent client may hold a connection.
+const READ_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Everything the HTTP surface shares between connections.
+pub struct ServeState {
+    node: RpcNode,
+    engine: StableEngine,
+    amm: Pools,
+    price: u128,
+    /// Bearer token required on the stateful routes, when set.
+    token: Option<String>,
+    /// The sandbox journal, when the server runs on a data directory.
+    journal: Option<Journal>,
+}
+
+/// The journal file inside a node data directory.
+const JOURNAL_FILE: &str = "sandbox.jsonl";
+
+/// The append-only journal that carries the sandbox engines across restarts.
+///
+/// Every vault and pool request is written and synced before it runs, so a
+/// replay reproduces the exact state - including failed actions, which are
+/// deterministic and leave the engine unchanged. A torn final line from a
+/// crash is dropped on open, like the node's block log.
+#[derive(Clone, Debug)]
+struct Journal {
+    path: PathBuf,
+}
+
+impl Journal {
+    /// Opens the journal in `dir` and returns its recorded actions.
+    fn open(dir: &Path) -> Result<(Vec<(String, String)>, Self), String> {
+        std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+        let path = dir.join(JOURNAL_FILE);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => return Err(format!("sandbox journal {}: {error}", path.display())),
+        };
+        let mut actions = Vec::new();
+        let mut good = 0usize;
+        for (index, chunk) in text.split_inclusive('\n').enumerate() {
+            let line = chunk.trim_end_matches(['\r', '\n']);
+            let parsed = serde_json::from_str::<serde_json::Value>(line)
+                .ok()
+                .and_then(|value| {
+                    Some((
+                        value["route"].as_str()?.to_owned(),
+                        value["body"].as_str()?.to_owned(),
+                    ))
+                });
+            match parsed {
+                Some(action) => {
+                    actions.push(action);
+                    good += chunk.len();
+                }
+                // No newline means a crash mid-write: drop only that tail.
+                None if !chunk.ends_with('\n') => break,
+                None => {
+                    return Err(format!(
+                        "sandbox journal {} is corrupt at line {}",
+                        path.display(),
+                        index + 1
+                    ));
+                }
+            }
+        }
+        if good < text.len() {
+            std::fs::write(&path, &text[..good]).map_err(|error| error.to_string())?;
+        }
+        Ok((actions, Self { path }))
+    }
+
+    /// Appends one action durably, rolling back a partial line on failure.
+    fn append(&mut self, route: &str, body: &str) -> Result<(), String> {
+        use std::io::Write;
+
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&self.path)
+            .map_err(|error| format!("sandbox journal {}: {error}", self.path.display()))?;
+        let start = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+        let line = serde_json::json!({ "route": route, "body": body }).to_string();
+        let written = file
+            .write_all(line.as_bytes())
+            .and_then(|()| file.write_all(b"\n"))
+            .and_then(|()| file.flush())
+            .and_then(|()| file.sync_data());
+        if let Err(error) = written {
+            let _ = file.set_len(start);
+            return Err(format!("sandbox journal {}: {error}", self.path.display()));
+        }
+        Ok(())
+    }
+}
+
+impl ServeState {
+    /// A fresh in-memory state: no data dir, no journal, no bearer token.
+    pub fn in_memory() -> Result<Self, String> {
+        serve_state(None, None)
+    }
+
+    /// The stable-unit engine behind the vault sandbox.
+    pub fn engine(&self) -> &StableEngine {
+        &self.engine
+    }
+
+    /// The pools behind the AMM sandbox.
+    pub fn pools(&self) -> &Pools {
+        &self.amm
+    }
+
+    /// The node behind the asset sandbox and the RPC contract.
+    pub fn node(&self) -> &RpcNode {
+        &self.node
+    }
+
+    /// Journals one sandbox request before it runs, when a data dir is set.
+    fn record(&mut self, route: &str, body: &str) -> Result<(), String> {
+        match &mut self.journal {
+            Some(journal) => journal.append(route, body),
+            None => Ok(()),
+        }
+    }
+
+    /// The stateful routes are open when no token is configured.
+    fn authorized(&self, header: Option<&str>) -> bool {
+        let Some(expected) = &self.token else {
+            return true;
+        };
+        let Some(presented) = header.and_then(bearer) else {
+            return false;
+        };
+        constant_time_eq(presented.as_bytes(), expected.as_bytes())
+    }
+}
+
+/// Journals a sandbox request unless it is a read-only poll.
+///
+/// A `status` action changes nothing, so replaying it is pointless and
+/// journaling it would grow `sandbox.jsonl` on every screen refresh.
+fn record_if_mutating(state: &mut ServeState, route: &str, body: &str) -> Result<(), String> {
+    let read_only = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|request| request["action"].as_str().map(str::to_owned))
+        .is_some_and(|action| action == "status");
+    if read_only {
+        return Ok(());
+    }
+    state.record(route, body)
+}
+
+/// The token from an `Authorization: Bearer <token>` header.
+fn bearer(header: &str) -> Option<&str> {
+    let (scheme, token) = header.split_once(' ')?;
+    scheme.eq_ignore_ascii_case("bearer").then(|| token.trim())
+}
+
+/// Equality that does not short-circuit on the first differing byte.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter()
+        .zip(b)
+        .fold(0u8, |difference, (left, right)| difference | (left ^ right))
+        == 0
+}
+
+/// Reads a WAD amount from a JSON field, rejecting anything that is not a
+/// base-unit integer string.
+fn field(request: &serde_json::Value, name: &str) -> Option<u128> {
+    request[name].as_str().and_then(|raw| raw.parse().ok())
+}
+
+fn required(amount: Option<u128>) -> Result<u128, String> {
+    amount.ok_or_else(|| "amount is required".to_owned())
+}
+
+/// Renders the stable engine as the vault screen's JSON state.
+fn vault_state(
+    engine: &StableEngine,
+    price: u128,
+    event: Option<String>,
+    error: Option<String>,
+) -> String {
+    let vault = engine.vault(1);
+    let ratio = vault
+        .filter(|vault| vault.debt > 0)
+        .and_then(|_| engine.health(1, price).ok());
+    serde_json::json!({
+        "vault": vault.map(|vault| serde_json::json!({
+            "collateral": vault.collateral.to_string(),
+            "debt": vault.debt.to_string(),
+        })),
+        "ratio": ratio.map(|ratio| ratio.to_string()),
+        "pool": {
+            "stable": engine.pool().stable.to_string(),
+            "collateral": engine.pool().collateral.to_string(),
+        },
+        // Vault 1 is the sandbox's only owner, so its pool stake is shown too.
+        "pool_share": engine.pool_share(1).map(|share| serde_json::json!({
+            "stable": share.stable.to_string(),
+            "collateral": share.collateral.to_string(),
+        })),
+        "total_debt": engine.total_debt().to_string(),
+        "total_collateral": engine.total_collateral().to_string(),
+        "price": price.to_string(),
+        "event": event.filter(|event| !event.is_empty()),
+        "error": error,
+    })
+    .to_string()
+}
+
+/// Applies one vault action and returns the full state plus the outcome.
+pub fn handle_vault(state: &mut ServeState, body: &str) -> String {
+    let request: serde_json::Value = match serde_json::from_str(body) {
+        Ok(request) => request,
+        Err(error) => {
+            return vault_state(&state.engine, state.price, None, Some(error.to_string()));
+        }
+    };
+    if let Some(price) = field(&request, "price") {
+        state.price = price;
+    }
+    let amount = field(&request, "amount");
+    let price = state.price;
+    let outcome: Result<String, String> = match request["action"].as_str().unwrap_or_default() {
+        "status" => Ok(String::new()),
+        "reset" => match StableEngine::new(Params::default()) {
+            Ok(engine) => {
+                state.engine = engine;
+                state.price = WAD;
+                Ok("engine reset".into())
+            }
+            Err(error) => Err(error.to_string()),
+        },
+        "open" => state
+            .engine
+            .open(1)
+            .map(|()| "opened vault 1".into())
+            .map_err(|error| error.to_string()),
+        "deposit" => required(amount).and_then(|amount| {
+            state
+                .engine
+                .deposit(1, amount)
+                .map(|()| format!("deposited {} collateral", wad(amount)))
+                .map_err(|error| error.to_string())
+        }),
+        "mint" => required(amount).and_then(|amount| {
+            state
+                .engine
+                .mint(1, amount, price)
+                .map(|()| format!("minted {} DRIP", wad(amount)))
+                .map_err(|error| error.to_string())
+        }),
+        "liquidate" => state
+            .engine
+            .liquidate(1, price)
+            .map(|out| {
+                format!(
+                    "repaid {} DRIP for {} collateral",
+                    wad(out.debt_repaid),
+                    wad(out.collateral_seized)
+                )
+            })
+            .map_err(|error| error.to_string()),
+        "redeem" => required(amount).and_then(|amount| {
+            state
+                .engine
+                .redeem(amount, price)
+                .map(|out| {
+                    format!(
+                        "burned {} DRIP for {} collateral",
+                        wad(out.stable_burned),
+                        wad(out.collateral_out)
+                    )
+                })
+                .map_err(|error| error.to_string())
+        }),
+        "stability" => required(amount).and_then(|amount| {
+            state
+                .engine
+                .deposit_stability(1, amount)
+                .map_err(|error| error.to_string())?;
+            Ok(format!(
+                "pool holds {} DRIP",
+                wad(state.engine.pool().stable)
+            ))
+        }),
+        "unstake" => required(amount).and_then(|amount| {
+            state
+                .engine
+                .withdraw_stability(1, amount)
+                .map_err(|error| error.to_string())?;
+            Ok(format!("withdrew {} DRIP from the pool", wad(amount)))
+        }),
+        "claim" => state
+            .engine
+            .claim_collateral(1)
+            .map(|claimed| format!("claimed {} collateral", wad(claimed)))
+            .map_err(|error| error.to_string()),
+        other => Err(format!("unknown action {other:?}")),
+    };
+    match outcome {
+        Ok(event) => vault_state(&state.engine, price, Some(event), None),
+        Err(error) => vault_state(&state.engine, price, None, Some(error)),
+    }
+}
+
+/// Renders every pool as the trade screen's JSON state.
+fn amm_state(
+    pools: &Pools,
+    quote: Option<Quote>,
+    event: Option<String>,
+    error: Option<String>,
+) -> String {
+    let entries: Vec<serde_json::Value> = pools
+        .list()
+        .map(|(pair, amm)| {
+            let pool = amm.pool();
+            // Price of one A in B, in WAD. An empty side has no price.
+            let price = (pool.reserve_a != 0)
+                .then(|| mul_div(pool.reserve_b, WAD, pool.reserve_a))
+                .flatten();
+            serde_json::json!({
+                "pair": {
+                    "a": hex::encode(pair.first()),
+                    "b": hex::encode(pair.second()),
+                },
+                "pool": {
+                    "a": pool.reserve_a.to_string(),
+                    "b": pool.reserve_b.to_string(),
+                    "shares": pool.shares.to_string(),
+                },
+                "price": price.map(|price| price.to_string()),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "pools": entries,
+        "quote": quote.map(|quote| serde_json::json!({
+            "amount_in": quote.amount_in.to_string(),
+            "amount_out": quote.amount_out.to_string(),
+            "fee": quote.fee.to_string(),
+            "price_impact": quote.price_impact.to_string(),
+        })),
+        "event": event.filter(|event| !event.is_empty()),
+        "error": error,
+    })
+    .to_string()
+}
+
+/// Reads a 32-byte asset id from a hex field.
+fn asset_field(request: &serde_json::Value, name: &str) -> Result<AssetId, String> {
+    let raw = request[name]
+        .as_str()
+        .ok_or_else(|| format!("{name} is required"))?;
+    let bytes = hex::decode(raw).map_err(|_| format!("{name} is not hex"))?;
+    AssetId::try_from(bytes.as_slice()).map_err(|_| format!("{name} must be 32 bytes"))
+}
+
+/// Reads the canonical pool pair from `asset_a`/`asset_b`.
+fn pair_field(request: &serde_json::Value) -> Result<Pair, String> {
+    let a = asset_field(request, "asset_a")?;
+    let b = asset_field(request, "asset_b")?;
+    Pair::new(a, b).map_err(|error| error.to_string())
+}
+
+fn side_field(request: &serde_json::Value) -> Result<Side, String> {
+    match request["side"].as_str().unwrap_or("a") {
+        "a" => Ok(Side::A),
+        "b" => Ok(Side::B),
+        other => Err(format!("unknown side {other:?}")),
+    }
+}
+
+/// The swap's minimum output: the explicit bound, raised by the pool's quote
+/// when a `tolerance_bps` slippage budget is given.
+fn swap_min_out(
+    pools: &Pools,
+    pair: &Pair,
+    side: Side,
+    amount: u128,
+    request: &serde_json::Value,
+) -> Result<u128, String> {
+    let explicit = field(request, "min_out").unwrap_or(0);
+    let Some(raw) = request["tolerance_bps"].as_u64() else {
+        return Ok(explicit);
+    };
+    let tolerance = u16::try_from(raw).map_err(|_| "tolerance_bps must be at most 10000")?;
+    if tolerance > 10_000 {
+        return Err("tolerance_bps must be at most 10000".into());
+    }
+    let quote = pools
+        .quote(pair, side, amount)
+        .map_err(|error| error.to_string())?;
+    let bound = amm_min_out(quote.amount_out, tolerance)
+        .ok_or("tolerance_bps must be at most 10000")?;
+    Ok(explicit.max(bound))
+}
+
+/// Applies one pool action and returns the full state plus the outcome.
+pub fn handle_amm(state: &mut ServeState, body: &str) -> String {
+    let request: serde_json::Value = match serde_json::from_str(body) {
+        Ok(request) => request,
+        Err(error) => return amm_state(&state.amm, None, None, Some(error.to_string())),
+    };
+    let amount = field(&request, "amount");
+    let outcome: Result<(String, Option<Quote>), String> =
+        match request["action"].as_str().unwrap_or_default() {
+            "status" => Ok((String::new(), None)),
+            "reset" => reset_pools(&mut state.amm, &request),
+            "quote" => quote_pool(&state.amm, &request, amount),
+            "add" => add_liquidity(&mut state.amm, &request),
+            "remove" => remove_liquidity(&mut state.amm, &request),
+            "swap" => swap_pool(&mut state.amm, &request, amount),
+            other => Err(format!("unknown action {other:?}")),
+        };
+    match outcome {
+        Ok((event, quote)) => amm_state(&state.amm, quote, Some(event), None),
+        Err(error) => amm_state(&state.amm, None, None, Some(error)),
+    }
+}
+
+/// Drops one pool, or every pool when no pair is named.
+fn reset_pools(
+    pools: &mut Pools,
+    request: &serde_json::Value,
+) -> Result<(String, Option<Quote>), String> {
+    if request["asset_a"].is_null() && request["asset_b"].is_null() {
+        pools.clear();
+        return Ok(("all pools reset".to_owned(), None));
+    }
+    let pair = pair_field(request)?;
+    Ok((
+        if pools.remove(&pair) {
+            "pool reset".to_owned()
+        } else {
+            "no pool for this pair".to_owned()
+        },
+        None,
+    ))
+}
+
+/// Previews a swap in one pool without moving it.
+fn quote_pool(
+    pools: &Pools,
+    request: &serde_json::Value,
+    amount: Option<u128>,
+) -> Result<(String, Option<Quote>), String> {
+    let pair = pair_field(request)?;
+    let side = side_field(request)?;
+    let amount = required(amount)?;
+    let quote = pools
+        .quote(&pair, side, amount)
+        .map_err(|error| error.to_string())?;
+    Ok((String::new(), Some(quote)))
+}
+
+/// Adds liquidity, opening the pair's pool on its first deposit.
+fn add_liquidity(
+    pools: &mut Pools,
+    request: &serde_json::Value,
+) -> Result<(String, Option<Quote>), String> {
+    let pair = pair_field(request)?;
+    match (field(request, "amount_a"), field(request, "amount_b")) {
+        (Some(a), Some(b)) => pools
+            .add_liquidity(pair, a, b)
+            .map(|receipt| {
+                (
+                    format!(
+                        "added {} A + {} B · {} shares",
+                        wad(receipt.amount_a),
+                        wad(receipt.amount_b),
+                        wad(receipt.shares_minted)
+                    ),
+                    None,
+                )
+            })
+            .map_err(|error| error.to_string()),
+        (None, _) => Err("amount_a is required".into()),
+        (_, None) => Err("amount_b is required".into()),
+    }
+}
+
+/// Burns pool shares for a proportional slice of both reserves.
+fn remove_liquidity(
+    pools: &mut Pools,
+    request: &serde_json::Value,
+) -> Result<(String, Option<Quote>), String> {
+    let pair = pair_field(request)?;
+    let shares = field(request, "shares").ok_or("shares is required")?;
+    pools
+        .remove_liquidity(&pair, shares)
+        .map(|receipt| {
+            (
+                format!(
+                    "removed shares for {} A + {} B",
+                    wad(receipt.amount_a),
+                    wad(receipt.amount_b)
+                ),
+                None,
+            )
+        })
+        .map_err(|error| error.to_string())
+}
+
+/// Swaps in one pool, enforcing the explicit bound or a slippage budget.
+fn swap_pool(
+    pools: &mut Pools,
+    request: &serde_json::Value,
+    amount: Option<u128>,
+) -> Result<(String, Option<Quote>), String> {
+    let pair = pair_field(request)?;
+    let side = side_field(request)?;
+    let amount = required(amount)?;
+    let min_out = swap_min_out(pools, &pair, side, amount, request)?;
+    let (input, output) = if side == Side::A { ("A", "B") } else { ("B", "A") };
+    pools
+        .swap(&pair, side, amount, min_out)
+        .map(|swap| {
+            (
+                format!(
+                    "swapped {} {input} for {} {output} (fee {})",
+                    wad(swap.amount_in),
+                    wad(swap.amount_out),
+                    wad(swap.fee)
+                ),
+                None,
+            )
+        })
+        .map_err(|error| error.to_string())
+}
+
+/// Renders the asset registry as the Assets screen's JSON state.
+fn asset_state(
+    registry: &AssetRegistry,
+    minted: Option<serde_json::Value>,
+    event: Option<String>,
+    error: Option<String>,
+) -> String {
+    let assets: Vec<serde_json::Value> = registry
+        .list()
+        .map(|asset| {
+            serde_json::json!({
+                "id": hex::encode(asset.id),
+                "name": asset.descriptor.name,
+                "symbol": asset.descriptor.symbol,
+                "decimals": asset.descriptor.decimals,
+                "minted": asset.minted.to_string(),
+                "issuer": asset.descriptor.issuer.map(hex::encode),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "assets": assets,
+        "minted": minted,
+        "event": event.filter(|event| !event.is_empty()),
+        "error": error,
+    })
+    .to_string()
+}
+
+/// Applies one asset action and returns the full registry state.
+///
+/// `replay` restores journaled state at boot: registry mutations are applied,
+/// but a mint never seals or submits again - the note was created once and the
+/// node's block log already holds its commitment.
+pub fn handle_asset(state: &mut ServeState, body: &str, replay: bool) -> String {
+    let request: serde_json::Value = match serde_json::from_str(body) {
+        Ok(request) => request,
+        Err(error) => return asset_state(state.node.assets(), None, None, Some(error.to_string())),
+    };
+    let action = request["action"].as_str().unwrap_or_default();
+    // Registry actions are deterministic, so they are journaled before they
+    // run and a replay reproduces them exactly. A mint is not: it seals a note
+    // and submits it to the node, so it is journaled only once the node holds
+    // the note. A crash can then under-count `minted`, but a restart can never
+    // claim a note that does not exist.
+    if !replay && action != "mint" {
+        if let Err(error) = record_if_mutating(state, "asset", body) {
+            return asset_state(state.node.assets(), None, None, Some(error));
+        }
+    }
+    let mut minted = None;
+    let outcome: Result<String, String> = match action {
+        "status" => Ok(String::new()),
+        "reset" => {
+            // Sandbox registrations and the native faucet total go; anything
+            // the chain has issued stays, because a block cannot be unwritten.
+            state.node.reset_assets();
+            Ok("registry reset to chain state".into())
+        }
+        "register" => register_asset(state, &request),
+        "mint" => mint_asset(state, &request, body, replay, &mut minted),
+        other => Err(format!("unknown action {other:?}")),
+    };
+    match outcome {
+        Ok(event) => asset_state(state.node.assets(), minted, Some(event), None),
+        Err(error) => asset_state(state.node.assets(), minted, None, Some(error)),
+    }
+}
+
+fn register_asset(state: &mut ServeState, request: &serde_json::Value) -> Result<String, String> {
+    let name = request["name"].as_str().ok_or("name is required")?;
+    let symbol = request["symbol"].as_str().ok_or("symbol is required")?;
+    let decimals = request["decimals"].as_u64().ok_or("decimals is required")?;
+    let decimals = u8::try_from(decimals).map_err(|_| "decimals must fit in a byte")?;
+    let descriptor = match request["issuer"].as_str() {
+        Some(raw) if !raw.is_empty() => {
+            let bytes = hex::decode(raw).map_err(|_| "issuer is not hex")?;
+            let issuer = <[u8; 32]>::try_from(bytes.as_slice())
+                .map_err(|_| "issuer must be 32 bytes")?;
+            Descriptor::issued(name, symbol, decimals, issuer)
+        }
+        _ => Descriptor::new(name, symbol, decimals),
+    }
+    .map_err(|error| error.to_string())?;
+    let id = state
+        .node
+        .assets_mut()
+        .register(descriptor)
+        .map_err(|error| error.to_string())?;
+    Ok(format!("registered {symbol} · {}", hex::encode(id)))
+}
+
+/// Reads the issuer's signing seed from a mint request.
+fn issuer_seed(request: &serde_json::Value) -> Result<[u8; 32], String> {
+    let raw = request["issuer_seed"]
+        .as_str()
+        .ok_or("issuer_seed is required to mint an issued asset")?;
+    let bytes = hex::decode(raw).map_err(|_| "issuer_seed is not hex")?;
+    <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| "issuer_seed must be 32 bytes".to_owned())
+}
+
+fn mint_asset(
+    state: &mut ServeState,
+    request: &serde_json::Value,
+    body: &str,
+    replay: bool,
+    minted: &mut Option<serde_json::Value>,
+) -> Result<String, String> {
+    let asset = match request["asset"].as_str().unwrap_or("native") {
+        "native" => NATIVE_ASSET,
+        raw => {
+            let bytes = hex::decode(raw).map_err(|_| "asset is not hex")?;
+            AssetId::try_from(bytes.as_slice()).map_err(|_| "asset must be 32 bytes")?
+        }
+    };
+    let amount = request["amount"]
+        .as_str()
+        .ok_or("amount must be a decimal string")?
+        .parse::<u64>()
+        .map_err(|_| "amount must be a u64 decimal string")?;
+    let descriptor = state
+        .node
+        .assets()
+        .get(&asset)
+        .map(|asset| asset.descriptor.clone())
+        .ok_or_else(|| format!("asset {} is not registered", hex::encode(asset)))?;
+    let issuer = descriptor.issuer;
+    let symbol = descriptor.symbol.clone();
+
+    // An issued asset's total is chain state: the block carries the signed
+    // authorisation, so a journal replay must not count it a second time.
+    // Only the native faucet total is journaled.
+    if replay {
+        if issuer.is_some() {
+            return Ok(format!("mint of {amount} {symbol} is chain state"));
+        }
+        let total = state
+            .node
+            .assets_mut()
+            .mint(asset, amount)
+            .map_err(|error| error.to_string())?;
+        return Ok(format!("replayed mint of {amount} {symbol} · total {total}"));
+    }
+
+    let view_pk = hex::decode(request["address"]["view_pk"].as_str().unwrap_or_default())
+        .map_err(|_| "address.view_pk is not hex")?;
+    let spend_pk = hex::decode(request["address"]["spend_pk"].as_str().unwrap_or_default())
+        .map_err(|_| "address.spend_pk is not hex")?;
+    let address = Address { view_pk, spend_pk };
+
+    let mut rho = [0u8; 32];
+    getrandom::fill(&mut rho).map_err(|_| "the OS random number generator failed")?;
+    // The counter crosses JSON as a JavaScript number on its way to the
+    // portal, so it stays inside the exactly-representable range. It is a
+    // domain separator, not a secret: the KEM secrets are fresh per note.
+    let mut counter = [0u8; 4];
+    getrandom::fill(&mut counter).map_err(|_| "the OS random number generator failed")?;
+    let plaintext = NotePlaintext {
+        amount,
+        rho,
+        asset,
+    };
+    let (sealed, keys) = seal(
+        &MlKem768Kem,
+        &Blake3Hasher,
+        &address,
+        u64::from(u32::from_le_bytes(counter)),
+        &plaintext,
+    )
+    .map_err(|error| error.to_string())?;
+    let commitment = plaintext
+        .to_note(&keys, &Blake3Hasher)
+        .commitment(&Blake3Hasher);
+
+    // An issued asset is minted by a signed record that the node verifies and
+    // the chain keeps; the native unit is a devnet faucet with a journaled
+    // total and no issuance record.
+    let (mints, faucet) = match issuer {
+        Some(expected) => {
+            let seed = issuer_seed(request)?;
+            if issuer_key(&dsa_verifying_key(&seed)) != expected {
+                return Err("issuer_seed is not the key this asset was registered to".into());
+            }
+            let mint = Mint::authorize(&seed, descriptor, amount, commitment);
+            (vec![hex::encode(mint.encode())], None)
+        }
+        None => {
+            let mut registry = state.node.assets().clone();
+            registry.mint(asset, amount).map_err(|error| error.to_string())?;
+            (Vec::new(), Some(registry))
+        }
+    };
+
+    let block = match state.node.handle(Request::Draft {
+        notes: vec![hex::encode(commitment)],
+        nullifiers: Vec::new(),
+        mints,
+    }) {
+        Response::Drafted { block, .. } => block,
+        Response::Error(error) => return Err(error.message),
+        other => return Err(format!("unexpected draft answer: {other:?}")),
+    };
+    match state.node.handle(Request::Submit { block }) {
+        Response::Submitted { block_id } => {
+            *minted = Some(serde_json::json!({
+                "asset": hex::encode(asset),
+                "amount": amount.to_string(),
+                "commitment": hex::encode(commitment),
+                "envelope": {
+                    "view_ct": hex::encode(&sealed.envelope.view_ct),
+                    "spend_ct": hex::encode(&sealed.envelope.spend_ct),
+                    "counter": sealed.envelope.counter,
+                },
+                "payload": hex::encode(&sealed.payload),
+            }));
+            if let Some(registry) = faucet {
+                *state.node.assets_mut() = registry;
+            }
+            let total = state.node.assets().get(&asset).map_or(0, |asset| asset.minted);
+            let event = format!(
+                "minted {amount} {symbol} · total {total} · note {} · block {}",
+                &hex::encode(commitment)[..12],
+                &block_id[..12.min(block_id.len())]
+            );
+            if issuer.is_some() {
+                // The chain is the record; there is nothing to journal.
+                return Ok(event);
+            }
+            // The note is on chain now, so the mint stands even if the
+            // journal write fails; the warning makes the durability gap
+            // visible instead of pretending the mint did not happen.
+            match state.record("asset", body) {
+                Ok(()) => Ok(event),
+                Err(error) => Ok(format!("{event} · warning: {error}")),
+            }
+        }
+        Response::Error(error) => Err(error.message),
+        other => Err(format!("unexpected submit answer: {other:?}")),
+    }
+}
+
+/// Posts one JSON request to a peer's `/rpc` and returns the decoded answer.
+///
+/// One connection per call keeps the client dependency-free: a peer is a plain
+/// HTTP/1.1 node (`Connection: close`), and every sync request is idempotent.
+fn peer_rpc(peer: &str, request: &str) -> Result<serde_json::Value, String> {
+    let rest = peer
+        .strip_prefix("http://")
+        .ok_or_else(|| format!("peer {peer:?} is not an http:// URL"))?
+        .trim_end_matches('/');
+    let (host, port) = match rest.rsplit_once(':') {
+        Some((host, port)) => (
+            host,
+            port.parse::<u16>()
+                .map_err(|_| format!("peer {peer:?} has an invalid port"))?,
+        ),
+        None => (rest, 80),
+    };
+    let addr = format!("{host}:{port}");
+    let mut stream =
+        TcpStream::connect(&addr).map_err(|error| format!("connect {addr}: {error}"))?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .map_err(|error| error.to_string())?;
+    let head = format!(
+        "POST /rpc HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        request.len()
+    );
+    stream
+        .write_all(head.as_bytes())
+        .and_then(|()| stream.write_all(request.as_bytes()))
+        .map_err(|error| format!("write {addr}: {error}"))?;
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .map_err(|error| format!("read {addr}: {error}"))?;
+    let (head, body) = response
+        .split_once("\r\n\r\n")
+        .ok_or_else(|| format!("peer {addr} sent no response body"))?;
+    if !head.starts_with("HTTP/1.1 200") {
+        return Err(format!(
+            "peer {addr} answered {}",
+            head.lines().next().unwrap_or_default()
+        ));
+    }
+    serde_json::from_str(body).map_err(|error| format!("peer {addr} sent malformed JSON: {error}"))
+}
+
+/// One follower pass against one peer: copies every block above the local tip.
+///
+/// This is the devnet's linear sync, not the fork-aware sequencer in
+/// `drypt-consensus`: a peer is trusted to be ahead, and each block is applied
+/// by the node exactly as a submitted block is, so a bad one is rejected and
+/// changes nothing.
+fn sync_once(peer: &str, state: &Mutex<ServeState>) -> Result<u64, String> {
+    let status = peer_rpc(peer, "{\"method\":\"status\"}")?;
+    let peer_height = status["status"]["height"]
+        .as_u64()
+        .ok_or_else(|| format!("peer {peer} status has no height"))?;
+    let mut synced = 0;
+    loop {
+        let local = state
+            .lock()
+            .map_err(|_| "state lock poisoned".to_owned())?
+            .node
+            .ledger()
+            .header()
+            .height;
+        if local >= peer_height {
+            return Ok(synced);
+        }
+        let height = local + 1;
+        let view = peer_rpc(
+            peer,
+            &format!("{{\"method\":\"block\",\"params\":{{\"height\":{height}}}}}"),
+        )?;
+        let encoded = view["block"]["encoded"]
+            .as_str()
+            .ok_or_else(|| format!("peer {peer} has no block at height {height}"))?;
+        let submit = format!(
+            "{{\"method\":\"submit\",\"params\":{{\"block\":\"{encoded}\"}}}}"
+        );
+        let answer: serde_json::Value = {
+            let mut guard = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
+            serde_json::from_str(&guard.node.handle_json(&submit))
+                .map_err(|error| error.to_string())?
+        };
+        if let Some(error) = answer.get("error") {
+            return Err(format!(
+                "block {height} rejected: {}",
+                error["message"].as_str().unwrap_or("unknown error")
+            ));
+        }
+        synced += 1;
+    }
+}
+
+/// Follows peers in the background: one pass per peer per tick. An error is
+/// reported only when it changes, so a down peer does not spam the log.
+fn spawn_peer_sync(peers: Vec<String>, state: Arc<Mutex<ServeState>>) {
+    std::thread::spawn(move || {
+        let mut last_error: Vec<Option<String>> = vec![None; peers.len()];
+        loop {
+            for (index, peer) in peers.iter().enumerate() {
+                match sync_once(peer, &state) {
+                    Ok(0) => last_error[index] = None,
+                    Ok(count) => {
+                        last_error[index] = None;
+                        println!("drypt · synced {count} block(s) from {peer}");
+                    }
+                    Err(error) => {
+                        if last_error[index].as_deref() != Some(error.as_str()) {
+                            eprintln!("drypt · sync {peer}: {error}");
+                            last_error[index] = Some(error);
+                        }
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+}
+
+/// Serves the drypt-rpc contract over HTTP until the process is stopped.
+///
+/// With a data directory the node's chain and the sandbox engines are
+/// replayed at boot, and every accepted block or sandbox action is written
+/// durably before the client hears about it.
+fn run_serve(addr: &str, data_dir: Option<PathBuf>, peers: Vec<String>) -> Result<(), String> {
+    let listener = TcpListener::bind(addr).map_err(|error| format!("bind {addr}: {error}"))?;
+    let local = listener.local_addr().map_err(|error| error.to_string())?;
+    let token = std::env::var("DRYPT_SERVE_TOKEN")
+        .ok()
+        .filter(|token| !token.is_empty());
+    println!("drypt · serving the node contract on http://{local}/rpc");
+    println!("  POST /rpc     the drypt-rpc JSON contract");
+    println!("  POST /vault   the stable unit sandbox");
+    println!("  POST /amm     the ownerless pool sandbox");
+    println!("  POST /asset   the fungible asset sandbox");
+    println!("  GET  /health  liveness and protocol version");
+    if let Some(dir) = &data_dir {
+        println!("  data          {} (chain and sandboxes survive restarts)", dir.display());
+    } else {
+        println!("  data          in memory only (pass --data-dir PATH to persist)");
+    }
+    if token.is_some() {
+        println!("  auth          bearer token required (DRYPT_SERVE_TOKEN is set)");
+    }
+    if !peers.is_empty() {
+        println!("  peers         following {}", peers.join(", "));
+    }
+    let state = Arc::new(Mutex::new(serve_state(data_dir.as_deref(), token)?));
+    if !peers.is_empty() {
+        spawn_peer_sync(peers, Arc::clone(&state));
+    }
+    for stream in listener.incoming() {
+        let stream = stream.map_err(|error| error.to_string())?;
+        let state = Arc::clone(&state);
+        std::thread::spawn(move || {
+            if let Err(error) = handle_connection(stream, state) {
+                eprintln!("drypt: connection: {error}");
+            }
+        });
+    }
+    Ok(())
+}
+
+/// Builds the served state: the node (durable with a data dir) plus the two
+/// sandbox engines, replayed from their journal when one exists.
+fn serve_state(data_dir: Option<&Path>, token: Option<String>) -> Result<ServeState, String> {
+    let node = match data_dir {
+        Some(dir) => RpcNode::open(dir).map_err(|error| error.to_string())?,
+        None => RpcNode::new(),
+    };
+    let engine = StableEngine::new(Params::default()).map_err(|error| error.to_string())?;
+    let (actions, journal) = match data_dir {
+        Some(dir) => {
+            let (actions, journal) = Journal::open(dir)?;
+            (actions, Some(journal))
+        }
+        None => (Vec::new(), None),
+    };
+    let mut state = ServeState {
+        node,
+        engine,
+        amm: Pools::new(),
+        price: WAD,
+        token,
+        journal,
+    };
+    for (route, body) in &actions {
+        match route.as_str() {
+            "vault" => {
+                handle_vault(&mut state, body);
+            }
+            "amm" => {
+                handle_amm(&mut state, body);
+            }
+            "asset" => {
+                handle_asset(&mut state, body, true);
+            }
+            other => return Err(format!("sandbox journal has unknown route {other:?}")),
+        }
+    }
+    Ok(state)
+}
+
+/// Reads one request-head line, never buffering more than `limit` bytes.
+///
+/// A plain `read_line` would grow without bound while a client streams bytes
+/// with no newline, so the head budget is enforced while reading, not after.
+/// Returns how many bytes were read.
+fn read_head_line(
+    reader: &mut BufReader<TcpStream>,
+    line: &mut String,
+    limit: usize,
+) -> Result<usize, String> {
+    let mut bytes = Vec::new();
+    let read = (&mut *reader)
+        .take(limit as u64)
+        .read_until(b'\n', &mut bytes)
+        .map_err(|error| error.to_string())?;
+    *line = String::from_utf8(bytes).map_err(|_| "request head is not utf-8".to_owned())?;
+    Ok(read)
+}
+
+/// Reads one HTTP/1.1 request, answers it, then closes the connection.
+fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result<(), String> {
+    stream
+        .set_read_timeout(Some(READ_TIMEOUT))
+        .map_err(|error| error.to_string())?;
+    let mut reader = BufReader::new(stream);
+
+    let mut request_line = String::new();
+    let mut head_bytes = read_head_line(&mut reader, &mut request_line, MAX_HEAD)?;
+    if head_bytes == MAX_HEAD && !request_line.ends_with('\n') {
+        return respond(
+            reader.get_mut(),
+            "431 Request Header Fields Too Large",
+            "text/plain",
+            "request head too large",
+        );
+    }
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or_default().to_owned();
+    let path = parts.next().unwrap_or_default().to_owned();
+
+    let mut content_length = 0usize;
+    let mut authorization: Option<String> = None;
+    loop {
+        let remaining = MAX_HEAD - head_bytes.min(MAX_HEAD);
+        if remaining == 0 {
+            return respond(
+                reader.get_mut(),
+                "431 Request Header Fields Too Large",
+                "text/plain",
+                "request head too large",
+            );
+        }
+        let mut line = String::new();
+        let read = read_head_line(&mut reader, &mut line, remaining)?;
+        if read == 0 || line == "\r\n" || line == "\n" {
+            break;
+        }
+        head_bytes += read;
+        if read == remaining && !line.ends_with('\n') {
+            return respond(
+                reader.get_mut(),
+                "431 Request Header Fields Too Large",
+                "text/plain",
+                "request head too large",
+            );
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            if name.eq_ignore_ascii_case("authorization") {
+                authorization = Some(value.trim().to_owned());
+            }
+            if name.eq_ignore_ascii_case("content-length") {
+                content_length = value
+                    .trim()
+                    .parse()
+                    .map_err(|_| "invalid content-length".to_owned())?;
+            }
+        }
+    }
+    if content_length > MAX_BODY {
+        return respond(
+            reader.get_mut(),
+            "413 Payload Too Large",
+            "text/plain",
+            "request body too large",
+        );
+    }
+    let mut body = vec![0u8; content_length];
+    reader
+        .read_exact(&mut body)
+        .map_err(|error| error.to_string())?;
+    let body = String::from_utf8(body).map_err(|_| "request body is not utf-8".to_owned())?;
+
+    let protected = matches!(
+        (method.as_str(), path.as_str()),
+        ("POST", "/rpc") | ("POST", "/vault") | ("POST", "/amm") | ("POST", "/asset")
+    );
+    if protected {
+        let authorized = {
+            let state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
+            state.authorized(authorization.as_deref())
+        };
+        if !authorized {
+            return respond(
+                reader.get_mut(),
+                "401 Unauthorized",
+                "text/plain",
+                "unauthorized",
+            );
+        }
+    }
+
+    match (method.as_str(), path.as_str()) {
+        ("OPTIONS", _) => respond(reader.get_mut(), "204 No Content", "text/plain", ""),
+        ("GET", "/health") => respond(
+            reader.get_mut(),
+            "200 OK",
+            "application/json",
+            &format!("{{\"status\":\"ok\",\"protocol\":\"{PROTOCOL_VERSION}\"}}"),
+        ),
+        ("POST", "/rpc") => {
+            let response = {
+                let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
+                state.node.handle_json(&body)
+            };
+            respond(reader.get_mut(), "200 OK", "application/json", &response)
+        }
+        ("POST", "/vault") => {
+            let response = {
+                let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
+                match record_if_mutating(&mut state, "vault", &body) {
+                    Ok(()) => handle_vault(&mut state, &body),
+                    Err(error) => vault_state(&state.engine, state.price, None, Some(error)),
+                }
+            };
+            respond(reader.get_mut(), "200 OK", "application/json", &response)
+        }
+        ("POST", "/amm") => {
+            let response = {
+                let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
+                match record_if_mutating(&mut state, "amm", &body) {
+                    Ok(()) => handle_amm(&mut state, &body),
+                    Err(error) => amm_state(&state.amm, None, None, Some(error)),
+                }
+            };
+            respond(reader.get_mut(), "200 OK", "application/json", &response)
+        }
+        ("POST", "/asset") => {
+            let response = {
+                let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
+                handle_asset(&mut state, &body, false)
+            };
+            respond(reader.get_mut(), "200 OK", "application/json", &response)
+        }
+        _ => respond(reader.get_mut(), "404 Not Found", "text/plain", "not found"),
+    }
+}
+
+/// Writes one response with permissive CORS, then closes.
+fn respond(
+    stream: &mut TcpStream,
+    status: &str,
+    content_type: &str,
+    body: &str,
+) -> Result<(), String> {
+    let head = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: content-type, authorization\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream
+        .write_all(head.as_bytes())
+        .map_err(|error| error.to_string())?;
+    stream
+        .write_all(body.as_bytes())
+        .map_err(|error| error.to_string())
+}
+
+/// Measures the primitives behind the protocol. Timings are per operation on
+/// this machine; sizes are exact and do not depend on the host. Run it with
+/// `--release` for numbers worth quoting.
+fn run_bench() -> Result<(), String> {
+    let hasher = Blake3Hasher;
+    let kem = MlKem768Kem;
+
+    section("00 · environment");
+    row(
+        "platform",
+        format!("{} · {}", std::env::consts::OS, std::env::consts::ARCH),
+    );
+    row(
+        "profile",
+        if cfg!(debug_assertions) {
+            "debug · timings are pessimistic, use --release"
+        } else {
+            "release"
+        },
+    );
+
+    section("01 · ML-DSA-65 sign / verify");
+    let identity = [7u8; 32];
+    let verifying_key = dsa_verifying_key(&identity);
+    let signature = dsa_sign(&identity, b"drypt bench");
+    let sign = per_op(50, || dsa_sign(&identity, b"drypt bench"));
+    let verify = per_op(200, || {
+        dsa_verify(&verifying_key, b"drypt bench", &signature)
+    });
+    row(
+        "verifying key",
+        format!("{} B", count(verifying_key.len() as u128)),
+    );
+    row("signature", format!("{} B", count(signature.len() as u128)));
+    row("sign", micros(sign));
+    row("verify", micros(verify));
+
+    section("02 · ML-KEM-768 encaps / decaps");
+    let keypair = kem_keypair(&[9u8; 64]);
+    let (ciphertext, _) = kem.encapsulate(&keypair.public_key).expect("encapsulate");
+    let encapsulate = per_op(100, || {
+        kem.encapsulate(&keypair.public_key).expect("encapsulate")
+    });
+    let decapsulate = per_op(100, || {
+        kem.decapsulate(&keypair.seed[..], &ciphertext)
+            .expect("decapsulate")
+    });
+    row(
+        "public key",
+        format!("{} B", count(keypair.public_key.len() as u128)),
+    );
+    row(
+        "ciphertext",
+        format!("{} B", count(ciphertext.len() as u128)),
+    );
+    row("encapsulate", micros(encapsulate));
+    row("decapsulate", micros(decapsulate));
+
+    section("03 · BLAKE3");
+    let payload = [0x5au8; 1024];
+    let hash = per_op(10_000, || hash_parts(b"drypt/bench/v0", &[&payload]));
+    row("1 KiB hash", micros(hash));
+    row(
+        "throughput",
+        format!("{:.1} MiB/s", 1.0 / hash.as_secs_f64() / 1024.0),
+    );
+
+    section("04 · ledger inclusion proof");
+    const LEAVES: u64 = 100_000;
+    let mut mmr = Mmr::new();
+    for leaf in 0..LEAVES {
+        mmr.append(&hasher, &leaf.to_le_bytes());
+    }
+    let root = mmr.root(&hasher);
+    // Leaf 0 lives in the largest peak: the deepest path, so the worst case.
+    let index = 0u64;
+    let leaf = index.to_le_bytes();
+    let proof = mmr.prove(index).expect("proof for a live leaf");
+    let proof_bytes = 8 + 8 + 32 * (proof.siblings.len() + proof.peaks.len());
+    let verify = per_op(500, || verify_inclusion(&hasher, root, &leaf, &proof));
+    row("leaves", count(LEAVES as u128));
+    row(
+        "proof",
+        format!(
+            "{} B · {} siblings · {} peaks (worst case)",
+            count(proof_bytes as u128),
+            proof.siblings.len(),
+            proof.peaks.len()
+        ),
+    );
+    row("verify", micros(verify));
+
+    section("05 · commit-reveal beacon");
+    const PEERS: u8 = 128;
+    let round = per_op(50, || {
+        let mut beacon = Beacon::new(11);
+        for peer in 0..PEERS {
+            beacon
+                .accept_commit([peer; 32], beacon_commitment(11, &[peer]))
+                .expect("unique commit per peer");
+        }
+        for peer in 0..PEERS {
+            beacon.reveal([peer; 32], &[peer]).expect("bound reveal");
+        }
+        beacon.randomness().expect("every peer revealed")
+    });
+    row("peers", PEERS);
+    row("round", micros(round));
+
+    Ok(())
+}
+
+/// Median-free per-operation cost: one warm-up call, then `iterations` timed
+/// calls, reported as the mean.
+fn per_op<T>(iterations: u32, mut op: impl FnMut() -> T) -> Duration {
+    std::hint::black_box(op());
+    let start = Instant::now();
+    for _ in 0..iterations {
+        std::hint::black_box(op());
+    }
+    start.elapsed() / iterations
+}
+
+fn micros(per_op: Duration) -> String {
+    format!("{:.1} µs/op", per_op.as_secs_f64() * 1e6)
+}
+
+fn section(title: &str) {
+    let head = format!("── {title} ");
+    let width = RULE.saturating_sub(head.chars().count());
+    println!();
+    println!("{head}{}", "─".repeat(width));
+}
+
+fn row(label: &str, value: impl std::fmt::Display) {
+    println!("  {label:<15} {value}");
+}
+
+fn count(value: u128) -> String {
+    let digits = value.to_string();
+    let len = digits.len();
+    let mut out = String::with_capacity(len + len / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (len - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// Formats a WAD fixed-point amount, trimming trailing fraction zeros.
+fn wad(value: u128) -> String {
+    let whole = value / WAD;
+    let fraction = value % WAD;
+    if fraction == 0 {
+        return count(whole);
+    }
+    let digits = format!("{fraction:018}");
+    format!("{}.{}", count(whole), digits.trim_end_matches('0'))
+}
+
+/// Formats a WAD ratio as a percentage with two decimals.
+fn percent(ratio: u128) -> String {
+    let hundredths = ratio / (WAD / 10_000);
+    format!("{}.{:02}%", hundredths / 100, hundredths % 100)
+}
+
+fn short(node: &[u8; 32]) -> String {
+    let hex: String = node.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("{}…{}", &hex[..8], &hex[hex.len() - 4..])
+}
+
+fn expand(phrase: &str, label: &[u8], len: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(len);
+    let mut counter = 0u32;
+    while out.len() < len {
+        let counter_bytes = counter.to_le_bytes();
+        out.extend_from_slice(&hash_parts(
+            b"drypt/cli/seed/v0",
+            &[phrase.as_bytes(), label, counter_bytes.as_slice()],
+        ));
+        counter += 1;
+    }
+    out.truncate(len);
+    out
+}
+
+fn seed32(phrase: &str, label: &[u8]) -> [u8; 32] {
+    expand(phrase, label, 32).try_into().expect("32-byte seed")
+}
+
+fn seed64(phrase: &str, label: &[u8]) -> [u8; 64] {
+    expand(phrase, label, 64).try_into().expect("64-byte seed")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn demo_completes_for_a_fixed_phrase() {
+        run_demo("test").expect("demo runs end to end");
+    }
+
+    #[test]
+    fn counts_group_digits() {
+        assert_eq!(count(0), "0");
+        assert_eq!(count(999), "999");
+        assert_eq!(count(1_000), "1,000");
+        assert_eq!(count(1_234_567), "1,234,567");
+    }
+
+    #[test]
+    fn wad_math_formats_exactly() {
+        assert_eq!(wad(WAD), "1");
+        assert_eq!(wad(WAD + WAD / 2), "1.5");
+        assert_eq!(wad(WAD / 10), "0.1");
+        assert_eq!(wad(0), "0");
+        assert_eq!(percent(3 * WAD / 2), "150.00%");
+        assert_eq!(percent(WAD * 7 / 6), "116.66%");
+    }
+
+    /// One HTTP exchange against a fresh node on an ephemeral port.
+    fn round_trip(request: &str) -> String {
+        round_trip_with(request, None)
+    }
+
+    /// One HTTP exchange against a node that may require a bearer token.
+    fn round_trip_with(request: &str, token: Option<&str>) -> String {
+        exchange(
+            ServeState {
+                node: RpcNode::new(),
+                engine: StableEngine::new(Params::default()).expect("params"),
+                amm: Pools::new(),
+                price: WAD,
+                token: token.map(str::to_owned),
+                journal: None,
+            },
+            request,
+        )
+    }
+
+    /// One JSON POST against `state` on an ephemeral port.
+    fn post(state: ServeState, path: &str, body: &str) -> String {
+        exchange(
+            state,
+            &format!(
+                "POST {path} HTTP/1.1\r\nHost: drypt\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ),
+        )
+    }
+
+    /// One HTTP exchange against `state` on an ephemeral port.
+    fn exchange(state: ServeState, request: &str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let state = Arc::new(Mutex::new(state));
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("accept");
+            handle_connection(stream, state).expect("connection");
+        });
+        let mut client = TcpStream::connect(addr).expect("connect");
+        client.write_all(request.as_bytes()).expect("write");
+        let mut response = String::new();
+        client.read_to_string(&mut response).expect("read");
+        server.join().expect("server");
+        response
+    }
+
+    #[test]
+    fn serve_options_defaults_to_the_env_dir_and_prefers_the_flag() {
+        let none = serve_options(std::iter::empty(), None).expect("defaults");
+        assert_eq!(none, ("127.0.0.1:8787".to_owned(), None, Vec::new()));
+
+        let env = Some(PathBuf::from("/from/env"));
+        let from_env = serve_options(std::iter::empty(), env.clone()).expect("env");
+        assert_eq!(from_env.1, env);
+
+        let args = [
+            "0.0.0.0:9000",
+            "--data-dir",
+            "/from/flag",
+            "--peer",
+            "http://127.0.0.1:9001",
+        ]
+        .into_iter()
+        .map(String::from);
+        let parsed = serve_options(args, Some(PathBuf::from("/from/env"))).expect("flag");
+        assert_eq!(parsed.0, "0.0.0.0:9000");
+        assert_eq!(parsed.1, Some(PathBuf::from("/from/flag")));
+        assert_eq!(parsed.2, vec!["http://127.0.0.1:9001".to_owned()]);
+
+        let missing = ["--data-dir"].into_iter().map(String::from);
+        assert!(serve_options(missing, None).is_err());
+        let missing_peer = ["--peer"].into_iter().map(String::from);
+        assert!(serve_options(missing_peer, None).is_err());
+    }
+
+    #[test]
+    fn served_blocks_survive_a_reopen() {
+        let dir = std::env::temp_dir().join(format!("drypt-serve-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let state = ServeState {
+            node: RpcNode::open(&dir).expect("open"),
+            engine: StableEngine::new(Params::default()).expect("params"),
+            amm: Pools::new(),
+            price: WAD,
+            token: None,
+            journal: None,
+        };
+        let raw = hex::encode(
+            Ledger::new(Blake3Hasher)
+                .draft(vec![[9u8; 32]], Vec::new(), Vec::new())
+                .expect("draft")
+                .encode(),
+        );
+        let body = format!(r#"{{"method":"submit","params":{{"block":"{raw}"}}}}"#);
+        let response = exchange(
+            state,
+            &format!(
+                "POST /rpc HTTP/1.1\r\nHost: drypt\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(!response.contains("error"), "{response}");
+        let reopened = RpcNode::open(&dir).expect("reopen");
+        assert_eq!(reopened.ledger().header().height, 1);
+        assert_eq!(reopened.ledger().note_count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_follows_a_peer_chain() {
+        // The peer serves one block; the follower starts at genesis.
+        let mut peer_node = RpcNode::new();
+        let raw = match peer_node.handle(Request::Draft {
+            notes: vec![hex::encode([5u8; 32])],
+            nullifiers: Vec::new(),
+            mints: Vec::new(),
+        }) {
+            Response::Drafted { block, .. } => block,
+            other => panic!("expected draft, got {other:?}"),
+        };
+        let _ = peer_node.handle(Request::Submit { block: raw });
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let peer = std::thread::spawn(move || {
+            let state = Arc::new(Mutex::new(ServeState {
+                node: peer_node,
+                engine: StableEngine::new(Params::default()).expect("params"),
+                amm: Pools::new(),
+                price: WAD,
+                token: None,
+                journal: None,
+            }));
+            // One pass makes exactly two requests: status, then block 1.
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().expect("accept");
+                handle_connection(stream, Arc::clone(&state)).expect("connection");
+            }
+        });
+
+        let follower = Mutex::new(ServeState {
+            node: RpcNode::new(),
+            engine: StableEngine::new(Params::default()).expect("params"),
+            amm: Pools::new(),
+            price: WAD,
+            token: None,
+            journal: None,
+        });
+        let synced = sync_once(&format!("http://{addr}"), &follower).expect("sync");
+        peer.join().expect("peer");
+        assert_eq!(synced, 1);
+        let mut follower = follower.into_inner().expect("follower");
+        assert_eq!(follower.node.ledger().header().height, 1);
+        match follower.node.handle(Request::Block { height: 1 }) {
+            Response::Block(Some(view)) => {
+                assert_eq!(view.notes, vec![hex::encode([5u8; 32])]);
+            }
+            other => panic!("expected block, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn read_only_polls_are_not_journaled() {
+        let dir = std::env::temp_dir().join(format!("drypt-journal-readonly-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        {
+            let mut state = serve_state(Some(&dir), None).expect("open");
+            record_if_mutating(&mut state, "asset", r#"{"action":"status"}"#).expect("status");
+            record_if_mutating(&mut state, "vault", r#"{"action":"status"}"#).expect("status");
+            record_if_mutating(&mut state, "amm", r#"{"action":"status"}"#).expect("status");
+            record_if_mutating(&mut state, "asset", r#"{"action":"reset"}"#).expect("reset");
+        }
+        let journal = std::fs::read_to_string(dir.join(JOURNAL_FILE)).expect("journal");
+        assert_eq!(journal.lines().count(), 1, "{journal}");
+        assert!(journal.contains("reset"), "{journal}");
+        assert!(!journal.contains("status"), "{journal}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The dispatch's sandbox path: journal the request, then run it.
+    fn sandbox(state: &mut ServeState, route: &str, body: &str) -> String {
+        state.record(route, body).expect("journal");
+        match route {
+            "vault" => handle_vault(state, body),
+            _ => handle_amm(state, body),
+        }
+    }
+
+    #[test]
+    fn sandbox_actions_survive_a_reopen() {
+        let dir = std::env::temp_dir().join(format!("drypt-sandbox-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let pair = Pair::new(NATIVE_ASSET, [1u8; 32]).expect("pair");
+        let add = serde_json::json!({
+            "action": "add",
+            "asset_a": hex::encode(NATIVE_ASSET),
+            "asset_b": hex::encode([1u8; 32]),
+            "amount_a": "1000000000000000000",
+            "amount_b": "2000000000000000000",
+        })
+        .to_string();
+        let collateral;
+        let reserves;
+        {
+            let mut state = serve_state(Some(&dir), None).expect("open");
+            sandbox(&mut state, "vault", r#"{"action":"open"}"#);
+            sandbox(
+                &mut state,
+                "vault",
+                r#"{"action":"deposit","amount":"200000000000000000000"}"#,
+            );
+            sandbox(&mut state, "amm", &add);
+            // A failed action is journaled too; replay must reproduce it
+            // without changing the engines.
+            let refused = sandbox(&mut state, "vault", r#"{"action":"withdraw","amount":"1"}"#);
+            assert!(refused.contains("error"), "{refused}");
+            collateral = state.engine.vault(1).expect("vault").collateral;
+            let pool = state.amm.get(&pair).expect("pool").pool();
+            reserves = (pool.reserve_a, pool.reserve_b);
+            assert!(collateral > 0);
+            assert!(reserves.0 > 0 && reserves.1 > 0);
+        }
+        let state = serve_state(Some(&dir), None).expect("reopen");
+        assert_eq!(state.engine.vault(1).expect("vault").collateral, collateral);
+        let pool = state.amm.get(&pair).expect("replayed pool").pool();
+        assert_eq!((pool.reserve_a, pool.reserve_b), reserves);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_torn_journal_tail_is_dropped() {
+        use std::io::Write;
+
+        let dir = std::env::temp_dir().join(format!("drypt-journal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        {
+            let mut state = serve_state(Some(&dir), None).expect("open");
+            sandbox(&mut state, "vault", r#"{"action":"open"}"#);
+        }
+        let path = dir.join(JOURNAL_FILE);
+        let good = std::fs::read_to_string(&path).expect("read").len();
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .expect("open journal")
+            .write_all(b"{\"route\":\"vault\"")
+            .expect("torn write");
+        let state = serve_state(Some(&dir), None).expect("reopen");
+        assert!(state.engine.vault(1).is_some());
+        assert_eq!(std::fs::metadata(&path).expect("metadata").len() as usize, good);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn http_surface_serves_the_contract() {
+        let body = r#"{"method":"status"}"#;
+        let response = round_trip(&format!(
+            "POST /rpc HTTP/1.1\r\nHost: drypt\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        ));
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(response.contains("\"protocol\":\"drypt/0\""), "{response}");
+        assert!(
+            response.contains("Access-Control-Allow-Origin: *"),
+            "{response}"
+        );
+    }
+
+    #[test]
+    fn an_unterminated_head_is_capped_at_the_budget() {
+        // Exactly the head budget, no newline: the server must answer 431
+        // instead of buffering without bound.
+        let response = round_trip(&"X".repeat(MAX_HEAD));
+        assert!(
+            response.starts_with("HTTP/1.1 431 Request Header Fields Too Large"),
+            "{response}"
+        );
+
+        // The same budget spent on a header line after a valid request line.
+        let line = "GET /health HTTP/1.1\r\n";
+        let request = format!("{line}{}", "X".repeat(MAX_HEAD - line.len()));
+        let response = round_trip(&request);
+        assert!(
+            response.starts_with("HTTP/1.1 431 Request Header Fields Too Large"),
+            "{response}"
+        );
+    }
+
+    #[test]
+    fn http_surface_answers_health_and_unknown_routes() {
+        let health = round_trip("GET /health HTTP/1.1\r\nHost: drypt\r\n\r\n");
+        assert!(health.starts_with("HTTP/1.1 200 OK"), "{health}");
+        assert!(health.contains("drypt/0"), "{health}");
+        let missing = round_trip("GET /nope HTTP/1.1\r\nHost: drypt\r\n\r\n");
+        assert!(missing.starts_with("HTTP/1.1 404 Not Found"), "{missing}");
+    }
+
+    #[test]
+    fn bearer_tokens_gate_the_stateful_routes() {
+        let body = r#"{"method":"status"}"#;
+        let open = format!(
+            "POST /rpc HTTP/1.1\r\nHost: drypt\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let token = "s3cret";
+
+        let refused = round_trip_with(&open, Some(token));
+        assert!(
+            refused.starts_with("HTTP/1.1 401 Unauthorized"),
+            "{refused}"
+        );
+
+        let with_wrong = format!(
+            "POST /rpc HTTP/1.1\r\nHost: drypt\r\nAuthorization: Bearer nope\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let refused = round_trip_with(&with_wrong, Some(token));
+        assert!(
+            refused.starts_with("HTTP/1.1 401 Unauthorized"),
+            "{refused}"
+        );
+
+        let with_token = format!(
+            "POST /rpc HTTP/1.1\r\nHost: drypt\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let allowed = round_trip_with(&with_token, Some(token));
+        assert!(allowed.starts_with("HTTP/1.1 200 OK"), "{allowed}");
+        assert!(allowed.contains("\"protocol\":\"drypt/0\""), "{allowed}");
+
+        // Liveness stays open so a supervisor can probe without the secret.
+        let health = round_trip_with("GET /health HTTP/1.1\r\nHost: drypt\r\n\r\n", Some(token));
+        assert!(health.starts_with("HTTP/1.1 200 OK"), "{health}");
+
+        // A browser preflight must be told the authorization header is allowed.
+        let preflight = round_trip_with(
+            "OPTIONS /rpc HTTP/1.1\r\nHost: drypt\r\nOrigin: http://tauri.localhost\r\nAccess-Control-Request-Method: POST\r\nAccess-Control-Request-Headers: content-type, authorization\r\n\r\n",
+            Some(token),
+        );
+        assert!(
+            preflight.starts_with("HTTP/1.1 204 No Content"),
+            "{preflight}"
+        );
+        assert!(preflight.contains("authorization"), "{preflight}");
+    }
+
+    #[test]
+    fn vault_surface_runs_the_engine() {
+        let mut state = ServeState {
+            node: RpcNode::new(),
+            engine: StableEngine::new(Params::default()).expect("params"),
+            amm: Pools::new(),
+            price: WAD,
+            token: None,
+            journal: None,
+        };
+        let opened = handle_vault(&mut state, r#"{"action":"open"}"#);
+        assert!(opened.contains("opened vault 1"), "{opened}");
+        let deposited = handle_vault(
+            &mut state,
+            r#"{"action":"deposit","amount":"200000000000000000000"}"#,
+        );
+        assert!(
+            deposited.contains("deposited 200 collateral"),
+            "{deposited}"
+        );
+        let minted = handle_vault(
+            &mut state,
+            r#"{"action":"mint","amount":"100000000000000000000"}"#,
+        );
+        assert!(minted.contains("minted 100 DRIP"), "{minted}");
+        assert!(
+            minted.contains("\"ratio\":\"2000000000000000000\""),
+            "{minted}"
+        );
+        let refused = handle_vault(
+            &mut state,
+            r#"{"action":"mint","amount":"999000000000000000000"}"#,
+        );
+        assert!(refused.contains("undercollateralized"), "{refused}");
+
+        let staked = handle_vault(
+            &mut state,
+            r#"{"action":"stability","amount":"50000000000000000000"}"#,
+        );
+        assert!(staked.contains("pool holds 50 DRIP"), "{staked}");
+        assert!(
+            staked.contains(
+                "\"pool_share\":{\"collateral\":\"0\",\"stable\":\"50000000000000000000\"}"
+            ),
+            "{staked}"
+        );
+        let unstaked = handle_vault(
+            &mut state,
+            r#"{"action":"unstake","amount":"20000000000000000000"}"#,
+        );
+        assert!(unstaked.contains("withdrew 20 DRIP"), "{unstaked}");
+        let claimed = handle_vault(&mut state, r#"{"action":"claim"}"#);
+        assert!(claimed.contains("no collateral to claim"), "{claimed}");
+    }
+
+    #[test]
+    fn amm_surface_runs_the_pools() {
+        let mut state = ServeState {
+            node: RpcNode::new(),
+            engine: StableEngine::new(Params::default()).expect("params"),
+            amm: Pools::new(),
+            price: WAD,
+            token: None,
+            journal: None,
+        };
+        let native = hex::encode(NATIVE_ASSET);
+        let solr = hex::encode([1u8; 32]);
+        let other = hex::encode([2u8; 32]);
+        let body = |value: serde_json::Value| value.to_string();
+
+        let empty = handle_amm(&mut state, r#"{"action":"status"}"#);
+        assert!(empty.contains("\"pools\":[]"), "{empty}");
+
+        let added = handle_amm(
+            &mut state,
+            &body(serde_json::json!({
+                "action": "add", "asset_a": native, "asset_b": solr,
+                "amount_a": "100000000000000000000", "amount_b": "100000000000000000000",
+            })),
+        );
+        assert!(
+            added.contains("added 100 A + 100 B · 100 shares"),
+            "{added}"
+        );
+        assert!(
+            added.contains("\"price\":\"1000000000000000000\""),
+            "{added}"
+        );
+        assert!(added.contains(&format!("\"a\":\"{native}\"")), "{added}");
+
+        // The pair is canonical: naming the assets in the other order still
+        // quotes the same pool, and side "a" is the smaller id.
+        let quoted = handle_amm(
+            &mut state,
+            &body(serde_json::json!({
+                "action": "quote", "asset_a": solr, "asset_b": native,
+                "side": "a", "amount": "1000000000000000000",
+            })),
+        );
+        assert!(quoted.contains("\"quote\":{"), "{quoted}");
+        assert!(
+            quoted.contains("\"amount_in\":\"1000000000000000000\""),
+            "{quoted}"
+        );
+        assert!(quoted.contains("\"price_impact\":"), "{quoted}");
+        assert!(
+            quoted.contains("\"a\":\"100000000000000000000\""),
+            "a quote moved the reserves: {quoted}"
+        );
+
+        let swapped = handle_amm(
+            &mut state,
+            &body(serde_json::json!({
+                "action": "swap", "asset_a": native, "asset_b": solr,
+                "side": "a", "amount": "1000000000000000000", "tolerance_bps": 0,
+            })),
+        );
+        assert!(swapped.contains("swapped 1 A for"), "{swapped}");
+        assert!(swapped.contains("(fee 0.003)"), "{swapped}");
+
+        let refused = handle_amm(
+            &mut state,
+            &body(serde_json::json!({
+                "action": "swap", "asset_a": native, "asset_b": solr,
+                "side": "b", "amount": "1000000000000000000",
+                "min_out": "2000000000000000000",
+            })),
+        );
+        assert!(
+            refused.contains("below the caller's minimum"),
+            "{refused}"
+        );
+
+        let bad_tolerance = handle_amm(
+            &mut state,
+            &body(serde_json::json!({
+                "action": "swap", "asset_a": native, "asset_b": solr,
+                "side": "a", "amount": "1", "tolerance_bps": 10_001,
+            })),
+        );
+        assert!(bad_tolerance.contains("at most 10000"), "{bad_tolerance}");
+
+        // A second pair gets its own reserves.
+        let second = handle_amm(
+            &mut state,
+            &body(serde_json::json!({
+                "action": "add", "asset_a": native, "asset_b": other,
+                "amount_a": "5000000000000000000", "amount_b": "20000000000000000000",
+            })),
+        );
+        assert_eq!(second.matches("\"pair\":{").count(), 2, "{second}");
+
+        let removed = handle_amm(
+            &mut state,
+            &body(serde_json::json!({
+                "action": "remove", "asset_a": native, "asset_b": solr,
+                "shares": "50000000000000000000",
+            })),
+        );
+        assert!(removed.contains("removed shares for"), "{removed}");
+        assert!(
+            removed.contains("\"shares\":\"50000000000000000000\""),
+            "{removed}"
+        );
+
+        let missing = handle_amm(
+            &mut state,
+            &body(serde_json::json!({
+                "action": "add", "asset_a": native, "asset_b": solr, "amount_a": "1",
+            })),
+        );
+        assert!(missing.contains("amount_b is required"), "{missing}");
+
+        let same = handle_amm(
+            &mut state,
+            &body(serde_json::json!({
+                "action": "add", "asset_a": native, "asset_b": native,
+                "amount_a": "1", "amount_b": "1",
+            })),
+        );
+        assert!(same.contains("two different assets"), "{same}");
+
+        let unknown = handle_amm(
+            &mut state,
+            &body(serde_json::json!({
+                "action": "swap", "asset_a": hex::encode([9u8; 32]), "asset_b": solr,
+                "side": "a", "amount": "1",
+            })),
+        );
+        assert!(unknown.contains("no pool for this pair"), "{unknown}");
+
+        let reset = handle_amm(
+            &mut state,
+            &body(serde_json::json!({
+                "action": "reset", "asset_a": native, "asset_b": solr,
+            })),
+        );
+        assert!(reset.contains("pool reset"), "{reset}");
+        assert_eq!(
+            reset.matches("\"pair\":{").count(),
+            1,
+            "reset must be scoped to one pair: {reset}"
+        );
+
+        let clear = handle_amm(&mut state, r#"{"action":"reset"}"#);
+        assert!(clear.contains("all pools reset"), "{clear}");
+        assert!(clear.contains("\"pools\":[]"), "{clear}");
+    }
+
+    #[test]
+    fn asset_surface_registers_and_mints() {
+        let mut state = ServeState {
+            node: RpcNode::new(),
+            engine: StableEngine::new(Params::default()).expect("params"),
+            amm: Pools::new(),
+            price: WAD,
+            token: None,
+            journal: None,
+        };
+        let registered = handle_asset(
+            &mut state,
+            r#"{"action":"register","name":"Solar","symbol":"SOLR","decimals":6}"#,
+            false,
+        );
+        assert!(registered.contains("registered SOLR"), "{registered}");
+        assert!(registered.contains("\"symbol\":\"SOLR\""), "{registered}");
+
+        let view = kem_keypair(&[7u8; 64]);
+        let spend = kem_keypair(&[9u8; 64]);
+        let body = serde_json::json!({
+            "action": "mint",
+            "asset": "native",
+            "amount": "100",
+            "address": {
+                "view_pk": hex::encode(&view.public_key),
+                "spend_pk": hex::encode(&spend.public_key),
+            }
+        })
+        .to_string();
+        let minted = handle_asset(&mut state, &body, false);
+        assert!(minted.contains("\"amount\":\"100\""), "{minted}");
+        assert!(minted.contains("\"commitment\":\""), "{minted}");
+        assert!(minted.contains("\"minted\":\"100\""), "{minted}");
+        match state.node.handle(Request::Status) {
+            Response::Status(status) => assert_eq!(status.height, 1),
+            other => panic!("unexpected status {other:?}"),
+        }
+
+        // Replaying the journal restores the registry but never submits again.
+        let mut replayed = ServeState {
+            node: RpcNode::new(),
+            engine: StableEngine::new(Params::default()).expect("params"),
+            amm: Pools::new(),
+            price: WAD,
+            token: None,
+            journal: None,
+        };
+        let answer = handle_asset(&mut replayed, &body, true);
+        assert!(answer.contains("replayed mint"), "{answer}");
+        assert_eq!(
+            replayed.node.assets().get(&NATIVE_ASSET).expect("native").minted,
+            100
+        );
+        match replayed.node.handle(Request::Status) {
+            Response::Status(status) => assert_eq!(status.height, 0),
+            other => panic!("unexpected status {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_issued_asset_mints_by_signed_record_and_cannot_be_reset() {
+        let dir = std::env::temp_dir().join(format!("drypt-issued-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let seed = [3u8; 32];
+        let issuer = issuer_key(&dsa_verifying_key(&seed));
+        let mut state = serve_state(Some(&dir), None).expect("open");
+
+        let registered = handle_asset(
+            &mut state,
+            &serde_json::json!({
+                "action": "register",
+                "name": "Solar",
+                "symbol": "SOLR",
+                "decimals": 6,
+                "issuer": hex::encode(issuer),
+            })
+            .to_string(),
+            false,
+        );
+        assert!(registered.contains("registered SOLR"), "{registered}");
+        let id = state
+            .node
+            .assets()
+            .list()
+            .find(|asset| asset.descriptor.symbol == "SOLR")
+            .expect("registered")
+            .id;
+
+        let view = kem_keypair(&[7u8; 64]);
+        let spend = kem_keypair(&[9u8; 64]);
+        let mint_body = |seed: &str| {
+            serde_json::json!({
+                "action": "mint",
+                "asset": hex::encode(id),
+                "amount": "40",
+                "issuer_seed": seed,
+                "address": {
+                    "view_pk": hex::encode(&view.public_key),
+                    "spend_pk": hex::encode(&spend.public_key),
+                },
+            })
+            .to_string()
+        };
+
+        // A key that is not the registered issuer is refused, and nothing is sealed.
+        let wrong = handle_asset(&mut state, &mint_body(&hex::encode([9u8; 32])), false);
+        assert!(wrong.contains("not the key"), "{wrong}");
+        assert_eq!(state.node.assets().get(&id).expect("asset").minted, 0);
+
+        let minted = handle_asset(&mut state, &mint_body(&hex::encode(seed)), false);
+        assert!(minted.contains("\"minted\":\"40\""), "{minted}");
+        assert_eq!(state.node.assets().get(&id).expect("asset").minted, 40);
+
+        // The block log is the record: a reopen re-derives the total, and a
+        // reset cannot un-mint it.
+        let mut reopened = serve_state(Some(&dir), None).expect("reopen");
+        assert_eq!(reopened.node.assets().get(&id).expect("asset").minted, 40);
+        let reset = handle_asset(&mut reopened, r#"{"action":"reset"}"#, false);
+        assert!(reset.contains("reset"), "{reset}");
+        assert_eq!(reopened.node.assets().get(&id).expect("asset").minted, 40);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_mint_is_never_replayed() {
+        let dir = std::env::temp_dir().join(format!("drypt-mint-replay-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let view = kem_keypair(&[7u8; 64]);
+        let spend = kem_keypair(&[9u8; 64]);
+        let refused = serde_json::json!({
+            "action": "mint",
+            "asset": "native",
+            "amount": "100",
+            "address": { "view_pk": "not-hex", "spend_pk": hex::encode(&spend.public_key) },
+        })
+        .to_string();
+        let accepted = serde_json::json!({
+            "action": "mint",
+            "asset": "native",
+            "amount": "100",
+            "address": {
+                "view_pk": hex::encode(&view.public_key),
+                "spend_pk": hex::encode(&spend.public_key),
+            },
+        })
+        .to_string();
+
+        let state = serve_state(Some(&dir), None).expect("open");
+        let response = post(state, "/asset", &refused);
+        assert!(response.contains("\"error\":\"address.view_pk is not hex\""), "{response}");
+
+        // The refused mint sealed nothing, so a restart must not count it.
+        let state = serve_state(Some(&dir), None).expect("reopen");
+        assert_eq!(
+            state.node.assets().get(&NATIVE_ASSET).expect("native").minted,
+            0,
+            "a failed mint was resurrected by the replay"
+        );
+
+        let response = post(state, "/asset", &accepted);
+        assert!(response.contains("\"minted\":{"), "{response}");
+
+        let mut state = serve_state(Some(&dir), None).expect("reopen after a mint");
+        assert_eq!(state.node.assets().get(&NATIVE_ASSET).expect("native").minted, 100);
+        match state.node.handle(Request::Status) {
+            Response::Status(status) => assert_eq!(status.height, 1),
+            other => panic!("unexpected status {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

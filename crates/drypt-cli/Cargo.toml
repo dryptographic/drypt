@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 description = "The drypt command line: a narrated walkthrough of the protocol."
 
+[lib]
+name = "drypt_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "drypt"
 path = "src/main.rs"
