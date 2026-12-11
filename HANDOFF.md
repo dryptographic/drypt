@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 2/64 tasks open (both externally blocked) · updated 2026-12-11T21:18:36Z
+> dabba perpetual ledger — 2/64 tasks open · updated 2026-12-11T21:41:28.133Z
 
 ## Goal
 
@@ -404,9 +404,13 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo - the only open tasks are the two externally blocked ones (external audit: needs an outside auditor; push: no remote/credentials in this sandbox). Next reachable product work is the remaining open question in `docs/product-spec.md` (range proof binding the hidden note amount to a public mint amount).
+/daloop continue the HANDOFF.md ledger in this repo — 2/64 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-works…
 
 ## Log
+
+### 2026-12-11T21:41:28.133Z — loop session 22 (write)
+- closed by: done · tasks 62/64 done
+- Loop session 22: took client-side mint signing (the spec's next open question), fixed a real custody gap it exposed, and reconciled the ledger. Seven local commits, nothing pushed. - **Protocol / wasm
 
 ### 2026-12-11T21:18:36Z — loop session 22 (write)
 - closed by: done · tasks 62/64 done (2 externally blocked)
@@ -507,42 +511,4 @@ audit and a push (no remote in this sandbox).
 
 ### 2026-12-11T16:59:42.871Z — loop session 13 (write)
 - closed by: done · tasks 21/29 done
-- Shipped the asset-registry slice and the desktop-shell pass; all in-repo checks are green, while push and visual window verification are blocked by this sandbox. - **Protocol** — `Note.policy` is now 
-
-### 2026-12-11 - desktop + portal polish (concurrent session)
-
-- Fixed the three desktop blockers from the product brief:
-  - **No more white blank window**: `portal/src/main.ts` always renders after
-    boot (settings/wasm failures are contained), a screen that throws gets a
-    visible notice, `error` / `unhandledrejection` fall back to a boot-failure
-    surface, and `portal/index.html` keeps a dark static fallback until the
-    module runs.
-  - **Devtools**: the Tauri `devtools` feature, an `open_devtools` command, a
-    `>_` titlebar button, Cmd+Alt+I, and `DRYPT_DEVTOOLS=1` at launch.
-  - **Squared window**: `decorations: false` plus a custom titlebar
-    (`portal/src/titlebar.ts`) with a drag region and `window_minimize`,
-    `window_toggle_maximize`, `window_close`; the capability grants
-    `core:window:allow-start-dragging`. The portal's design roots are squared:
-    every border radius is 0, cards/buttons/tabs are flat, the Assets screen is
-    a dense registry table.
-- Verified: desktop 12 tests + clippy `-D warnings`; portal 30 tests,
-  typecheck and production build; `drypt-asset` 6, `drypt-cli` 13, changed
-  crates clippy clean. Headless Chrome rendered the Assets screen.
-- Not verified here: the live registry in the browser (Chrome's `fetch` never
-  resolves in this sandbox; the `/asset` handler was verified with curl) and
-  the Tauri window itself (`screencapture` is denied, no display).
-- Push is blocked in this sandbox: no remote is configured and the git
-  credential helper cannot read `gh`/SSH config. From a machine with
-  credentials:
-  `gh repo create <owner>/drypt --private --source=. --remote=origin --push`
-  (or `git remote add origin git@github.com:<owner>/drypt.git && git push -u origin main`).
-
-### 2026-12-11T16:57:00Z — loop session 15 (write)
-- audit package: re-grounded citations, re-pinned snapshot, gates green; external review still blocked on an outside auditor (af94466)
-- crypto: seeded mutation fuzzing for the note decoders (3e3dcc8)
-- verified: `shasum -a 256 -c` all OK, crypto 14 + 4 KATs + 2 fuzz, stable 23, workspace `cargo test --workspace` exit 0 (32 targets), workspace clippy `-D warnings` exit 0, portal typecheck green
-- asset audit: `docs/asset-representation-audit.md`; fixed journaling of read-only polls (`drypt-cli` 14 passed, clippy clean), filed A2/A3/A4
-
-### 2026-12-11T16:52:42.816Z — loop session 12 (write)
-- closed by: done · tasks 20/21 done
-- Trading desk shipped end to end — pools per asset pair, read-only quotes and slippage as a first-class bound (product spec roadmap 4) — committed as 6e4f7c7 and 572d2be on main, never pushed; all back
+- Shipped the asset-registry slice and the desktop-shell pass; all in-repo checks are green, while push and visual window verification are blocked by this sandbox. - **Protocol** — `Note.policy` is now
