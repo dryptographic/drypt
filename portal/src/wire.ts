@@ -34,6 +34,8 @@ export type BlockView = {
   nullifier_root: string;
   notes: string[];
   nullifiers: string[];
+  /** The canonical block encoding, so a node can relay what it indexed. */
+  encoded: string;
 };
 
 /** A block without its payload, for browsing the chain. */
@@ -167,6 +169,7 @@ const BLOCK_FIELDS = [
   "nullifier_root",
   "notes",
   "nullifiers",
+  "encoded",
 ] as const;
 
 export function decodeBlockView(value: unknown): BlockView {
@@ -180,6 +183,7 @@ export function decodeBlockView(value: unknown): BlockView {
     nullifier_root: text(block.nullifier_root, "block.nullifier_root"),
     notes: strings(block.notes, "block.notes"),
     nullifiers: strings(block.nullifiers, "block.nullifiers"),
+    encoded: text(block.encoded, "block.encoded"),
   };
 }
 

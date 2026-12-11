@@ -30,6 +30,7 @@ fn block_view(block: &Block) -> BlockView {
         nullifier_root: hex::encode(block.header.nullifier_root),
         notes: block.notes.iter().map(hex::encode).collect(),
         nullifiers: block.nullifiers.iter().map(hex::encode).collect(),
+        encoded: hex::encode(block.encode()),
     }
 }
 
@@ -388,6 +389,10 @@ mod tests {
                 assert_eq!(view.id.len(), 64);
                 assert_eq!(view.notes, vec![hex::encode(note)]);
                 assert_eq!(view.nullifiers, vec![hex::encode(nullifier)]);
+                // The encoded block relays: it decodes back to the same id.
+                let raw = hex::decode(&view.encoded).expect("encoded is hex");
+                let decoded = Block::decode(&raw).expect("encoded block decodes");
+                assert_eq!(hex::encode(decoded.header.id(&Blake3Hasher)), view.id);
             }
             other => panic!("expected block, got {other:?}"),
         }

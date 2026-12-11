@@ -86,6 +86,7 @@
     },
     "block_some": {
       "block": {
+        "encoded": "0102",
         "height": 2,
         "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "notes": [

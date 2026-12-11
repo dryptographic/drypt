@@ -86,6 +86,9 @@ pub struct NoteView {
 pub const MAX_BLOCK_WINDOW: u64 = 64;
 
 /// One block as seen by a client: its header fields plus what it introduced.
+///
+/// `encoded` is the canonical block encoding, so a node can relay a block it
+/// has indexed without reimplementing the ledger's codec.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlockView {
     pub height: u64,
@@ -95,6 +98,7 @@ pub struct BlockView {
     pub nullifier_root: String,
     pub notes: Vec<String>,
     pub nullifiers: Vec<String>,
+    pub encoded: String,
 }
 
 /// A block without its payload, for browsing the chain.
@@ -253,6 +257,7 @@ mod tests {
                 nullifier_root: "dd".into(),
                 notes: vec!["11".repeat(32)],
                 nullifiers: vec!["22".repeat(32)],
+                encoded: "0102".into(),
             })),
             Response::Blocks(BlockWindow {
                 from: 1,

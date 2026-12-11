@@ -71,6 +71,7 @@ fn render() -> String {
             nullifier_root: "dd".repeat(32),
             notes: vec!["11".repeat(32)],
             nullifiers: vec!["22".repeat(32)],
+            encoded: "0102".into(),
         })))
         .expect("response"),
         "blocks": serde_json::to_value(Response::Blocks(BlockWindow {
