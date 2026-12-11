@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 8/30 tasks open · updated 2026-12-11T17:20:00Z
+> dabba perpetual ledger — 8/30 tasks open · updated 2026-12-11T17:10:16.093Z
 
 ## Goal
 
@@ -209,9 +209,13 @@ the protocol underneath it.
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 8/30 tasks still open. The external audit package is current and re-pinned but the review is blocked on an outside auditor; next in-workspace focus: fix A2 from `docs/asset-representation-audit.md` (a restart can resurrect a failed mint in the `/asset` journal replay) or expose assets through `drypt-rpc` + the portal wire mirror. Read HANDOFF.md first, verify state, then finish the remaining tasks.
+/daloop continue the HANDOFF.md ledger in this repo — 8/30 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: needs an outside auditor engaged; the package is r…
 
 ## Log
+
+### 2026-12-11T17:10:16.093Z — loop session 13 (write)
+- closed by: done · tasks 22/30 done
+- Audit package repaired and re-pinned, seeded mutation fuzzing added, and the asset representation audited with one durability fix landed. The only task that cannot be closed in-workspace is the extern
 
 ### 2026-12-11T16:59:42.871Z — loop session 13 (write)
 - closed by: done · tasks 21/29 done
