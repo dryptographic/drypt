@@ -660,6 +660,21 @@ impl ServeState {
     }
 }
 
+/// Journals a sandbox request unless it is a read-only poll.
+///
+/// A `status` action changes nothing, so replaying it is pointless and
+/// journaling it would grow `sandbox.jsonl` on every screen refresh.
+fn record_if_mutating(state: &mut ServeState, route: &str, body: &str) -> Result<(), String> {
+    let read_only = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|request| request["action"].as_str().map(str::to_owned))
+        .is_some_and(|action| action == "status");
+    if read_only {
+        return Ok(());
+    }
+    state.record(route, body)
+}
+
 /// The token from an `Authorization: Bearer <token>` header.
 fn bearer(header: &str) -> Option<&str> {
     let (scheme, token) = header.split_once(' ')?;
@@ -1381,7 +1396,7 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
         ("POST", "/vault") => {
             let response = {
                 let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
-                match state.record("vault", &body) {
+                match record_if_mutating(&mut state, "vault", &body) {
                     Ok(()) => handle_vault(&mut state, &body),
                     Err(error) => vault_state(&state.engine, state.price, None, Some(error)),
                 }
@@ -1391,7 +1406,7 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
         ("POST", "/amm") => {
             let response = {
                 let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
-                match state.record("amm", &body) {
+                match record_if_mutating(&mut state, "amm", &body) {
                     Ok(()) => handle_amm(&mut state, &body),
                     Err(error) => amm_state(&state.amm, None, None, Some(error)),
                 }
@@ -1401,7 +1416,7 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
         ("POST", "/asset") => {
             let response = {
                 let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
-                match state.record("asset", &body) {
+                match record_if_mutating(&mut state, "asset", &body) {
                     Ok(()) => handle_asset(&mut state, &body, false),
                     Err(error) => asset_state(&state.assets, None, None, Some(error)),
                 }
@@ -1744,6 +1759,24 @@ mod tests {
         let reopened = RpcNode::open(&dir).expect("reopen");
         assert_eq!(reopened.ledger().header().height, 1);
         assert_eq!(reopened.ledger().note_count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_only_polls_are_not_journaled() {
+        let dir = std::env::temp_dir().join(format!("drypt-journal-readonly-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        {
+            let mut state = serve_state(Some(&dir), None).expect("open");
+            record_if_mutating(&mut state, "asset", r#"{"action":"status"}"#).expect("status");
+            record_if_mutating(&mut state, "vault", r#"{"action":"status"}"#).expect("status");
+            record_if_mutating(&mut state, "amm", r#"{"action":"status"}"#).expect("status");
+            record_if_mutating(&mut state, "asset", r#"{"action":"reset"}"#).expect("reset");
+        }
+        let journal = std::fs::read_to_string(dir.join(JOURNAL_FILE)).expect("journal");
+        assert_eq!(journal.lines().count(), 1, "{journal}");
+        assert!(journal.contains("reset"), "{journal}");
+        assert!(!journal.contains("status"), "{journal}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

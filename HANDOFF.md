@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 8/29 tasks open · updated 2026-12-11T16:59:42.871Z
+> dabba perpetual ledger — 8/30 tasks open · updated 2026-12-11T17:20:00Z
 
 ## Goal
 
@@ -35,7 +35,8 @@ the protocol underneath it.
 - [x] Verify: cargo tests + clippy, portal tests/typecheck/build, live headless-Chrome run
 - [x] Update HANDOFF.md ledger and commit in focused slices (6e4f7c7, 572d2be)
 - [~] Init git baseline + write docs/product-spec.md from locked decisions
-- [ ] Audit asset/value representation across note, ledger, rpc, wasm, portal
+- [x] Audit asset/value representation across note, ledger, rpc, wasm, portal (`docs/asset-representation-audit.md`: representation consistent; A1 journaling fix landed).
+- [ ] Fix A2 from the asset audit: a restart can resurrect a failed mint (`drypt-cli` replay applies the registry increment).
 - [ ] Implement fungible asset registry in the protocol crates
 - [ ] Expose assets through RPC, wasm and the portal wire mirror
 - [ ] Portal Assets surface + squared design system
@@ -60,6 +61,13 @@ the protocol underneath it.
   --workspace` exit 0 (32 targets, 0 failures), workspace clippy `-D warnings`
   exit 0. The external audit itself remains blocked on engaging an outside
   auditor, so the task is split: the package is done, the review is `[~]`.
+  Also audited asset/value representation end to end
+  (`docs/asset-representation-audit.md`): the 32-byte id, native zero id,
+  lowercase hex and u64 -> u128 widening agree on every surface; fixed A1
+  (read-only `status` polls were journaled on every screen refresh, now
+  `record_if_mutating` with a regression test), and filed A2 (replay can
+  resurrect a failed mint), A3 (no asset method in `drypt-rpc`) and A4 (the
+  Wallet screen hides a note's asset).
 - Session 14 (2026-12-11): the trading surface caught up with the product
   spec's roadmap item 4. `drypt-amm` now keeps one constant-product pool per
   canonical asset pair (`Pair`, `Pools`), previews swaps with a read-only
@@ -241,6 +249,7 @@ the protocol underneath it.
 - audit package: re-grounded citations, re-pinned snapshot, gates green; external review still blocked on an outside auditor (af94466)
 - crypto: seeded mutation fuzzing for the note decoders (3e3dcc8)
 - verified: `shasum -a 256 -c` all OK, crypto 14 + 4 KATs + 2 fuzz, stable 23, workspace `cargo test --workspace` exit 0 (32 targets), workspace clippy `-D warnings` exit 0, portal typecheck green
+- asset audit: `docs/asset-representation-audit.md`; fixed journaling of read-only polls (`drypt-cli` 14 passed, clippy clean), filed A2/A3/A4
 
 ### 2026-12-11T16:52:42.816Z — loop session 12 (write)
 - closed by: done · tasks 20/21 done
