@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 8/41 tasks open · updated 2026-12-11T18:38:02.241Z
+> dabba perpetual ledger — 2/43 tasks open (both externally blocked) · updated by loop 18
 
 ## Goal
 
@@ -47,15 +47,33 @@ the protocol underneath it.
 - [x] Indexer in the portal: `wire.ts` mirrors and strictly decodes the new variants; the Cloud screen is a chain browser (window, block detail, commitment and nullifier lookups); portal 30 tests, typecheck, build, and a live headless-Chrome run against a 3-block node.
 - [x] `BlockView.encoded`: a block view carries the canonical block encoding so a node relays what it indexed without reimplementing the ledger codec (node test decodes it back to the same id).
 - [x] Multi-node devnet: `drypt serve --peer http://host:port` (repeatable) follows a peer's chain - a dependency-free HTTP client, linear sync over the RPC contract, each block applied exactly as a submitted one, errors reported only when they change. Live 2-node check: follower tracked the sequencer 2 -> 3 blocks with the same tip and persisted them.
-- [~] drypt-rpc: block/blocks/nullifier request+response types, docs, round-trip tests
-- [ ] drypt-node: keep applied blocks, serve block/window/nullifier queries + tests
-- [ ] Regenerate the golden wire fixture
-- [ ] Portal: mirror the contract in wire.ts, add rpc calls, extend the Cloud screen
-- [ ] Verify: cargo tests, clippy, portal tests/typecheck/build, live browser check
-- [ ] HANDOFF.md: re-scope the two blocked tasks, check off the indexer tasks, journal
+- [x] drypt-rpc: block/blocks/nullifier request+response types, docs, round-trip tests (`drypt_rpc` 4 tests + `wire_fixture` 1 pass at HEAD).
+- [x] drypt-node: keep applied blocks, serve block/window/nullifier queries + tests (`drypt_node` 15 tests pass, including the reopen test that reads block 2 back from disk).
+- [x] Regenerate the golden wire fixture (`wire_fixture` renders it from the real types and passes; the portal mirror decodes it).
+- [x] Portal: mirror the contract in wire.ts, add rpc calls, extend the Cloud screen (portal 30 tests, typecheck and build green at HEAD).
+- [x] Verify: cargo tests, clippy, portal tests/typecheck/build, live browser check (loop 18 re-ran all of it at HEAD: 18 binaries / 204 tests 0 failures, workspace clippy `-D warnings` exit 0, portal 30 tests + typecheck + build; the live headless-Chrome run was loop 17's seeded 3-block node).
+- [x] HANDOFF.md: re-scope the two blocked tasks, check off the indexer tasks, journal (loop 18 reconciled this list; the two `[~]` tasks above remain externally blocked).
+- [x] Fuzz hardening (roadmap 6): seeded mutation fuzzing for the canonical block codec (`crates/drypt-ledger/tests/fuzz_block_codec.rs`), the node's JSON facade (`crates/drypt-node/tests/fuzz_handle_json.rs`) and the peer wire codec (`crates/drypt-consensus/tests/fuzz_wire.rs`) - 9 tests; decode never panics, accepted input is canonical (re-encoding reproduces it), hostile length prefixes fail without allocating, and a mutated block never advances the chain.
+- [x] HTTP head cap: `drypt serve` enforces its 16 KiB head budget while reading (`read_head_line`), so a client streaming an unterminated line can no longer grow memory past it; regression test sends exactly the budget and expects 431 (`crates/drypt-cli/src/main.rs`).
 
 ## State
 
+- Session 20 (2026-12-11, loop 18/25): reconciled the stale indexer
+  sub-checklist at HEAD (it was a duplicate of already-shipped work; all six
+  entries checked off with this session's gate output) and took roadmap 6's
+  fuzzing item. New seeded mutation fuzz suites: the canonical block codec
+  (`drypt-ledger`), the node's JSON facade (`drypt-node` - every answer must
+  decode as a contract response, a mutated block never advances the chain,
+  hostile nesting/size/escape/duplicate-key shapes are answered not fatal) and
+  the peer wire codec (`drypt-consensus` - oversized length prefixes are
+  rejected before allocating). Also closed a real DoS gap in `drypt serve`: the
+  16 KiB request-head budget is now enforced while reading
+  (`read_head_line`), so an unterminated line cannot grow memory without
+  bound; the regression test sends exactly the budget and expects 431.
+  Verified at the new HEAD: workspace 21 test binaries / 214 tests 0
+  failures, clippy `-D warnings` clean on every touched crate, portal 30
+  tests + typecheck + build, audit snapshot 12/12 OK. The two `[~]` tasks
+  remain externally blocked (auditor; remote/credentials).
 - Session 19 (2026-12-11, loop 17/25): the two open tasks were re-verified
   as honestly blocked (the external audit needs a human auditor; a push needs
   credentials that this sandbox does not have - `gh` config and `~/.ssh` are
@@ -287,9 +305,17 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 8/41 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-works…
+/daloop continue the HANDOFF.md ledger in this repo — 2/43 tasks open, both externally blocked (auditor; push credentials). Roadmap 6 hardening continues in-repo: fuzzing of the remaining decoders and reproducible builds are the next reachable items.
 
 ## Log
+
+### 2026-12-11 (loop session 18)
+- closed by: continue · tasks 41/43 done (2 externally blocked)
+- reconciled the stale indexer sub-checklist at HEAD: six entries checked off with this session's gate output (18 binaries / 204 tests, clippy -D warnings, portal 30 tests + typecheck + build, audit snapshot 12/12)
+- fuzz hardening (roadmap 6): seeded mutation fuzzing for the block codec (drypt-ledger), the node JSON facade (drypt-node) and the peer wire codec (drypt-consensus) - 9 tests; canonicality proven by re-encoding, hostile length prefixes rejected without allocating, mutated blocks never advance the chain
+- hardening fix: `drypt serve` now enforces its 16 KiB request-head budget while reading (`read_head_line`), closing an unbounded-buffer DoS on unterminated lines; regression test expects 431 at exactly the budget
+- verified at the new HEAD: workspace 21 test binaries / 214 tests 0 failures, clippy -D warnings clean on the touched crates, portal 30 tests + typecheck + build, audit snapshot 12/12 OK
+- remaining: external audit (needs an outside auditor) and a push (no remote/credentials in this sandbox) stay blocked; next reachable roadmap 6 items are fuzzing the remaining decoders and reproducible builds
 
 ### 2026-12-11T18:38:02.241Z — loop session 17 (write)
 - closed by: done · tasks 33/41 done
