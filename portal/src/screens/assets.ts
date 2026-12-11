@@ -8,6 +8,7 @@ import {
   type AssetState,
   type MintedNote,
 } from "../rpc";
+import { addNote, loadNotes, saveNotes } from "../notes.ts";
 import { addressOf, openedNote, randomCounter, randomHex, sealedOutput } from "../sealing.ts";
 import { el, message, problem, screenHead, spinner } from "../ui";
 import { issuerCommitment, loadWasmWallet, signMint, type WasmWallet } from "../wasm";
@@ -290,7 +291,7 @@ export function mountAssets(root: HTMLElement): () => void {
     const ticker = symbolOf(registry, state.minted.asset);
     track(state.minted, ticker);
     receipt.append(receiptView(state.minted, ticker, opened.amount));
-    mintFeedback.textContent = `Minted ${opened.amount} ${ticker} · opened and matched by your wallet`;
+    mintFeedback.textContent = `Minted ${opened.amount} ${ticker} · opened and matched by your wallet${custodyNote(state.minted)}`;
     mintFeedback.dataset.tone = "ok";
     phrase.value = "";
   }
@@ -354,7 +355,7 @@ export function mountAssets(root: HTMLElement): () => void {
     const ticker = symbolOf(registry, note.asset);
     track(note, ticker);
     receipt.append(receiptView(note, ticker, opened.amount));
-    mintFeedback.textContent = `Minted ${opened.amount} ${ticker} · signed in this page · block ${shortHex(blockId)}`;
+    mintFeedback.textContent = `Minted ${opened.amount} ${ticker} · signed in this page · block ${shortHex(blockId)}${custodyNote(note)}`;
     mintFeedback.dataset.tone = "ok";
     phrase.value = "";
     void load();
@@ -534,6 +535,25 @@ function receiptView(note: MintedNote, symbol: string, opened: string): HTMLElem
 
 function symbolOf(registry: Registry, id: string): string {
   return registry.find((entry) => entry.id === id)?.symbol ?? shortHex(id);
+}
+
+/**
+ * Hands a minted note to the wallet's custody store, so the Wallet screen can
+ * spend it. Returns a suffix for the feedback line: silence on success, a
+ * warning when the funds are on chain but this browser could not keep them.
+ */
+function custodyNote(note: MintedNote): string {
+  try {
+    saveNotes(
+      addNote(loadNotes(), {
+        commitment: note.commitment,
+        sealed: { envelope: note.envelope, payload: note.payload },
+      }),
+    );
+    return " · held by your wallet";
+  } catch {
+    return " · warning: custody write failed, copy the sealed note from the receipt now";
+  }
 }
 
 /** Opens a minted note with the wallet that sealed it and checks it is ours. */
