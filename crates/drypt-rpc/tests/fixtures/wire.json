@@ -11,6 +11,19 @@
     "assets": {
       "method": "assets"
     },
+    "block": {
+      "method": "block",
+      "params": {
+        "height": 2
+      }
+    },
+    "blocks": {
+      "method": "blocks",
+      "params": {
+        "count": 10,
+        "from": 1
+      }
+    },
     "draft": {
       "method": "draft",
       "params": {
@@ -26,6 +39,12 @@
       "method": "note",
       "params": {
         "commitment": "00ff"
+      }
+    },
+    "nullifier": {
+      "method": "nullifier",
+      "params": {
+        "nullifier": "2222222222222222222222222222222222222222222222222222222222222222"
       }
     },
     "status": {
@@ -62,6 +81,38 @@
         }
       ]
     },
+    "block_none": {
+      "block": null
+    },
+    "block_some": {
+      "block": {
+        "height": 2,
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "notes": [
+          "1111111111111111111111111111111111111111111111111111111111111111"
+        ],
+        "notes_root": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "nullifier_root": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "nullifiers": [
+          "2222222222222222222222222222222222222222222222222222222222222222"
+        ],
+        "prev": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    },
+    "blocks": {
+      "blocks": {
+        "blocks": [
+          {
+            "height": 1,
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "notes": 1,
+            "nullifiers": 0
+          }
+        ],
+        "from": 1,
+        "tip": 2
+      }
+    },
     "drafted": {
       "drafted": {
         "block": "0102",
@@ -81,6 +132,12 @@
       "note": {
         "commitment": "1111111111111111111111111111111111111111111111111111111111111111",
         "index": 3
+      }
+    },
+    "nullifier": {
+      "nullifier": {
+        "nullifier": "2222222222222222222222222222222222222222222222222222222222222222",
+        "spent": true
       }
     },
     "status": {

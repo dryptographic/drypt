@@ -12,13 +12,36 @@ use drypt_asset::{Asset, AssetId, Registry};
 use drypt_crypto::Blake3Hasher;
 use drypt_ledger::{Block, Ledger, LedgerError};
 use drypt_rpc::{
-    AssetView, NoteView, PROTOCOL_VERSION, Request, Response, RpcError, Status, decode_request,
-    encode_response,
+    AssetView, BlockHead, BlockView, BlockWindow, MAX_BLOCK_WINDOW, NoteView, NullifierView,
+    PROTOCOL_VERSION, Request, Response, RpcError, Status, decode_request, encode_response,
 };
 
 mod store;
 use store::BlockLog;
 pub use store::{BLOCKS_FILE, StoreError};
+
+/// One applied block as the contract's client view.
+fn block_view(block: &Block) -> BlockView {
+    BlockView {
+        height: block.header.height,
+        id: hex::encode(block.header.id(&Blake3Hasher)),
+        prev: hex::encode(block.header.prev),
+        notes_root: hex::encode(block.header.notes_root),
+        nullifier_root: hex::encode(block.header.nullifier_root),
+        notes: block.notes.iter().map(hex::encode).collect(),
+        nullifiers: block.nullifiers.iter().map(hex::encode).collect(),
+    }
+}
+
+/// One applied block without its payload.
+fn block_head(block: &Block) -> BlockHead {
+    BlockHead {
+        height: block.header.height,
+        id: hex::encode(block.header.id(&Blake3Hasher)),
+        notes: block.notes.len() as u64,
+        nullifiers: block.nullifiers.len() as u64,
+    }
+}
 
 /// One registry entry as the contract's client view.
 fn asset_view(asset: &Asset) -> AssetView {
@@ -50,6 +73,8 @@ pub struct Node {
     assets: Registry,
     /// The durable block log, when this node was opened on a data directory.
     store: Option<BlockLog>,
+    /// Every applied block in order: the chain a client can browse.
+    blocks: Vec<Block>,
 }
 
 impl Default for Node {
@@ -66,6 +91,7 @@ impl Node {
             commitments: BTreeMap::new(),
             assets: Registry::new(),
             store: None,
+            blocks: Vec::new(),
         }
     }
 
@@ -83,6 +109,7 @@ impl Node {
             commitments: BTreeMap::new(),
             assets: Registry::new(),
             store: Some(log),
+            blocks: Vec::new(),
         };
         for (index, block) in blocks.iter().enumerate() {
             if let Err(error) = node.apply(block) {
@@ -101,6 +128,7 @@ impl Node {
         let first = self.ledger.note_count();
         self.ledger.apply(block)?;
         self.index_notes(block, first);
+        self.blocks.push(block.clone());
         Ok(())
     }
 
@@ -134,6 +162,9 @@ impl Node {
         match request {
             Request::Status => Response::Status(self.status()),
             Request::Note { commitment } => self.note(&commitment),
+            Request::Block { height } => Response::Block(self.block(height)),
+            Request::Blocks { from, count } => Response::Blocks(self.blocks_window(from, count)),
+            Request::Nullifier { nullifier } => self.nullifier(&nullifier),
             Request::Assets => Response::Assets(self.assets.list().map(asset_view).collect()),
             Request::Asset { id } => self.asset(&id),
             Request::Draft { notes, nullifiers } => self.draft(&notes, &nullifiers),
@@ -185,6 +216,41 @@ impl Node {
             commitment: hex::encode(node),
             index,
         }))
+    }
+
+    /// One block by height. Height 0 is the empty genesis state - no block
+    /// exists there - and a height past the tip is `None`.
+    fn block(&self, height: u64) -> Option<BlockView> {
+        let index = usize::try_from(height.checked_sub(1)?).ok()?;
+        self.blocks.get(index).map(block_view)
+    }
+
+    /// A window of block summaries, oldest first, capped at the contract's
+    /// [`MAX_BLOCK_WINDOW`]. `from` is clamped to the first real height and
+    /// echoed back, so a client can page with `last height + 1`.
+    fn blocks_window(&self, from: u64, count: u64) -> BlockWindow {
+        let tip = self.ledger.header().height;
+        let from = from.max(1);
+        let blocks = self
+            .blocks
+            .iter()
+            .filter(|block| block.header.height >= from)
+            .take(count.min(MAX_BLOCK_WINDOW) as usize)
+            .map(block_head)
+            .collect();
+        BlockWindow { from, tip, blocks }
+    }
+
+    /// Whether a nullifier is spent. Answered by nullifier alone: no
+    /// commitment is ever linked to it.
+    fn nullifier(&self, raw: &str) -> Response {
+        match node(raw, "nullifier") {
+            Ok(nullifier) => Response::Nullifier(NullifierView {
+                nullifier: hex::encode(nullifier),
+                spent: self.ledger.is_spent(&nullifier),
+            }),
+            Err(error) => Response::Error(error),
+        }
     }
 
     /// Assembles the next block without applying it. The header is computed
@@ -243,6 +309,7 @@ impl Node {
         }
         self.ledger = ledger;
         self.index_notes(&block, first);
+        self.blocks.push(block);
         Response::Submitted { block_id }
     }
 }
@@ -298,6 +365,98 @@ mod tests {
                 assert_eq!(view.commitment, hex::encode(note));
             }
             other => panic!("expected note, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn blocks_are_browsable_and_nullifiers_are_tracked() {
+        let mut node = Node::new();
+        let note = [7u8; 32];
+        let nullifier = [8u8; 32];
+        let raw = match node.handle(Request::Draft {
+            notes: vec![hex::encode(note)],
+            nullifiers: vec![hex::encode(nullifier)],
+        }) {
+            Response::Drafted { block, .. } => block,
+            other => panic!("expected draft, got {other:?}"),
+        };
+        let _ = node.handle(Request::Submit { block: raw });
+
+        match node.handle(Request::Block { height: 1 }) {
+            Response::Block(Some(view)) => {
+                assert_eq!(view.height, 1);
+                assert_eq!(view.id.len(), 64);
+                assert_eq!(view.notes, vec![hex::encode(note)]);
+                assert_eq!(view.nullifiers, vec![hex::encode(nullifier)]);
+            }
+            other => panic!("expected block, got {other:?}"),
+        }
+        // Genesis has no block and the tip is the last height.
+        assert_eq!(
+            node.handle(Request::Block { height: 0 }),
+            Response::Block(None)
+        );
+        assert_eq!(
+            node.handle(Request::Block { height: 2 }),
+            Response::Block(None)
+        );
+
+        match node.handle(Request::Blocks {
+            from: 0,
+            count: 10,
+        }) {
+            Response::Blocks(window) => {
+                assert_eq!(window.from, 1, "from is clamped to the first height");
+                assert_eq!(window.tip, 1);
+                assert_eq!(window.blocks.len(), 1);
+                assert_eq!(window.blocks[0].height, 1);
+                assert_eq!(window.blocks[0].notes, 1);
+                assert_eq!(window.blocks[0].nullifiers, 1);
+            }
+            other => panic!("expected blocks, got {other:?}"),
+        }
+        assert_eq!(
+            node.handle(Request::Blocks {
+                from: 2,
+                count: 10,
+            }),
+            Response::Blocks(BlockWindow {
+                from: 2,
+                tip: 1,
+                blocks: Vec::new(),
+            })
+        );
+        match node.handle(Request::Blocks {
+            from: 1,
+            count: 0,
+        }) {
+            Response::Blocks(window) => assert!(window.blocks.is_empty()),
+            other => panic!("expected blocks, got {other:?}"),
+        }
+
+        match node.handle(Request::Nullifier {
+            nullifier: hex::encode(nullifier),
+        }) {
+            Response::Nullifier(view) => {
+                assert!(view.spent);
+                assert_eq!(view.nullifier, hex::encode(nullifier));
+            }
+            other => panic!("expected nullifier, got {other:?}"),
+        }
+        assert_eq!(
+            node.handle(Request::Nullifier {
+                nullifier: hex::encode([1u8; 32]),
+            }),
+            Response::Nullifier(NullifierView {
+                nullifier: hex::encode([1u8; 32]),
+                spent: false,
+            })
+        );
+        match node.handle(Request::Nullifier {
+            nullifier: "zz".into(),
+        }) {
+            Response::Error(err) => assert_eq!(err.code, RpcError::PARSE_ERROR),
+            other => panic!("expected parse error, got {other:?}"),
         }
     }
 
@@ -480,6 +639,14 @@ mod tests {
             }) {
                 Response::Note(Some(view)) => assert_eq!(view.index, 1),
                 other => panic!("expected note, got {other:?}"),
+            }
+            // The browsable chain is rebuilt from the log too.
+            match node.handle(Request::Block { height: 2 }) {
+                Response::Block(Some(view)) => {
+                    assert_eq!(view.height, 2);
+                    assert_eq!(view.notes, vec![hex::encode(note_b)]);
+                }
+                other => panic!("expected block, got {other:?}"),
             }
             // A reopened log keeps appending after its last block.
             let next = draft(node.ledger(), vec![[13u8; 32]], Vec::new());

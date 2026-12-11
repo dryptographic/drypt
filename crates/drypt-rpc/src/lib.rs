@@ -19,6 +19,15 @@ pub enum Request {
     Status,
     /// Look up one note commitment by hex encoding.
     Note { commitment: String },
+    /// One block by height, with the commitments and nullifiers it introduced.
+    /// Height 0 is the empty genesis state and has no block.
+    Block { height: u64 },
+    /// A window of block summaries, oldest first. The node caps `count` at
+    /// [`MAX_BLOCK_WINDOW`].
+    Blocks { from: u64, count: u64 },
+    /// Whether a nullifier has been spent. It is answered by nullifier alone:
+    /// the node never links it to the commitment that produced it.
+    Nullifier { nullifier: String },
     /// List every registered asset, ordered by id.
     Assets,
     /// Look up one registered asset by its 32-byte hex id.
@@ -40,6 +49,9 @@ pub enum Request {
 pub enum Response {
     Status(Status),
     Note(Option<NoteView>),
+    Block(Option<BlockView>),
+    Blocks(BlockWindow),
+    Nullifier(NullifierView),
     Assets(Vec<AssetView>),
     Asset(Option<AssetView>),
     Drafted { block: String, height: u64 },
@@ -68,6 +80,49 @@ pub struct Status {
 pub struct NoteView {
     pub commitment: String,
     pub index: u64,
+}
+
+/// The maximum number of block summaries one `blocks` window returns.
+pub const MAX_BLOCK_WINDOW: u64 = 64;
+
+/// One block as seen by a client: its header fields plus what it introduced.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockView {
+    pub height: u64,
+    pub id: String,
+    pub prev: String,
+    pub notes_root: String,
+    pub nullifier_root: String,
+    pub notes: Vec<String>,
+    pub nullifiers: Vec<String>,
+}
+
+/// A block without its payload, for browsing the chain.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockHead {
+    pub height: u64,
+    pub id: String,
+    pub notes: u64,
+    pub nullifiers: u64,
+}
+
+/// A window of the chain, oldest first.
+///
+/// `from` is the first height the window holds (at least 1) and `tip` is the
+/// node's height when it answered, so a client can page forward without
+/// guessing where the chain ends.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockWindow {
+    pub from: u64,
+    pub tip: u64,
+    pub blocks: Vec<BlockHead>,
+}
+
+/// One nullifier's spend status.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NullifierView {
+    pub nullifier: String,
+    pub spent: bool,
 }
 
 /// One registered asset as seen by a client.
@@ -147,6 +202,14 @@ mod tests {
             Request::Note {
                 commitment: "deadbeef".into(),
             },
+            Request::Block { height: 3 },
+            Request::Blocks {
+                from: 1,
+                count: 10,
+            },
+            Request::Nullifier {
+                nullifier: "00".repeat(32),
+            },
             Request::Assets,
             Request::Asset {
                 id: "00".repeat(32),
@@ -181,6 +244,30 @@ mod tests {
                 commitment: "11".into(),
                 index: 3,
             })),
+            Response::Block(None),
+            Response::Block(Some(BlockView {
+                height: 1,
+                id: "aa".into(),
+                prev: "bb".into(),
+                notes_root: "cc".into(),
+                nullifier_root: "dd".into(),
+                notes: vec!["11".repeat(32)],
+                nullifiers: vec!["22".repeat(32)],
+            })),
+            Response::Blocks(BlockWindow {
+                from: 1,
+                tip: 2,
+                blocks: vec![BlockHead {
+                    height: 1,
+                    id: "aa".into(),
+                    notes: 1,
+                    nullifiers: 0,
+                }],
+            }),
+            Response::Nullifier(NullifierView {
+                nullifier: "22".repeat(32),
+                spent: true,
+            }),
             Response::Assets(vec![AssetView {
                 id: "00".repeat(32),
                 name: "Drypt".into(),

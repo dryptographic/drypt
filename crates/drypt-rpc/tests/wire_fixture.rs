@@ -14,7 +14,10 @@
 use std::fs;
 use std::path::PathBuf;
 
-use drypt_rpc::{AssetView, NoteView, PROTOCOL_VERSION, Request, Response, RpcError, Status};
+use drypt_rpc::{
+    AssetView, BlockHead, BlockView, BlockWindow, NoteView, NullifierView, PROTOCOL_VERSION,
+    Request, Response, RpcError, Status,
+};
 use serde_json::json;
 
 fn fixture_path() -> PathBuf {
@@ -27,6 +30,12 @@ fn render() -> String {
     let requests = json!({
         "status": serde_json::to_value(Request::Status).expect("request"),
         "note": serde_json::to_value(Request::Note { commitment: "00ff".into() }).expect("request"),
+        "block": serde_json::to_value(Request::Block { height: 2 }).expect("request"),
+        "blocks": serde_json::to_value(Request::Blocks { from: 1, count: 10 }).expect("request"),
+        "nullifier": serde_json::to_value(Request::Nullifier {
+            nullifier: "22".repeat(32),
+        })
+        .expect("request"),
         "assets": serde_json::to_value(Request::Assets).expect("request"),
         "asset": serde_json::to_value(Request::Asset { id: "00".repeat(32) }).expect("request"),
         "draft": serde_json::to_value(Request::Draft {
@@ -52,6 +61,33 @@ fn render() -> String {
             commitment: "11".repeat(32),
             index: 3,
         })))
+        .expect("response"),
+        "block_none": serde_json::to_value(Response::Block(None)).expect("response"),
+        "block_some": serde_json::to_value(Response::Block(Some(BlockView {
+            height: 2,
+            id: "aa".repeat(32),
+            prev: "bb".repeat(32),
+            notes_root: "cc".repeat(32),
+            nullifier_root: "dd".repeat(32),
+            notes: vec!["11".repeat(32)],
+            nullifiers: vec!["22".repeat(32)],
+        })))
+        .expect("response"),
+        "blocks": serde_json::to_value(Response::Blocks(BlockWindow {
+            from: 1,
+            tip: 2,
+            blocks: vec![BlockHead {
+                height: 1,
+                id: "aa".repeat(32),
+                notes: 1,
+                nullifiers: 0,
+            }],
+        }))
+        .expect("response"),
+        "nullifier": serde_json::to_value(Response::Nullifier(NullifierView {
+            nullifier: "22".repeat(32),
+            spent: true,
+        }))
         .expect("response"),
         "assets": serde_json::to_value(Response::Assets(vec![AssetView {
             id: "00".repeat(32),
