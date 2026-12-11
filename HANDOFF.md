@@ -411,6 +411,7 @@ audit and a push (no remote in this sandbox).
 - client-side mint signing (the spec's open question): new wasm `sign_mint` builds the signed `Mint` record in the page; the Assets screen seals the mint note with `WasmWallet.seal_note` and calls `draft`/`submit` itself, so the issuer seed never reaches the node. The shared wasm-answer decoders moved to `portal/src/sealing.ts` (Wallet + Assets read one contract)
 - verified: `drypt-wasm` 9 tests + clippy `-D warnings` clean, the rebuilt wasm artifact signs a mint in `pnpm wasm:check`, portal 33 tests + typecheck + build, and a live headless-Chrome run: register SOLR (issued), mint 40 signed in the page, the wallet opened the receipt, and the node registry still reports 40 after a restart
 - the two `[~]` tasks re-confirmed externally blocked (auditor; remote/credentials)
+- final gate at the shipped tree: workspace 21 binaries / 229 tests 0 failures, portal 33 tests + typecheck + build, audit snapshot 11/11 OK
 
 ### 2026-12-11T20:53:59.183Z — loop session 21 (write)
 - closed by: done · tasks 53/63 done
