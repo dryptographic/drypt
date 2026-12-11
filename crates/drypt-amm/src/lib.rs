@@ -1,25 +1,82 @@
 //! Private constant-product exchange.
 //!
-//! The pool is ownerless accounting: shielded notes wrap deposits and
-//! withdrawals, so the pool itself never sees an identity. Liquidity
-//! providers hold shares; swaps charge a fee that stays with them and
-//! enforce a caller-supplied minimum output, so no swap can be sandwiched
-//! beyond what its owner accepted. Amounts are WAD integers and every
+//! The exchange is ownerless accounting: shielded notes wrap deposits and
+//! withdrawals, so the pools never see an identity. Liquidity providers hold
+//! shares; swaps charge a fee that stays with them and enforce a
+//! caller-supplied minimum output, so no swap can be sandwiched beyond what
+//! its owner accepted. Pools are keyed by a canonical asset pair, so `(A, B)`
+//! and `(B, A)` name the same reserves. Amounts are WAD integers and every
 //! product goes through exact 256-bit math.
 
 #![forbid(unsafe_code)]
 
+use std::collections::BTreeMap;
+
+use drypt_asset::AssetId;
 use drypt_stable::{WAD, full_mul, mul_div, mul_wad};
 use thiserror::Error;
 
 /// Fee charged on every swap, in WAD (0.3%).
 pub const SWAP_FEE: u128 = 3_000_000_000_000_000;
 
-/// One side of a swap.
+/// One side of a swap. `A` is the pair's first (smaller-id) asset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
     A,
     B,
+}
+
+/// A pool key: two distinct assets in canonical order, smaller id first.
+///
+/// Canonical ordering means a pair has exactly one reserve set no matter
+/// which asset the caller names first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Pair {
+    first: AssetId,
+    second: AssetId,
+}
+
+impl Pair {
+    /// The canonical pair of two distinct assets.
+    pub fn new(a: AssetId, b: AssetId) -> Result<Self, Error> {
+        if a == b {
+            return Err(Error::SameAsset);
+        }
+        Ok(if a < b {
+            Self { first: a, second: b }
+        } else {
+            Self { first: b, second: a }
+        })
+    }
+
+    pub fn first(&self) -> AssetId {
+        self.first
+    }
+
+    pub fn second(&self) -> AssetId {
+        self.second
+    }
+
+    /// Which side `asset` is, or `None` when it is not in this pair.
+    pub fn side(&self, asset: &AssetId) -> Option<Side> {
+        if *asset == self.first {
+            Some(Side::A)
+        } else if *asset == self.second {
+            Some(Side::B)
+        } else {
+            None
+        }
+    }
+}
+
+/// A read-only swap preview: what the pool would return right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Quote {
+    pub amount_in: u128,
+    pub amount_out: u128,
+    pub fee: u128,
+    /// Fraction of the spot price moved by this trade, in WAD (0..=WAD).
+    pub price_impact: u128,
 }
 
 /// Pool reserves and the outstanding LP shares.
@@ -68,6 +125,19 @@ pub enum Error {
     InsufficientShares,
     #[error("swap would drain one side")]
     InsufficientLiquidity,
+    #[error("a pool needs two different assets")]
+    SameAsset,
+    #[error("no pool for this pair")]
+    UnknownPair,
+}
+
+/// The smallest acceptable output for `amount` at `tolerance_bps` slippage,
+/// rounding down. `None` when the tolerance is above 100%.
+pub fn min_out(amount: u128, tolerance_bps: u16) -> Option<u128> {
+    if tolerance_bps > 10_000 {
+        return None;
+    }
+    mul_div(amount, u128::from(10_000 - tolerance_bps), 10_000)
 }
 
 /// Largest `r` with `r * r <= n`.
@@ -170,18 +240,23 @@ impl Amm {
         Ok(RemoveLiquidity { amount_a, amount_b })
     }
 
-    /// Swaps `amount_in` of `side`, requiring at least `min_out` back.
-    pub fn swap(&mut self, side: Side, amount_in: u128, min_out: u128) -> Result<Swap, Error> {
+    /// The reserves on the input and output side of a swap.
+    fn sides(&self, side: Side) -> (u128, u128) {
+        match side {
+            Side::A => (self.pool.reserve_a, self.pool.reserve_b),
+            Side::B => (self.pool.reserve_b, self.pool.reserve_a),
+        }
+    }
+
+    /// The constant-product fill shared by [`Amm::swap`] and [`Amm::quote`]:
+    /// `(amount_out, fee)` for `amount_in` against a reserve pair.
+    fn fill(reserve_in: u128, reserve_out: u128, amount_in: u128) -> Result<(u128, u128), Error> {
         if amount_in == 0 {
             return Err(Error::ZeroAmount);
         }
-        if self.pool.reserve_a == 0 || self.pool.reserve_b == 0 {
+        if reserve_in == 0 || reserve_out == 0 {
             return Err(Error::EmptyPool);
         }
-        let (reserve_in, reserve_out) = match side {
-            Side::A => (self.pool.reserve_a, self.pool.reserve_b),
-            Side::B => (self.pool.reserve_b, self.pool.reserve_a),
-        };
         let after_fee = mul_wad(amount_in, WAD - SWAP_FEE).ok_or(Error::Overflow)?;
         let fee = amount_in - after_fee;
         let denominator = reserve_in.checked_add(after_fee).ok_or(Error::Overflow)?;
@@ -189,6 +264,32 @@ impl Amm {
         if amount_out == 0 || amount_out >= reserve_out {
             return Err(Error::InsufficientLiquidity);
         }
+        Ok((amount_out, fee))
+    }
+
+    /// Previews a swap without touching the reserves.
+    pub fn quote(&self, side: Side, amount_in: u128) -> Result<Quote, Error> {
+        let (reserve_in, reserve_out) = self.sides(side);
+        let (amount_out, fee) = Self::fill(reserve_in, reserve_out, amount_in)?;
+        let spot = mul_div(reserve_out, WAD, reserve_in).ok_or(Error::Overflow)?;
+        let execution = mul_div(amount_out, WAD, amount_in).ok_or(Error::Overflow)?;
+        let price_impact = if spot == 0 {
+            WAD
+        } else {
+            WAD.saturating_sub(mul_div(execution, WAD, spot).ok_or(Error::Overflow)?)
+        };
+        Ok(Quote {
+            amount_in,
+            amount_out,
+            fee,
+            price_impact,
+        })
+    }
+
+    /// Swaps `amount_in` of `side`, requiring at least `min_out` back.
+    pub fn swap(&mut self, side: Side, amount_in: u128, min_out: u128) -> Result<Swap, Error> {
+        let (reserve_in, reserve_out) = self.sides(side);
+        let (amount_out, fee) = Self::fill(reserve_in, reserve_out, amount_in)?;
         if amount_out < min_out {
             return Err(Error::SlippageExceeded);
         }
@@ -207,6 +308,84 @@ impl Amm {
             amount_out,
             fee,
         })
+    }
+}
+
+/// Every pool on the exchange, keyed by canonical asset pair.
+#[derive(Clone, Debug, Default)]
+pub struct Pools {
+    pools: BTreeMap<Pair, Amm>,
+}
+
+impl Pools {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn get(&self, pair: &Pair) -> Option<&Amm> {
+        self.pools.get(pair)
+    }
+
+    /// Every pool in pair order.
+    pub fn list(&self) -> impl Iterator<Item = (&Pair, &Amm)> {
+        self.pools.iter()
+    }
+
+    pub fn len(&self) -> usize {
+        self.pools.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pools.is_empty()
+    }
+
+    /// Adds liquidity, opening the pool when it is the pair's first deposit.
+    pub fn add_liquidity(
+        &mut self,
+        pair: Pair,
+        amount_a: u128,
+        amount_b: u128,
+    ) -> Result<AddLiquidity, Error> {
+        self.pools
+            .entry(pair)
+            .or_default()
+            .add_liquidity(amount_a, amount_b)
+    }
+
+    pub fn remove_liquidity(&mut self, pair: &Pair, shares: u128) -> Result<RemoveLiquidity, Error> {
+        self.pools
+            .get_mut(pair)
+            .ok_or(Error::UnknownPair)?
+            .remove_liquidity(shares)
+    }
+
+    pub fn swap(
+        &mut self,
+        pair: &Pair,
+        side: Side,
+        amount_in: u128,
+        min_out: u128,
+    ) -> Result<Swap, Error> {
+        self.pools
+            .get_mut(pair)
+            .ok_or(Error::UnknownPair)?
+            .swap(side, amount_in, min_out)
+    }
+
+    pub fn quote(&self, pair: &Pair, side: Side, amount_in: u128) -> Result<Quote, Error> {
+        self.pools
+            .get(pair)
+            .ok_or(Error::UnknownPair)?
+            .quote(side, amount_in)
+    }
+
+    /// Drops one pool, returning whether it existed.
+    pub fn remove(&mut self, pair: &Pair) -> bool {
+        self.pools.remove(pair).is_some()
+    }
+
+    pub fn clear(&mut self) {
+        self.pools.clear();
     }
 }
 
@@ -292,5 +471,84 @@ mod tests {
         let mut amm = Amm::new();
         assert_eq!(amm.swap(Side::A, WAD, 0), Err(Error::EmptyPool));
         assert_eq!(amm.remove_liquidity(WAD), Err(Error::InsufficientShares));
+        assert_eq!(amm.quote(Side::A, WAD), Err(Error::EmptyPool));
+    }
+
+    fn pair() -> Pair {
+        Pair::new([1u8; 32], [2u8; 32]).expect("pair")
+    }
+
+    #[test]
+    fn pairs_are_canonical_and_reject_one_asset() {
+        let ab = Pair::new([1u8; 32], [2u8; 32]).expect("pair");
+        let ba = Pair::new([2u8; 32], [1u8; 32]).expect("pair");
+        assert_eq!(ab, ba);
+        assert_eq!(ab.first(), [1u8; 32]);
+        assert_eq!(ab.second(), [2u8; 32]);
+        assert_eq!(ab.side(&[1u8; 32]), Some(Side::A));
+        assert_eq!(ab.side(&[2u8; 32]), Some(Side::B));
+        assert_eq!(ab.side(&[3u8; 32]), None);
+        assert_eq!(Pair::new([7u8; 32], [7u8; 32]), Err(Error::SameAsset));
+    }
+
+    #[test]
+    fn quote_matches_the_swap_and_leaves_the_pool_untouched() {
+        let mut amm = Amm::new();
+        amm.add_liquidity(10 * WAD, 20 * WAD).unwrap();
+        let before = amm.pool();
+        let quote = amm.quote(Side::A, WAD).unwrap();
+        assert_eq!(amm.pool(), before);
+        assert_eq!(quote.amount_in, WAD);
+        assert!(quote.price_impact < WAD);
+        let receipt = amm.swap(Side::A, WAD, quote.amount_out).unwrap();
+        assert_eq!(receipt.amount_out, quote.amount_out);
+        assert_eq!(receipt.fee, quote.fee);
+    }
+
+    #[test]
+    fn price_impact_grows_with_size() {
+        let mut amm = Amm::new();
+        amm.add_liquidity(100 * WAD, 100 * WAD).unwrap();
+        let small = amm.quote(Side::A, WAD).unwrap();
+        let large = amm.quote(Side::A, 50 * WAD).unwrap();
+        assert!(small.price_impact < large.price_impact);
+        assert!(large.price_impact < WAD);
+    }
+
+    #[test]
+    fn min_out_rounds_down_and_rejects_over_100_percent() {
+        assert_eq!(min_out(WAD, 0), Some(WAD));
+        assert_eq!(min_out(WAD, 100), Some(WAD - WAD / 100));
+        assert_eq!(min_out(WAD, 10_000), Some(0));
+        assert_eq!(min_out(WAD, 10_001), None);
+    }
+
+    #[test]
+    fn pools_are_isolated_per_pair() {
+        let mut pools = Pools::new();
+        let ab = Pair::new([1u8; 32], [2u8; 32]).unwrap();
+        let ac = Pair::new([1u8; 32], [3u8; 32]).unwrap();
+        pools.add_liquidity(ab, 10 * WAD, 10 * WAD).unwrap();
+        pools.add_liquidity(ac, 5 * WAD, 20 * WAD).unwrap();
+        assert_eq!(pools.len(), 2);
+        assert_eq!(pools.get(&ab).expect("pool").pool().reserve_b, 10 * WAD);
+        assert_eq!(pools.get(&ac).expect("pool").pool().reserve_b, 20 * WAD);
+        assert_eq!(pools.quote(&ac, Side::A, WAD).unwrap().amount_in, WAD);
+    }
+
+    #[test]
+    fn unknown_pairs_are_rejected_and_reset_is_scoped() {
+        let mut pools = Pools::new();
+        let pair = pair();
+        assert_eq!(pools.remove_liquidity(&pair, WAD), Err(Error::UnknownPair));
+        assert_eq!(pools.swap(&pair, Side::A, WAD, 0), Err(Error::UnknownPair));
+        assert_eq!(pools.quote(&pair, Side::A, WAD), Err(Error::UnknownPair));
+        pools.add_liquidity(pair, 10 * WAD, 10 * WAD).unwrap();
+        assert!(pools.remove(&pair));
+        assert!(!pools.remove(&pair));
+        assert!(pools.is_empty());
+        pools.add_liquidity(pair, 10 * WAD, 10 * WAD).unwrap();
+        pools.clear();
+        assert!(pools.is_empty());
     }
 }

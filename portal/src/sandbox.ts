@@ -27,18 +27,42 @@ export type VaultAction =
   | { action: "reset" | "open" | "liquidate" | "status" | "claim"; price?: string }
   | { action: "deposit" | "mint" | "redeem" | "stability" | "unstake"; amount: string; price?: string };
 
-export type AmmState = {
+export type AmmPoolView = {
+  /** The canonical pair: `a` sorts before `b`, and side `a` is `pair.a`. */
+  pair: { a: string; b: string };
   pool: { a: string; b: string; shares: string };
   price: string | null;
+};
+
+export type AmmQuote = {
+  amount_in: string;
+  amount_out: string;
+  fee: string;
+  price_impact: string;
+};
+
+export type AmmState = {
+  pools: AmmPoolView[];
+  quote: AmmQuote | null;
   event: string | null;
   error: string | null;
 };
 
 export type AmmAction =
-  | { action: "status" | "reset" }
-  | { action: "add"; amount_a: string; amount_b: string }
-  | { action: "remove"; shares: string }
-  | { action: "swap"; side: "a" | "b"; amount: string; min_out: string };
+  | { action: "status" }
+  | { action: "reset"; asset_a?: string; asset_b?: string }
+  | { action: "add"; asset_a: string; asset_b: string; amount_a: string; amount_b: string }
+  | { action: "remove"; asset_a: string; asset_b: string; shares: string }
+  | { action: "quote"; asset_a: string; asset_b: string; side: "a" | "b"; amount: string }
+  | {
+      action: "swap";
+      asset_a: string;
+      asset_b: string;
+      side: "a" | "b";
+      amount: string;
+      min_out?: string;
+      tolerance_bps?: number;
+    };
 
 const VAULT_FIELDS = [
   "vault",
@@ -52,7 +76,9 @@ const VAULT_FIELDS = [
   "error",
 ] as const;
 
-const AMM_FIELDS = ["pool", "price", "event", "error"] as const;
+const AMM_FIELDS = ["pools", "quote", "event", "error"] as const;
+const AMM_POOL_FIELDS = ["pair", "pool", "price"] as const;
+const AMM_QUOTE_FIELDS = ["amount_in", "amount_out", "fee", "price_impact"] as const;
 
 export type AssetView = {
   id: string;
@@ -181,12 +207,36 @@ export function decodeAssetState(value: unknown): AssetState {
   };
 }
 
+function ammPool(value: unknown, path: string): AmmPoolView {
+  const entry = object(value, path);
+  exact(entry, path, AMM_POOL_FIELDS);
+  const pair = object(entry.pair, `${path}.pair`);
+  exact(pair, `${path}.pair`, ["a", "b"]);
+  return {
+    pair: { a: text(pair.a, `${path}.pair.a`), b: text(pair.b, `${path}.pair.b`) },
+    pool: reserves(entry.pool, `${path}.pool`),
+    price: nullable(entry.price, (raw) => wad(raw, `${path}.price`)),
+  };
+}
+
+function ammQuote(value: unknown, path: string): AmmQuote {
+  const entry = object(value, path);
+  exact(entry, path, AMM_QUOTE_FIELDS);
+  return {
+    amount_in: wad(entry.amount_in, `${path}.amount_in`),
+    amount_out: wad(entry.amount_out, `${path}.amount_out`),
+    fee: wad(entry.fee, `${path}.fee`),
+    price_impact: wad(entry.price_impact, `${path}.price_impact`),
+  };
+}
+
 export function decodeAmmState(value: unknown): AmmState {
   const state = object(value, "pool state");
   exact(state, "pool state", AMM_FIELDS);
+  if (!Array.isArray(state.pools)) malformed("pool state.pools", "an array");
   return {
-    pool: reserves(state.pool, "pool state.pool"),
-    price: nullable(state.price, (raw) => wad(raw, "pool state.price")),
+    pools: state.pools.map((pool, index) => ammPool(pool, `pool state.pools[${index}]`)),
+    quote: nullable(state.quote, (raw) => ammQuote(raw, "pool state.quote")),
     event: note(state.event, "pool state.event"),
     error: note(state.error, "pool state.error"),
   };

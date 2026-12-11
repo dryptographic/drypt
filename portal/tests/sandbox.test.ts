@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { decodeAmmState, decodeVaultState } from "../src/sandbox.ts";
+import { decodeAmmState, decodeAssetState, decodeVaultState } from "../src/sandbox.ts";
 
 const vaultState = {
   vault: { collateral: "200000000000000000000", debt: "100000000000000000000" },
@@ -26,8 +26,22 @@ const vaultState = {
 };
 
 const ammState = {
-  pool: { a: "101000000000000000000", b: "99012841965602938702", shares: "100000000000000000000" },
-  price: "980324000000000000",
+  pools: [
+    {
+      pair: {
+        a: "0000000000000000000000000000000000000000000000000000000000000000",
+        b: "0101010101010101010101010101010101010101010101010101010101010101",
+      },
+      pool: { a: "101000000000000000000", b: "99012841965602938702", shares: "100000000000000000000" },
+      price: "980324000000000000",
+    },
+  ],
+  quote: {
+    amount_in: "1000000000000000000",
+    amount_out: "980324000000000000",
+    fee: "3000000000000000",
+    price_impact: "9970000000000000",
+  },
   event: "swapped 1 A for 0.98 B (fee 0.003)",
   error: null,
 };
@@ -60,14 +74,19 @@ test("pool state decodes exactly the handler's shape", () => {
   assert.deepEqual(decodeAmmState(ammState), ammState);
 });
 
-test("pool state accepts an empty pool", () => {
-  const empty = {
-    pool: { a: "0", b: "0", shares: "0" },
-    price: null,
-    event: null,
-    error: null,
-  };
+test("pool state accepts an empty exchange", () => {
+  const empty = { pools: [], quote: null, event: null, error: null };
   assert.deepEqual(decodeAmmState(empty), empty);
+});
+
+test("pool state accepts a pool with no price and no quote", () => {
+  const fresh = {
+    ...ammState,
+    pools: [{ ...ammState.pools[0], pool: { a: "0", b: "0", shares: "0" }, price: null }],
+    quote: null,
+    event: null,
+  };
+  assert.deepEqual(decodeAmmState(fresh), fresh);
 });
 
 test("vault decoder rejects anything off-shape", () => {
@@ -91,14 +110,69 @@ test("vault decoder rejects anything off-shape", () => {
   }
 });
 
-test("pool decoder rejects anything off-shape", () => {
+const assetState = {
+  assets: [
+    { id: "00".repeat(32), name: "Drypt", symbol: "DRYPT", decimals: 0, minted: "0" },
+    { id: "ab".repeat(32), name: "Solar", symbol: "SOLR", decimals: 6, minted: "1000" },
+  ],
+  minted: {
+    asset: "ab".repeat(32),
+    amount: "100",
+    commitment: "cd".repeat(32),
+    envelope: { view_ct: "00", spend_ct: "11", counter: 7 },
+    payload: "22",
+  },
+  event: "minted 100 SOLR",
+  error: null,
+};
+
+test("asset state decodes exactly the handler's shape", () => {
+  assert.deepEqual(decodeAssetState(assetState), assetState);
+});
+
+test("asset state accepts a status answer with no mint", () => {
+  const empty = { assets: assetState.assets, minted: null, event: null, error: null };
+  assert.deepEqual(decodeAssetState(empty), empty);
+});
+
+test("asset decoder rejects anything off-shape", () => {
+  const note = assetState.minted;
   const cases: [string, unknown][] = [
     ["null", null],
     ["an empty object", {}],
-    ["a missing field", { ...ammState, price: undefined }],
+    ["a missing field", { ...assetState, minted: undefined }],
+    ["an extra field", { ...assetState, surprise: 1 }],
+    ["assets that are not an array", { ...assetState, assets: assetState.assets[0] }],
+    ["an asset without a symbol", { ...assetState, assets: [{ ...assetState.assets[0], symbol: undefined }] }],
+    ["an asset with an extra field", { ...assetState, assets: [{ ...assetState.assets[0], supply: "1" }] }],
+    ["fractional decimals", { ...assetState, assets: [{ ...assetState.assets[0], decimals: 1.5 }] }],
+    ["negative decimals", { ...assetState, assets: [{ ...assetState.assets[0], decimals: -1 }] }],
+    ["a minted amount that is not canonical", { ...assetState, minted: { ...note, amount: "01" } }],
+    ["a minted note with an extra field", { ...assetState, minted: { ...note, owner: "1" } }],
+    ["an envelope without a counter", { ...assetState, minted: { ...note, envelope: { view_ct: "00", spend_ct: "11" } } }],
+    ["a fractional counter", { ...assetState, minted: { ...note, envelope: { ...note.envelope, counter: 0.5 } } }],
+    ["an error that is not a string", { ...assetState, error: { message: "x" } }],
+  ];
+  for (const [name, value] of cases) {
+    assert.throws(() => decodeAssetState(value), Error, name);
+  }
+});
+
+test("pool decoder rejects anything off-shape", () => {
+  const pool = ammState.pools[0];
+  const cases: [string, unknown][] = [
+    ["null", null],
+    ["an empty object", {}],
+    ["a missing field", { ...ammState, quote: undefined }],
     ["an extra field", { ...ammState, surprise: 1 }],
-    ["a pool without shares", { ...ammState, pool: { a: "1", b: "1" } }],
-    ["a price that is not canonical", { ...ammState, price: "1e18" }],
+    ["pools that are not an array", { ...ammState, pools: pool }],
+    ["a pool without shares", { ...ammState, pools: [{ ...pool, pool: { a: "1", b: "1" } }] }],
+    ["a pool without a price field", { ...ammState, pools: [{ ...pool, price: undefined }] }],
+    ["a pool with an extra field", { ...ammState, pools: [{ ...pool, owner: "1" }] }],
+    ["a pair with one asset", { ...ammState, pools: [{ ...pool, pair: { a: "00" } }] }],
+    ["a price that is not canonical", { ...ammState, pools: [{ ...pool, price: "1e18" }] }],
+    ["a quote with an extra field", { ...ammState, quote: { ...ammState.quote, min_out: "1" } }],
+    ["a quote with a fractional amount", { ...ammState, quote: { ...ammState.quote, amount_out: "1.5" } }],
     ["an error that is not a string", { ...ammState, error: { message: "x" } }],
   ];
   for (const [name, value] of cases) {

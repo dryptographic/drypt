@@ -7,5 +7,6 @@ license.workspace = true
 description = "Private constant-product exchange for drypt"
 
 [dependencies]
+drypt-asset = { path = "../drypt-asset" }
 drypt-stable = { workspace = true }
 thiserror = { workspace = true }

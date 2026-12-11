@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use drypt_agent::{
     Agent, Capability, Keychain, MemoryKeychain, Outcome, ProviderConfig, Tool, redact,
 };
-use drypt_amm::{Amm, Side};
+use drypt_amm::{Amm, Pair, Pools, Quote, Side, min_out as amm_min_out};
 use drypt_asset::{AssetId, Descriptor, NATIVE_ASSET, Registry as AssetRegistry};
 use drypt_connectors::{Claim, Registry, challenge, thaypley};
 use drypt_consensus::{Beacon, beacon_commitment};
@@ -548,7 +548,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(10);
 struct ServeState {
     node: RpcNode,
     engine: StableEngine,
-    amm: Amm,
+    amm: Pools,
     assets: AssetRegistry,
     price: u128,
     /// Bearer token required on the stateful routes, when set.
@@ -818,100 +818,229 @@ fn handle_vault(state: &mut ServeState, body: &str) -> String {
     }
 }
 
-/// Renders the pool as the trade screen's JSON state.
-fn amm_state(amm: &Amm, event: Option<String>, error: Option<String>) -> String {
-    let pool = amm.pool();
-    // Price of one A in B, in WAD. An empty side has no price.
-    let price = (pool.reserve_a != 0)
-        .then(|| mul_div(pool.reserve_b, WAD, pool.reserve_a))
-        .flatten();
+/// Renders every pool as the trade screen's JSON state.
+fn amm_state(
+    pools: &Pools,
+    quote: Option<Quote>,
+    event: Option<String>,
+    error: Option<String>,
+) -> String {
+    let entries: Vec<serde_json::Value> = pools
+        .list()
+        .map(|(pair, amm)| {
+            let pool = amm.pool();
+            // Price of one A in B, in WAD. An empty side has no price.
+            let price = (pool.reserve_a != 0)
+                .then(|| mul_div(pool.reserve_b, WAD, pool.reserve_a))
+                .flatten();
+            serde_json::json!({
+                "pair": {
+                    "a": hex::encode(pair.first()),
+                    "b": hex::encode(pair.second()),
+                },
+                "pool": {
+                    "a": pool.reserve_a.to_string(),
+                    "b": pool.reserve_b.to_string(),
+                    "shares": pool.shares.to_string(),
+                },
+                "price": price.map(|price| price.to_string()),
+            })
+        })
+        .collect();
     serde_json::json!({
-        "pool": {
-            "a": pool.reserve_a.to_string(),
-            "b": pool.reserve_b.to_string(),
-            "shares": pool.shares.to_string(),
-        },
-        "price": price.map(|price| price.to_string()),
+        "pools": entries,
+        "quote": quote.map(|quote| serde_json::json!({
+            "amount_in": quote.amount_in.to_string(),
+            "amount_out": quote.amount_out.to_string(),
+            "fee": quote.fee.to_string(),
+            "price_impact": quote.price_impact.to_string(),
+        })),
         "event": event.filter(|event| !event.is_empty()),
         "error": error,
     })
     .to_string()
 }
 
+/// Reads a 32-byte asset id from a hex field.
+fn asset_field(request: &serde_json::Value, name: &str) -> Result<AssetId, String> {
+    let raw = request[name]
+        .as_str()
+        .ok_or_else(|| format!("{name} is required"))?;
+    let bytes = hex::decode(raw).map_err(|_| format!("{name} is not hex"))?;
+    AssetId::try_from(bytes.as_slice()).map_err(|_| format!("{name} must be 32 bytes"))
+}
+
+/// Reads the canonical pool pair from `asset_a`/`asset_b`.
+fn pair_field(request: &serde_json::Value) -> Result<Pair, String> {
+    let a = asset_field(request, "asset_a")?;
+    let b = asset_field(request, "asset_b")?;
+    Pair::new(a, b).map_err(|error| error.to_string())
+}
+
+fn side_field(request: &serde_json::Value) -> Result<Side, String> {
+    match request["side"].as_str().unwrap_or("a") {
+        "a" => Ok(Side::A),
+        "b" => Ok(Side::B),
+        other => Err(format!("unknown side {other:?}")),
+    }
+}
+
+/// The swap's minimum output: the explicit bound, raised by the pool's quote
+/// when a `tolerance_bps` slippage budget is given.
+fn swap_min_out(
+    pools: &Pools,
+    pair: &Pair,
+    side: Side,
+    amount: u128,
+    request: &serde_json::Value,
+) -> Result<u128, String> {
+    let explicit = field(request, "min_out").unwrap_or(0);
+    let Some(raw) = request["tolerance_bps"].as_u64() else {
+        return Ok(explicit);
+    };
+    let tolerance = u16::try_from(raw).map_err(|_| "tolerance_bps must be at most 10000")?;
+    if tolerance > 10_000 {
+        return Err("tolerance_bps must be at most 10000".into());
+    }
+    let quote = pools
+        .quote(pair, side, amount)
+        .map_err(|error| error.to_string())?;
+    let bound = amm_min_out(quote.amount_out, tolerance)
+        .ok_or("tolerance_bps must be at most 10000")?;
+    Ok(explicit.max(bound))
+}
+
 /// Applies one pool action and returns the full state plus the outcome.
 fn handle_amm(state: &mut ServeState, body: &str) -> String {
     let request: serde_json::Value = match serde_json::from_str(body) {
         Ok(request) => request,
-        Err(error) => return amm_state(&state.amm, None, Some(error.to_string())),
+        Err(error) => return amm_state(&state.amm, None, None, Some(error.to_string())),
     };
     let amount = field(&request, "amount");
-    let min_out = field(&request, "min_out").unwrap_or(0);
-    let outcome: Result<String, String> = match request["action"].as_str().unwrap_or_default() {
-        "status" => Ok(String::new()),
-        "reset" => {
-            state.amm = Amm::new();
-            Ok("pool reset".into())
-        }
-        "add" => match (field(&request, "amount_a"), field(&request, "amount_b")) {
-            (Some(a), Some(b)) => state
-                .amm
-                .add_liquidity(a, b)
-                .map(|receipt| {
+    let outcome: Result<(String, Option<Quote>), String> =
+        match request["action"].as_str().unwrap_or_default() {
+            "status" => Ok((String::new(), None)),
+            "reset" => reset_pools(&mut state.amm, &request),
+            "quote" => quote_pool(&state.amm, &request, amount),
+            "add" => add_liquidity(&mut state.amm, &request),
+            "remove" => remove_liquidity(&mut state.amm, &request),
+            "swap" => swap_pool(&mut state.amm, &request, amount),
+            other => Err(format!("unknown action {other:?}")),
+        };
+    match outcome {
+        Ok((event, quote)) => amm_state(&state.amm, quote, Some(event), None),
+        Err(error) => amm_state(&state.amm, None, None, Some(error)),
+    }
+}
+
+/// Drops one pool, or every pool when no pair is named.
+fn reset_pools(
+    pools: &mut Pools,
+    request: &serde_json::Value,
+) -> Result<(String, Option<Quote>), String> {
+    if request["asset_a"].is_null() && request["asset_b"].is_null() {
+        pools.clear();
+        return Ok(("all pools reset".to_owned(), None));
+    }
+    let pair = pair_field(request)?;
+    Ok((
+        if pools.remove(&pair) {
+            "pool reset".to_owned()
+        } else {
+            "no pool for this pair".to_owned()
+        },
+        None,
+    ))
+}
+
+/// Previews a swap in one pool without moving it.
+fn quote_pool(
+    pools: &Pools,
+    request: &serde_json::Value,
+    amount: Option<u128>,
+) -> Result<(String, Option<Quote>), String> {
+    let pair = pair_field(request)?;
+    let side = side_field(request)?;
+    let amount = required(amount)?;
+    let quote = pools
+        .quote(&pair, side, amount)
+        .map_err(|error| error.to_string())?;
+    Ok((String::new(), Some(quote)))
+}
+
+/// Adds liquidity, opening the pair's pool on its first deposit.
+fn add_liquidity(
+    pools: &mut Pools,
+    request: &serde_json::Value,
+) -> Result<(String, Option<Quote>), String> {
+    let pair = pair_field(request)?;
+    match (field(request, "amount_a"), field(request, "amount_b")) {
+        (Some(a), Some(b)) => pools
+            .add_liquidity(pair, a, b)
+            .map(|receipt| {
+                (
                     format!(
                         "added {} A + {} B · {} shares",
                         wad(receipt.amount_a),
                         wad(receipt.amount_b),
                         wad(receipt.shares_minted)
-                    )
-                })
-                .map_err(|error| error.to_string()),
-            (None, _) => Err("amount_a is required".into()),
-            (_, None) => Err("amount_b is required".into()),
-        },
-        "remove" => match field(&request, "shares") {
-            Some(shares) => state
-                .amm
-                .remove_liquidity(shares)
-                .map(|receipt| {
-                    format!(
-                        "removed shares for {} A + {} B",
-                        wad(receipt.amount_a),
-                        wad(receipt.amount_b)
-                    )
-                })
-                .map_err(|error| error.to_string()),
-            None => Err("shares is required".into()),
-        },
-        "swap" => {
-            let side = match request["side"].as_str().unwrap_or("a") {
-                "a" => Side::A,
-                "b" => Side::B,
-                other => {
-                    return amm_state(&state.amm, None, Some(format!("unknown side {other:?}")));
-                }
-            };
-            let (input, output) = if side == Side::A { ("A", "B") } else { ("B", "A") };
-            required(amount).and_then(|amount| {
-                state
-                    .amm
-                    .swap(side, amount, min_out)
-                    .map(|swap| {
-                        format!(
-                            "swapped {} {input} for {} {output} (fee {})",
-                            wad(swap.amount_in),
-                            wad(swap.amount_out),
-                            wad(swap.fee)
-                        )
-                    })
-                    .map_err(|error| error.to_string())
+                    ),
+                    None,
+                )
             })
-        }
-        other => Err(format!("unknown action {other:?}")),
-    };
-    match outcome {
-        Ok(event) => amm_state(&state.amm, Some(event), None),
-        Err(error) => amm_state(&state.amm, None, Some(error)),
+            .map_err(|error| error.to_string()),
+        (None, _) => Err("amount_a is required".into()),
+        (_, None) => Err("amount_b is required".into()),
     }
+}
+
+/// Burns pool shares for a proportional slice of both reserves.
+fn remove_liquidity(
+    pools: &mut Pools,
+    request: &serde_json::Value,
+) -> Result<(String, Option<Quote>), String> {
+    let pair = pair_field(request)?;
+    let shares = field(request, "shares").ok_or("shares is required")?;
+    pools
+        .remove_liquidity(&pair, shares)
+        .map(|receipt| {
+            (
+                format!(
+                    "removed shares for {} A + {} B",
+                    wad(receipt.amount_a),
+                    wad(receipt.amount_b)
+                ),
+                None,
+            )
+        })
+        .map_err(|error| error.to_string())
+}
+
+/// Swaps in one pool, enforcing the explicit bound or a slippage budget.
+fn swap_pool(
+    pools: &mut Pools,
+    request: &serde_json::Value,
+    amount: Option<u128>,
+) -> Result<(String, Option<Quote>), String> {
+    let pair = pair_field(request)?;
+    let side = side_field(request)?;
+    let amount = required(amount)?;
+    let min_out = swap_min_out(pools, &pair, side, amount, request)?;
+    let (input, output) = if side == Side::A { ("A", "B") } else { ("B", "A") };
+    pools
+        .swap(&pair, side, amount, min_out)
+        .map(|swap| {
+            (
+                format!(
+                    "swapped {} {input} for {} {output} (fee {})",
+                    wad(swap.amount_in),
+                    wad(swap.amount_out),
+                    wad(swap.fee)
+                ),
+                None,
+            )
+        })
+        .map_err(|error| error.to_string())
 }
 
 /// Renders the asset registry as the Assets screen's JSON state.
@@ -1131,7 +1260,7 @@ fn serve_state(data_dir: Option<&Path>, token: Option<String>) -> Result<ServeSt
     let mut state = ServeState {
         node,
         engine,
-        amm: Amm::new(),
+        amm: Pools::new(),
         assets: AssetRegistry::new(),
         price: WAD,
         token,
@@ -1264,7 +1393,7 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
                 let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
                 match state.record("amm", &body) {
                     Ok(()) => handle_amm(&mut state, &body),
-                    Err(error) => amm_state(&state.amm, None, Some(error)),
+                    Err(error) => amm_state(&state.amm, None, None, Some(error)),
                 }
             };
             respond(reader.get_mut(), "200 OK", "application/json", &response)
@@ -1536,7 +1665,7 @@ mod tests {
             ServeState {
                 node: RpcNode::new(),
                 engine: StableEngine::new(Params::default()).expect("params"),
-                amm: Amm::new(),
+                amm: Pools::new(),
                 assets: AssetRegistry::new(),
                 price: WAD,
                 token: token.map(str::to_owned),
@@ -1590,7 +1719,7 @@ mod tests {
         let state = ServeState {
             node: RpcNode::open(&dir).expect("open"),
             engine: StableEngine::new(Params::default()).expect("params"),
-            amm: Amm::new(),
+            amm: Pools::new(),
             assets: AssetRegistry::new(),
             price: WAD,
             token: None,
@@ -1631,6 +1760,15 @@ mod tests {
     fn sandbox_actions_survive_a_reopen() {
         let dir = std::env::temp_dir().join(format!("drypt-sandbox-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        let pair = Pair::new(NATIVE_ASSET, [1u8; 32]).expect("pair");
+        let add = serde_json::json!({
+            "action": "add",
+            "asset_a": hex::encode(NATIVE_ASSET),
+            "asset_b": hex::encode([1u8; 32]),
+            "amount_a": "1000000000000000000",
+            "amount_b": "2000000000000000000",
+        })
+        .to_string();
         let collateral;
         let reserves;
         {
@@ -1641,26 +1779,21 @@ mod tests {
                 "vault",
                 r#"{"action":"deposit","amount":"200000000000000000000"}"#,
             );
-            sandbox(
-                &mut state,
-                "amm",
-                r#"{"action":"add","amount_a":"1000000000000000000","amount_b":"2000000000000000000"}"#,
-            );
+            sandbox(&mut state, "amm", &add);
             // A failed action is journaled too; replay must reproduce it
             // without changing the engines.
             let refused = sandbox(&mut state, "vault", r#"{"action":"withdraw","amount":"1"}"#);
             assert!(refused.contains("error"), "{refused}");
             collateral = state.engine.vault(1).expect("vault").collateral;
-            reserves = (state.amm.pool().reserve_a, state.amm.pool().reserve_b);
+            let pool = state.amm.get(&pair).expect("pool").pool();
+            reserves = (pool.reserve_a, pool.reserve_b);
             assert!(collateral > 0);
             assert!(reserves.0 > 0 && reserves.1 > 0);
         }
         let state = serve_state(Some(&dir), None).expect("reopen");
         assert_eq!(state.engine.vault(1).expect("vault").collateral, collateral);
-        assert_eq!(
-            (state.amm.pool().reserve_a, state.amm.pool().reserve_b),
-            reserves
-        );
+        let pool = state.amm.get(&pair).expect("replayed pool").pool();
+        assert_eq!((pool.reserve_a, pool.reserve_b), reserves);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1766,7 +1899,7 @@ mod tests {
         let mut state = ServeState {
             node: RpcNode::new(),
             engine: StableEngine::new(Params::default()).expect("params"),
-            amm: Amm::new(),
+            amm: Pools::new(),
             assets: AssetRegistry::new(),
             price: WAD,
             token: None,
@@ -1818,22 +1951,30 @@ mod tests {
     }
 
     #[test]
-    fn amm_surface_runs_the_pool() {
+    fn amm_surface_runs_the_pools() {
         let mut state = ServeState {
             node: RpcNode::new(),
             engine: StableEngine::new(Params::default()).expect("params"),
-            amm: Amm::new(),
+            amm: Pools::new(),
             assets: AssetRegistry::new(),
             price: WAD,
             token: None,
             journal: None,
         };
+        let native = hex::encode(NATIVE_ASSET);
+        let solr = hex::encode([1u8; 32]);
+        let other = hex::encode([2u8; 32]);
+        let body = |value: serde_json::Value| value.to_string();
+
         let empty = handle_amm(&mut state, r#"{"action":"status"}"#);
-        assert!(empty.contains("\"price\":null"), "{empty}");
+        assert!(empty.contains("\"pools\":[]"), "{empty}");
 
         let added = handle_amm(
             &mut state,
-            r#"{"action":"add","amount_a":"100000000000000000000","amount_b":"100000000000000000000"}"#,
+            &body(serde_json::json!({
+                "action": "add", "asset_a": native, "asset_b": solr,
+                "amount_a": "100000000000000000000", "amount_b": "100000000000000000000",
+            })),
         );
         assert!(
             added.contains("added 100 A + 100 B · 100 shares"),
@@ -1843,36 +1984,125 @@ mod tests {
             added.contains("\"price\":\"1000000000000000000\""),
             "{added}"
         );
+        assert!(added.contains(&format!("\"a\":\"{native}\"")), "{added}");
+
+        // The pair is canonical: naming the assets in the other order still
+        // quotes the same pool, and side "a" is the smaller id.
+        let quoted = handle_amm(
+            &mut state,
+            &body(serde_json::json!({
+                "action": "quote", "asset_a": solr, "asset_b": native,
+                "side": "a", "amount": "1000000000000000000",
+            })),
+        );
+        assert!(quoted.contains("\"quote\":{"), "{quoted}");
+        assert!(
+            quoted.contains("\"amount_in\":\"1000000000000000000\""),
+            "{quoted}"
+        );
+        assert!(quoted.contains("\"price_impact\":"), "{quoted}");
+        assert!(
+            quoted.contains("\"a\":\"100000000000000000000\""),
+            "a quote moved the reserves: {quoted}"
+        );
 
         let swapped = handle_amm(
             &mut state,
-            r#"{"action":"swap","side":"a","amount":"1000000000000000000","min_out":"0"}"#,
+            &body(serde_json::json!({
+                "action": "swap", "asset_a": native, "asset_b": solr,
+                "side": "a", "amount": "1000000000000000000", "tolerance_bps": 0,
+            })),
         );
         assert!(swapped.contains("swapped 1 A for"), "{swapped}");
         assert!(swapped.contains("(fee 0.003)"), "{swapped}");
 
         let refused = handle_amm(
             &mut state,
-            r#"{"action":"swap","side":"b","amount":"1000000000000000000","min_out":"2000000000000000000"}"#,
+            &body(serde_json::json!({
+                "action": "swap", "asset_a": native, "asset_b": solr,
+                "side": "b", "amount": "1000000000000000000",
+                "min_out": "2000000000000000000",
+            })),
         );
         assert!(
             refused.contains("below the caller's minimum"),
             "{refused}"
         );
 
+        let bad_tolerance = handle_amm(
+            &mut state,
+            &body(serde_json::json!({
+                "action": "swap", "asset_a": native, "asset_b": solr,
+                "side": "a", "amount": "1", "tolerance_bps": 10_001,
+            })),
+        );
+        assert!(bad_tolerance.contains("at most 10000"), "{bad_tolerance}");
+
+        // A second pair gets its own reserves.
+        let second = handle_amm(
+            &mut state,
+            &body(serde_json::json!({
+                "action": "add", "asset_a": native, "asset_b": other,
+                "amount_a": "5000000000000000000", "amount_b": "20000000000000000000",
+            })),
+        );
+        assert_eq!(second.matches("\"pair\":{").count(), 2, "{second}");
+
         let removed = handle_amm(
             &mut state,
-            r#"{"action":"remove","shares":"50000000000000000000"}"#,
+            &body(serde_json::json!({
+                "action": "remove", "asset_a": native, "asset_b": solr,
+                "shares": "50000000000000000000",
+            })),
         );
         assert!(removed.contains("removed shares for"), "{removed}");
-        assert!(removed.contains("\"shares\":\"50000000000000000000\""), "{removed}");
+        assert!(
+            removed.contains("\"shares\":\"50000000000000000000\""),
+            "{removed}"
+        );
 
-        let missing = handle_amm(&mut state, r#"{"action":"add","amount_a":"1"}"#);
+        let missing = handle_amm(
+            &mut state,
+            &body(serde_json::json!({
+                "action": "add", "asset_a": native, "asset_b": solr, "amount_a": "1",
+            })),
+        );
         assert!(missing.contains("amount_b is required"), "{missing}");
 
-        let reset = handle_amm(&mut state, r#"{"action":"reset"}"#);
+        let same = handle_amm(
+            &mut state,
+            &body(serde_json::json!({
+                "action": "add", "asset_a": native, "asset_b": native,
+                "amount_a": "1", "amount_b": "1",
+            })),
+        );
+        assert!(same.contains("two different assets"), "{same}");
+
+        let unknown = handle_amm(
+            &mut state,
+            &body(serde_json::json!({
+                "action": "swap", "asset_a": hex::encode([9u8; 32]), "asset_b": solr,
+                "side": "a", "amount": "1",
+            })),
+        );
+        assert!(unknown.contains("no pool for this pair"), "{unknown}");
+
+        let reset = handle_amm(
+            &mut state,
+            &body(serde_json::json!({
+                "action": "reset", "asset_a": native, "asset_b": solr,
+            })),
+        );
         assert!(reset.contains("pool reset"), "{reset}");
-        assert!(reset.contains("\"shares\":\"0\""), "{reset}");
+        assert_eq!(
+            reset.matches("\"pair\":{").count(),
+            1,
+            "reset must be scoped to one pair: {reset}"
+        );
+
+        let clear = handle_amm(&mut state, r#"{"action":"reset"}"#);
+        assert!(clear.contains("all pools reset"), "{clear}");
+        assert!(clear.contains("\"pools\":[]"), "{clear}");
     }
 
     #[test]
@@ -1880,7 +2110,7 @@ mod tests {
         let mut state = ServeState {
             node: RpcNode::new(),
             engine: StableEngine::new(Params::default()).expect("params"),
-            amm: Amm::new(),
+            amm: Pools::new(),
             assets: AssetRegistry::new(),
             price: WAD,
             token: None,
@@ -1919,7 +2149,7 @@ mod tests {
         let mut replayed = ServeState {
             node: RpcNode::new(),
             engine: StableEngine::new(Params::default()).expect("params"),
-            amm: Amm::new(),
+            amm: Pools::new(),
             assets: AssetRegistry::new(),
             price: WAD,
             token: None,
