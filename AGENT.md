@@ -51,7 +51,10 @@ with `VITE_DRYPT_TRANSPORT=wasm` the `/rpc` calls run in the page and the vault
 sandbox keeps using HTTP; without the bundle it falls back to HTTP. The same
 bundle carries `WasmWallet`, which the Wallet screen uses to derive keys from a
 phrase and spend notes in the page - the portal's Spend card needs it even when
-the node transport is HTTP.
+the node transport is HTTP. It also carries the issuer helpers
+(`issuer_commitment`, `sign_mint`): the Assets screen generates an issuer seed,
+keeps it in local storage, seals the mint note and signs the mint record in the
+page, so the seed is never sent to the node.
 
 `pnpm dev` is the intended workflow: the dev server proxies the three HTTP
 surfaces to `drypt serve`. A built or previewed app has no proxy, so point it at
@@ -94,9 +97,11 @@ HOME into the workspace:
   over the node's `drypt-asset` registry - the same registry the `assets` and
   `asset` RPC methods read, so the sandbox and the contract cannot disagree.
   A descriptor may carry an issuer (the BLAKE3 commitment of an ML-DSA-65
-  verifying key): minting such an asset needs a seed for that key, and the mint
-  travels as a signed record inside a block, so its total is chain state that a
-  restart rebuilds from the block log. An issuerless asset (the native unit)
+  verifying key): the mint is a signed record inside a block, so its total is
+  chain state that a restart rebuilds from the block log. The portal signs that
+  record in the page and the node only drafts and submits it; the sandbox's own
+  `mint` action still takes a seed for devnet/curl use, where no wallet is
+  present. An issuerless asset (the native unit)
   uses the journaled devnet faucet instead, and `reset` keeps whatever the
   chain issued. The counter a sealed note carries stays inside 2^53-1 because
   it crosses JSON as a JavaScript number (`drypt-wasm` refuses anything larger).

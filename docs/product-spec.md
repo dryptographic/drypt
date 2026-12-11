@@ -103,7 +103,10 @@ the security aesthetic: every pixel that is not information is removed.
 - ~~Consensus-enforced issuance~~ - landed: the issuer key is committed in the
   descriptor and each mint is a signed record in a block. Remaining: bind the
   hidden note amount to the public mint amount with a range proof.
-- Client-side mint signing (prepare → sign → submit), so an issuer seed never
-  reaches the node.
+- ~~Client-side mint signing~~ - landed for the portal: the Assets screen
+  seals the note and signs the mint record in the page (`sign_mint` in the wasm
+  wallet), then drafts and submits the block, so an issuer seed never reaches
+  the node. The `/asset` sandbox keeps its seed-taking mint action as a devnet
+  tool.
 - Circulating supply under shielding: needs a range proof or a public burn.
 - Asset-pair AMM pools and the stable unit's collateral asset.

@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 10/63 tasks open · updated 2026-12-11T20:53:59.183Z
+> dabba perpetual ledger — 2/64 tasks open (both externally blocked) · updated 2026-12-11T21:18:36Z
 
 ## Goal
 
@@ -67,17 +67,32 @@ the protocol underneath it.
 - [x] `drypt-cli` `/asset`: issuer registration, signed mint records for issued assets (chain state, not journaled), native faucet kept journaled, `reset` returns to chain state (18 tests).
 - [x] Note counter across JSON: the node's mint draws a 32-bit counter and `drypt-wasm` refuses a counter above 2^53-1 (found live: a full u64 counter arrived rounded and the mint receipt would not decode).
 - [x] Portal issuer custody: wasm `issuer_commitment`, `Assets` screen registration generates and stores the issuer seed, mint reuses it; wire mirror, sandbox decoders and fuzz corpus updated (33 tests, typecheck, build); live headless-Chrome run: register, mint 40, open the receipt, restart the node and still see 40.
-- [~] drypt-asset: issuer commitment in Descriptor, signed Mint record, Registry::apply_mint + tests
-- [ ] drypt-ledger: Block.mints + Header.issuance_root, codec, draft/apply, fuzz samples
-- [ ] drypt-node: enforce issuance on submit/replay, registry rebuild from blocks, RPC Draft.mints + AssetView.issuer
-- [ ] drypt-cli: /asset register issuer + mint signing, native faucet stays journaled, reset keeps chain assets
-- [ ] Consensus/CLI/demo call sites for the new draft signature
-- [ ] drypt-wasm: issuer_commitment helper; portal: wire mirror, Assets screen custody, sandbox decoder
-- [ ] Regenerate wire fixture; portal tests/typecheck/build; full workspace gates
-- [ ] Docs (AGENT.md, product-spec, TODO, HANDOFF) + commits
+- [x] drypt-asset: issuer commitment in Descriptor, signed Mint record, Registry::apply_mint + tests (duplicate of the shipped entry above; `drypt-asset` 14 tests pass at HEAD)
+- [x] drypt-ledger: Block.mints + Header.issuance_root, codec, draft/apply, fuzz samples (duplicate; `drypt_ledger` + `fuzz_block_codec` pass at HEAD)
+- [x] drypt-node: enforce issuance on submit/replay, registry rebuild from blocks, RPC Draft.mints + AssetView.issuer (duplicate; `drypt_node` 19 + 3 fuzz pass at HEAD)
+- [x] drypt-cli: /asset register issuer + mint signing, native faucet stays journaled, reset keeps chain assets (duplicate; `drypt-cli` 18 tests pass at HEAD)
+- [x] Consensus/CLI/demo call sites for the new draft signature (duplicate; every workspace binary builds and passes at HEAD)
+- [x] drypt-wasm: issuer_commitment helper; portal: wire mirror, Assets screen custody, sandbox decoder (duplicate; wasm facade tests + portal 33 tests pass at HEAD)
+- [x] Regenerate wire fixture; portal tests/typecheck/build; full workspace gates (duplicate; `wire_fixture` passes, portal typecheck + build green, workspace 21 binaries / 228 tests 0 failures, re-run by loop session 22)
+- [x] Docs (AGENT.md, product-spec, TODO, HANDOFF) + commits (duplicate; shipped in session 23's commits e6ada58, 9fa6d41)
+- [x] Client-side mint signing: wasm `sign_mint` builds the signed `Mint` record in the page, the Assets screen seals the note and submits through `draft`/`submit`, so an issuer seed never reaches the node. Verified: `drypt-wasm` 9 tests + clippy clean, `pnpm wasm:check` signs a mint on the rebuilt artifact, portal 33 tests + typecheck + build, live headless-Chrome register → mint 40 → wallet opened the receipt → node registry still 40 after a restart.
 
 ## State
 
+- Session 24 (2026-12-11, loop 22/25): reconciled the stale issuance
+  sub-checklist (eight duplicate `[ ]` entries were already shipped; each is
+  checked off with HEAD evidence) and closed the spec's client-side mint
+  signing question. `drypt-wasm` gained `sign_mint`: it takes the issuer seed,
+  the descriptor, the amount and the note commitment, checks the seed is the
+  descriptor's issuer, and returns the canonical signed `Mint` record. The
+  Assets screen now seals the note itself (`WasmWallet.seal_note`), signs in
+  the page, and calls `draft`/`submit` - the node never sees the seed. The
+  wasm-answer decoders shared by the Wallet and Assets screens moved to
+  `portal/src/sealing.ts`. Verified: `drypt-wasm` 9 tests + clippy clean,
+  `pnpm wasm:check` signs a mint on the rebuilt bundle, portal 33 tests +
+  typecheck + build, live headless-Chrome register → mint 40 → receipt opened
+  by the wallet → registry still 40 after a node restart. The two `[~]` tasks
+  remain externally blocked (auditor; push credentials).
 - Session 23 (2026-12-11, loop 21/25): took the spec's next protocol gate,
   consensus-enforced issuance, instead of re-verifying the two externally
   blocked tasks (they were re-checked once more: no remote, unreadable
@@ -386,9 +401,16 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 10/63 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-work…
+/daloop continue the HANDOFF.md ledger in this repo - the only open tasks are the two externally blocked ones (external audit: needs an outside auditor; push: no remote/credentials in this sandbox). Next reachable product work is the remaining open question in `docs/product-spec.md` (range proof binding the hidden note amount to a public mint amount).
 
 ## Log
+
+### 2026-12-11T21:18:36Z — loop session 22 (write)
+- closed by: done · tasks 62/64 done (2 externally blocked)
+- reconciled the stale issuance sub-checklist: eight duplicate entries checked off with evidence at HEAD (workspace 21 binaries / 228 tests 0 failures, portal 33 tests + typecheck + build, wire fixture green)
+- client-side mint signing (the spec's open question): new wasm `sign_mint` builds the signed `Mint` record in the page; the Assets screen seals the mint note with `WasmWallet.seal_note` and calls `draft`/`submit` itself, so the issuer seed never reaches the node. The shared wasm-answer decoders moved to `portal/src/sealing.ts` (Wallet + Assets read one contract)
+- verified: `drypt-wasm` 9 tests + clippy `-D warnings` clean, the rebuilt wasm artifact signs a mint in `pnpm wasm:check`, portal 33 tests + typecheck + build, and a live headless-Chrome run: register SOLR (issued), mint 40 signed in the page, the wallet opened the receipt, and the node registry still reports 40 after a restart
+- the two `[~]` tasks re-confirmed externally blocked (auditor; remote/credentials)
 
 ### 2026-12-11T20:53:59.183Z — loop session 21 (write)
 - closed by: done · tasks 53/63 done
