@@ -32,6 +32,14 @@ The app lives in `portal/` and is a member of the pnpm workspace declared in
     pnpm typecheck      # tsc --noEmit only
     pnpm test           # node's built-in runner over portal/tests
 
+`scripts/repro-check.sh [package] [artifact]` rebuilds one artifact twice
+(incremental compilation off, a fresh target dir for the second build, target
+paths remapped, and on macOS the linker UUID and ad-hoc signature stripped)
+and compares the bytes: a clean rebuild of the same source must reproduce the
+existing build exactly. Rust embeds the source path in codegen hashes, so this
+checks determinism at a fixed path, not path-independence; the shipped app is
+ad-hoc signed at packaging time.
+
 On macOS, `pnpm dist` from the repository root builds both release binaries
 (root `drypt` and `desktop/drypt-desktop`) and packages them into
 `dist/Drypt.dmg` via `desktop/bundle-macos.sh`.
