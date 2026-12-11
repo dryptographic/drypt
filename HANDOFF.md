@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 2/64 tasks open · updated 2026-12-11T21:41:28.133Z
+> dabba perpetual ledger — 2/65 tasks open · updated 2026-12-11T22:12:00Z
 
 ## Goal
 
@@ -76,9 +76,28 @@ the protocol underneath it.
 - [x] Regenerate wire fixture; portal tests/typecheck/build; full workspace gates (duplicate; `wire_fixture` passes, portal typecheck + build green, workspace 21 binaries / 228 tests 0 failures, re-run by loop session 22)
 - [x] Docs (AGENT.md, product-spec, TODO, HANDOFF) + commits (duplicate; shipped in session 23's commits e6ada58, 9fa6d41)
 - [x] Client-side mint signing: wasm `sign_mint` builds the signed `Mint` record in the page, the Assets screen seals the note and submits through `draft`/`submit`, so an issuer seed never reaches the node. Verified: `drypt-wasm` 9 tests + clippy clean, `pnpm wasm:check` signs a mint on the rebuilt artifact, portal 33 tests + typecheck + build, live headless-Chrome register → mint 40 → wallet opened the receipt → node registry still 40 after a restart.
+- [x] `drypt-cli` lib target + sandbox-decoder fuzzing: the command now lives in `src/lib.rs` behind `run()`, `src/main.rs` is a thin wrapper, and the `/vault` `/amm` `/asset` JSON handlers are public. New `crates/drypt-cli/tests/fuzz_sandbox_json.rs` mutates a request corpus with a seeded splitmix64 PRNG and asserts every answer is JSON that describes the engines truthfully and that a refused action never moves them (plus minted totals only shrink on `reset`, and hostile shapes are answered not fatal). Teeth proven both ways: a lying `total_debt` and a refused mint that still minted each fail the suite. Verified: `drypt-cli` 18 unit + 3 fuzz tests, workspace 232 tests 0 failures, workspace clippy `-D warnings` clean.
 
 ## State
 
+- Session 25 (2026-12-11, loop 23/25): the two `[~]` tasks were
+  re-confirmed externally blocked (no git remote, `~/.ssh` unreadable; the
+  audit needs a human auditor), so the session took the last recorded
+  in-workspace item: fuzzing the CLI's sandbox JSON handlers, which needed a
+  lib target first. `drypt-cli` is now a library (`src/lib.rs`, `pub fn run`)
+  plus a thin `src/main.rs`; `ServeState` gets `in_memory()` and read-only
+  accessors, and `handle_vault`/`handle_amm`/`handle_asset` are public. The
+  new `tests/fuzz_sandbox_json.rs` drives all three with seeded mutations of
+  an action corpus (including a real keypair address for the mint path) and
+  checks four properties: answers always parse as the JSON state and match
+  the engines field for field; a refused action leaves the stable engine, the
+  pools and the asset registry untouched; minted totals only shrink on a
+  `reset`; hostile shapes (100k nesting, 1 MiB strings, lone surrogates,
+  duplicate keys, non-objects) are answered, never fatal. Both directions
+  were proven to have teeth: a `total_debt` that lied by one and a refused
+  mint that still minted each fail the suite. Verified: `drypt-cli` 18 unit +
+  3 fuzz tests, workspace 232 tests 0 failures (38 targets), workspace
+  clippy `-D warnings` clean, portal untouched.
 - Session 24 (2026-12-11, loop 22/25): reconciled the stale issuance
   sub-checklist (eight duplicate `[ ]` entries were already shipped; each is
   checked off with HEAD evidence) and closed the spec's client-side mint
@@ -404,9 +423,17 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 2/64 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-works…
+/daloop continue the HANDOFF.md ledger in this repo — 2/65 tasks still open, both externally blocked (the audit needs an outside auditor; the push needs a remote and credentials). Next reachable product work is in `docs/product-spec.md`'s open questions: the stable unit's collateral asset, a public burn, or binding the hidden mint amount with a range proof (the last one waits on the audit). Roadmap 6's decoder fuzzing is now complete on every surface.
 
 ## Log
+
+### 2026-12-11T22:12:00Z — loop session 23 (write)
+- closed by: done · tasks 63/65 done (2 externally blocked)
+- `drypt-cli` restructured: the command moved to `src/lib.rs` (`pub fn run`), `src/main.rs` is a thin wrapper, and `ServeState`/`handle_vault`/`handle_amm`/`handle_asset` are public with `in_memory()` + read-only accessors
+- new `crates/drypt-cli/tests/fuzz_sandbox_json.rs`: seeded mutation fuzzing of the three sandbox JSON handlers - faithful state answers, a refused action never moves the engines, minted totals only shrink on `reset`, hostile shapes answered not fatal
+- teeth proven both ways: a lying `total_debt` and a refused mint that still minted each fail the suite
+- verified: `drypt-cli` 18 unit + 3 fuzz tests, workspace 232 tests 0 failures, workspace clippy `-D warnings` clean
+- next: the two `[~]` tasks remain externally blocked; the next reachable product work is the stable unit's collateral asset or a public burn
 
 ### 2026-12-11T21:41:28.133Z — loop session 22 (write)
 - closed by: done · tasks 62/64 done

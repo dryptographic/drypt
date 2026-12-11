@@ -121,3 +121,7 @@ HOME into the workspace:
   `VITE_DRYPT_TRANSPORT=wasm` once `pnpm wasm` has produced the bundle.
 - The sequencer in `drypt-consensus` is the devnet block producer: FIFO mempool,
   deterministic ordering, invalid entries dropped and reported.
+- `drypt-cli` is a library plus a thin binary: the command is `drypt_cli::run`
+  in `src/lib.rs`, and the `/vault` `/amm` `/asset` sandbox handlers are
+  public, so `tests/fuzz_sandbox_json.rs` can fuzz them (answers stay faithful
+  to the engines, refused actions never move them).
