@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 8/30 tasks open · updated 2026-12-11T17:10:16.093Z
+> dabba perpetual ledger — 2/30 tasks open (both blocked externally) · updated 2026-12-11T17:38:10.000Z
 
 ## Goal
 
@@ -34,17 +34,38 @@ the protocol underneath it.
 - [x] Portal: sandbox decoders, Trade screen (pair picker, live quote, slippage), tests (27 passed)
 - [x] Verify: cargo tests + clippy, portal tests/typecheck/build, live headless-Chrome run
 - [x] Update HANDOFF.md ledger and commit in focused slices (6e4f7c7, 572d2be)
-- [~] Init git baseline + write docs/product-spec.md from locked decisions
+- [x] Init git baseline + write docs/product-spec.md from locked decisions (`main` carries the baseline history; `docs/product-spec.md` is the live plan).
 - [x] Audit asset/value representation across note, ledger, rpc, wasm, portal (`docs/asset-representation-audit.md`: representation consistent; A1 journaling fix landed).
-- [ ] Fix A2 from the asset audit: a restart can resurrect a failed mint (`drypt-cli` replay applies the registry increment).
-- [ ] Implement fungible asset registry in the protocol crates
-- [ ] Expose assets through RPC, wasm and the portal wire mirror
-- [ ] Portal Assets surface + squared design system
-- [ ] Desktop shell: blank window, devtools, squared window
-- [ ] Verify both surfaces, commit, push
+- [x] Fix A2 from the asset audit: a restart can resurrect a failed mint (`drypt-cli` replay applies the registry increment). A mint is journaled only after the node accepts it; `a_failed_mint_is_never_replayed` fails on the old code (100 vs 0).
+- [x] Implement fungible asset registry in the protocol crates (`drypt-asset`; `Note.asset` bound into the commitment; the node now owns the registry).
+- [x] Expose assets through RPC, wasm and the portal wire mirror (`assets`/`asset` methods + `AssetView`, wasm facade test, portal mirror + regenerated fixture, Assets screen reads over RPC).
+- [x] Portal Assets surface + squared design system (Assets screen mounted in `portal/src/main.ts`; every border radius is 0 in `portal/src/styles.css`).
+- [x] Desktop shell: blank window, devtools, squared window (dark boot shell in `index.html`, Tauri `devtools` feature + `open_devtools`, `decorations: false` + drag-region titlebar).
+- [~] Verify both surfaces, commit, push (both surfaces are verified and the work is committed locally; push is blocked - this sandbox has no git remote or credentials).
 
 ## State
 
+- Session 16 (2026-12-11, loop): the asset surface is closed end to end and
+the wallet's asset bug is fixed. A2: `/asset` mints are journaled only after
+the node accepts the note, so a restart can no longer resurrect a mint that
+failed; `a_failed_mint_is_never_replayed` proves it (it fails on the old code
+with `left: 100, right: 0`). A3: the node owns the `drypt-asset` registry (the
+`/asset` sandbox mutates that same registry), `drypt-rpc` gained `assets` and
+`asset` requests with an `AssetView` response (`minted` is a decimal string,
+it is a `u128`), the wasm facade serves them through its JSON entry point,
+`portal/src/wire.ts` mirrors them with strict decoders, the golden fixture was
+regenerated, and the Assets screen reads the registry over RPC. A4 turned out
+to be a real asset-loss bug: the Wallet screen still spoke the pre-rename
+`policy` field and sealed every spend output as native, so sending a
+non-native note would have destroyed its asset; it now reads `asset`, shows
+per-asset holdings, and seals both outputs with the spent note's asset.
+Verified: workspace gate 18 test binaries all passed (`cargo test --workspace
+--no-run` then each binary), clippy `-D warnings` clean on the five touched
+crates, portal 30 tests + typecheck + build, and the wasm bundle was rebuilt
+from source and `pnpm wasm:check` passed with a non-native asset round trip.
+The desktop pass from the concurrent session was already in the tree (dark
+boot shell, devtools, borderless squared window). Remaining: the external
+audit and a push (no remote in this sandbox).
 - Session 15 (2026-12-11): the audit package was stale and is now current. The
   SHA-256 pin no longer matched the tree (Cargo.lock, Cargo.toml, seal.rs and
   vectors.rs changed after session 8), and the document still claimed the
@@ -209,7 +230,7 @@ the protocol underneath it.
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 8/30 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: needs an outside auditor engaged; the package is r…
+/daloop continue the HANDOFF.md ledger in this repo — 2/30 tasks open, both blocked externally: the external audit of `drypt-crypto` and the stable-unit math needs an outside auditor, and the final push needs a git remote. Everything else is done and verified; read ## State for the session 16 evidence.
 
 ## Log
 
@@ -379,3 +400,11 @@ the protocol underneath it.
   bundle was rebuilt (the node is compiled into it) and
   `node portal/scripts/check-wasm.mjs` passed: `wasm ok: drypt/0, spent 1 note
   into height 1, 1 note`.
+
+### 2026-12-11T17:38:10Z — loop session 16 (write)
+- closed by: done · tasks 28/30 done (2 blocked externally)
+- cli: A2 fixed - a mint is journaled only after the node accepts it, with `a_failed_mint_is_never_replayed` proving the old code resurrected it
+- rpc/node/wasm/portal: the asset registry is served by the node (`assets`/`asset`, `AssetView`), mirrored strictly in `portal/src/wire.ts`, pinned by the regenerated fixture, and read by the Assets screen
+- wallet: A4 was asset loss - the screen spoke the old `policy` field and sealed spend outputs as native; it now reads `asset` and preserves it in both outputs
+- verified: workspace 18 test binaries green, clippy `-D warnings` on the touched crates, portal 30 tests + typecheck + build, rebuilt wasm bundle + `pnpm wasm:check` (non-native asset round trip)
+- blocked: the external audit (needs an outside auditor) and the push (no git remote in this sandbox)

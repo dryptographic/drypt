@@ -64,9 +64,12 @@ HOME into the workspace:
 
 - `crates/drypt-rpc` is the single JSON contract; `portal/src/wire.ts` is its
   typed mirror (types, request builders, strict decoders) and `portal/src/rpc.ts`
-  is the transport. Requests are tagged by `method` (`status`, `note`, `draft`,
-  `submit`). `draft` assembles the next block from notes and nullifiers without
-  applying it, so a wallet that knows its nullifier never reimplements the MMR.
+  is the transport. Requests are tagged by `method` (`status`, `note`, `assets`,
+  `asset`, `draft`, `submit`). `draft` assembles the next block from notes and
+  nullifiers without applying it, so a wallet that knows its nullifier never
+  reimplements the MMR. `assets` lists the fungible asset registry the node
+  holds and `asset` looks one up by 32-byte hex id; a minted total crosses the
+  wire as a decimal string because it is a `u128`.
 - `POST /rpc` serves that contract. `GET /health` is liveness.
 - `POST /vault` is the portal's stable-unit sandbox (open, deposit, mint,
   stability, unstake, claim, liquidate, redeem, reset, status). It runs the
@@ -79,6 +82,11 @@ HOME into the workspace:
   derives the floor from its own quote and enforces the stricter bound).
   `portal/src/sandbox.ts` strictly decodes both sandbox shapes (their golden
   shapes are covered by `portal/tests/sandbox.test.ts`).
+- `POST /asset` is the portal's asset sandbox (status, register, mint, reset)
+  over the node's `drypt-asset` registry - the same registry the `assets` and
+  `asset` RPC methods read, so the sandbox and the contract cannot disagree.
+  A mint is journaled only after the node accepts its note, so a restart cannot
+  resurrect a failed mint.
 - The contract fixture lives at `crates/drypt-rpc/tests/fixtures/wire.json`: the
   Rust test renders it from the real types and `portal/tests/wire.test.ts`
   decodes it. After an intentional contract change run
@@ -88,8 +96,8 @@ HOME into the workspace:
 ## Notes
 
 - `drypt serve --data-dir PATH` persists the served state: `blocks.log`
-  (the chain) and `sandbox.jsonl` (vault/pool actions) are replayed at boot.
-  Without it everything lives in memory.
+  (the chain) and `sandbox.jsonl` (vault/pool/asset actions) are replayed at
+  boot. Without it everything lives in memory.
 - `drypt-wasm` bindings are gated to `wasm32`. The portal prefers the HTTP
   node by default and can run the node in the page with
   `VITE_DRYPT_TRANSPORT=wasm` once `pnpm wasm` has produced the bundle.

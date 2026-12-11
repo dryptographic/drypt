@@ -34,27 +34,35 @@ convention.
   with `record_if_mutating` (`drypt-cli/src/main.rs:667`), covered by
   `read_only_polls_are_not_journaled`.
 
-### Open
-
 - **A2 (value accounting, medium) - a restart can resurrect a failed mint.**
-  The `/asset` dispatch journals the request before running it
-  (`drypt-cli/src/main.rs:644`), boot replay applies every journaled action, and
-  `mint_asset` applies the registry increment and returns immediately when
-  replaying (`drypt-cli/src/main.rs:1157-1159`) - it never repeats the seal or
-  the submission. If the original mint failed *after* the registry increment
-  (malformed address, RNG failure, node rejecting the block), the registry is
-  unchanged in the original run but the restart applies the mint anyway, so
-  `minted` claims a note that does not exist. Recommended fix: journal a mint
-  only after the node accepts it (the crash window then under-counts instead of
-  over-counting), or journal a confirmation record and replay only confirmed
-  mints.
-- **A3 (gap) - no asset surface in the node contract.** `drypt-rpc` has no asset
-  method (`crates/drypt-rpc/src/lib.rs:17-31`) and `portal/src/wire.ts` has no
-  asset type; the Assets screen talks to the separate `/asset` sandbox. This is
-  the ledger's open task "Expose assets through RPC, wasm and the portal wire
-  mirror".
-- **A4 (UX, minor) - the Wallet screen never shows a note's asset**, so a note
-  in a non-native asset looks like native funds in the wallet list.
+  The `/asset` dispatch journaled the request before running it, boot replay
+  applied every journaled action, and `mint_asset` applied the registry
+  increment and returned immediately when replaying - it never repeated the
+  seal or the submission. If the original mint failed *after* the registry
+  increment (malformed address, RNG failure, node rejecting the block), the
+  registry was unchanged in the original run but the restart applied the mint
+  anyway, so `minted` claimed a note that did not exist. Fixed by journaling a
+  mint only after the node accepts it (`handle_asset` journals every other
+  action before it runs; `mint_asset` records the accepted note). The crash
+  window now under-counts `minted` instead of over-counting it, and the
+  response warns if the journal write itself fails. Covered by
+  `a_failed_mint_is_never_replayed`, which fails on the old code with
+  `left: 100, right: 0`.
+
+- **A3 (gap) - no asset surface in the node contract.** `drypt-rpc` had no
+  asset method and `portal/src/wire.ts` had no asset type; the Assets screen
+  talked only to the separate `/asset` sandbox. Fixed: the node owns the
+  `drypt-asset` registry (the sandbox mutates that same registry), `drypt-rpc`
+  gained `assets` and `asset` requests with `AssetView` responses, the wasm
+  facade serves them through its existing JSON entry point, and the portal
+  mirror decodes them strictly. The Assets screen reads the registry over RPC.
+- **A4 (UX, minor) - the Wallet screen never shows a note's asset.** Fixed, and
+  it was worse than a display gap: the screen still spoke the pre-rename
+  `policy` field and sealed every spend output as the native asset, so sending
+  a non-native note would have destroyed its asset. It now reads `asset` from
+  the wallet answer, shows per-asset holdings, and seals both the recipient
+  output and the change with the spent note's asset. `pnpm wasm:check` seals a
+  non-native note, reopens it and asserts the asset id survives.
 
 ## Verified invariants
 
