@@ -91,8 +91,11 @@ the protocol underneath it.
   `portal/src/sealing.ts`. Verified: `drypt-wasm` 9 tests + clippy clean,
   `pnpm wasm:check` signs a mint on the rebuilt bundle, portal 33 tests +
   typecheck + build, live headless-Chrome register → mint 40 → receipt opened
-  by the wallet → registry still 40 after a node restart. The two `[~]` tasks
-  remain externally blocked (auditor; push credentials).
+  by the wallet → registry still 40 after a node restart. A follow-on slice
+  put minted notes into the wallet's custody store so they are spendable
+  (live-verified), and the shared decoders gained four tests with a proven
+  failure direction. Portal is 37 tests now. The two `[~]` tasks remain
+  externally blocked (auditor; push credentials).
 - Session 23 (2026-12-11, loop 21/25): took the spec's next protocol gate,
   consensus-enforced issuance, instead of re-verifying the two externally
   blocked tasks (they were re-checked once more: no remote, unreadable
@@ -411,7 +414,9 @@ audit and a push (no remote in this sandbox).
 - client-side mint signing (the spec's open question): new wasm `sign_mint` builds the signed `Mint` record in the page; the Assets screen seals the mint note with `WasmWallet.seal_note` and calls `draft`/`submit` itself, so the issuer seed never reaches the node. The shared wasm-answer decoders moved to `portal/src/sealing.ts` (Wallet + Assets read one contract)
 - verified: `drypt-wasm` 9 tests + clippy `-D warnings` clean, the rebuilt wasm artifact signs a mint in `pnpm wasm:check`, portal 33 tests + typecheck + build, and a live headless-Chrome run: register SOLR (issued), mint 40 signed in the page, the wallet opened the receipt, and the node registry still reports 40 after a restart
 - the two `[~]` tasks re-confirmed externally blocked (auditor; remote/credentials)
-- final gate at the shipped tree: workspace 21 binaries / 229 tests 0 failures, portal 33 tests + typecheck + build, audit snapshot 11/11 OK
+- follow-on slice: a minted note now lands in the wallet's custody store (`notes.ts`), so the Wallet screen can spend what the Assets screen minted; a failed custody write warns instead of losing the funds (fadb3b5, live-verified: mint 5 → Wallet shows 1 note held)
+- `portal/src/sealing.ts` (the shared wasm-answer decoders) gained four tests, teeth proven by dropping the address check and watching the suite fail (03a0760)
+- final gate at the shipped tree: workspace 21 binaries / 229 tests 0 failures, portal 37 tests + typecheck + build, audit snapshot 11/11 OK
 
 ### 2026-12-11T20:53:59.183Z — loop session 21 (write)
 - closed by: done · tasks 53/63 done
