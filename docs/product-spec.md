@@ -43,11 +43,21 @@ native asset is always present. Registration is idempotent-by-rejection:
 re-registering an existing id fails. Minting accumulates `minted` with checked
 arithmetic; a failure leaves the registry unchanged.
 
-v1 issuance runs through the devnet's bearer-gated `/asset` sandbox: it seals a
-real note to the recipient address and submits its commitment to the node. It
-is a faucet, not a consensus rule. Consensus-enforced issuer signatures and
-circulating-supply accounting are the next protocol gate; the UI labels the
-number **minted**, never supply.
+Issuance is issuer-gated. A descriptor may commit to an issuer: the BLAKE3 hash
+of an ML-DSA-65 verifying key. A mint is a signed record - `(asset id, amount,
+note commitment)` plus the descriptor and the verifying key - carried inside a
+block, so the node verifies it when the block applies and a restart rebuilds
+the minted totals from the block log. A record registers its own descriptor and
+must back a note the same block creates, so an authorisation cannot be
+separated from the note it minted. The portal generates an issuer seed in the
+page and keeps it in local storage; the node never stores it. The native unit
+has no issuer and stays on the devnet faucet, whose total is journaled.
+
+The remaining limits: a mint authorises a *public* amount but the note it backs
+hides its amount, so binding the two needs a range proof; and the `/asset`
+sandbox signs with a seed the client hands it, where a prepare → sign → submit
+flow would keep the seed out of the node entirely. The UI labels the number
+**minted**, never supply.
 
 ## Trust model
 
@@ -73,7 +83,7 @@ number **minted**, never supply.
    Assets screen with holdings.
 3. Desktop shell: no white blank boot, devtools available, squared window.
 4. Trading: pools per asset pair, quotes, slippage.
-5. Network: multi-node testnet, faucet, indexer.
+5. Network: multi-node testnet, faucet, indexer, issuer-gated issuance.
 6. Hardening: external audit, fuzzing, reproducible builds.
 7. Launch.
 
@@ -90,7 +100,10 @@ the security aesthetic: every pixel that is not information is removed.
 
 ## Open questions
 
-- Consensus-enforced issuance: issuer ML-DSA key in the descriptor, verified
-  in a mint transaction.
+- ~~Consensus-enforced issuance~~ - landed: the issuer key is committed in the
+  descriptor and each mint is a signed record in a block. Remaining: bind the
+  hidden note amount to the public mint amount with a range proof.
+- Client-side mint signing (prepare → sign → submit), so an issuer seed never
+  reaches the node.
 - Circulating supply under shielding: needs a range proof or a public burn.
 - Asset-pair AMM pools and the stable unit's collateral asset.

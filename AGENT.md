@@ -73,9 +73,9 @@ HOME into the workspace:
 - `crates/drypt-rpc` is the single JSON contract; `portal/src/wire.ts` is its
   typed mirror (types, request builders, strict decoders) and `portal/src/rpc.ts`
   is the transport. Requests are tagged by `method` (`status`, `note`, `assets`,
-  `asset`, `draft`, `submit`). `draft` assembles the next block from notes and
-  nullifiers without applying it, so a wallet that knows its nullifier never
-  reimplements the MMR. `assets` lists the fungible asset registry the node
+  `asset`, `draft`, `submit`). `draft` assembles the next block from notes,
+  nullifiers and issuance records without applying it, so a wallet that knows
+  its nullifier never reimplements the MMR. `assets` lists the fungible asset registry the node
   holds and `asset` looks one up by 32-byte hex id; a minted total crosses the
   wire as a decimal string because it is a `u128`.
 - `POST /rpc` serves that contract. `GET /health` is liveness.
@@ -93,8 +93,13 @@ HOME into the workspace:
 - `POST /asset` is the portal's asset sandbox (status, register, mint, reset)
   over the node's `drypt-asset` registry - the same registry the `assets` and
   `asset` RPC methods read, so the sandbox and the contract cannot disagree.
-  A mint is journaled only after the node accepts its note, so a restart cannot
-  resurrect a failed mint.
+  A descriptor may carry an issuer (the BLAKE3 commitment of an ML-DSA-65
+  verifying key): minting such an asset needs a seed for that key, and the mint
+  travels as a signed record inside a block, so its total is chain state that a
+  restart rebuilds from the block log. An issuerless asset (the native unit)
+  uses the journaled devnet faucet instead, and `reset` keeps whatever the
+  chain issued. The counter a sealed note carries stays inside 2^53-1 because
+  it crosses JSON as a JavaScript number (`drypt-wasm` refuses anything larger).
 - The contract fixture lives at `crates/drypt-rpc/tests/fixtures/wire.json`: the
   Rust test renders it from the real types and `portal/tests/wire.test.ts`
   decodes it. After an intentional contract change run
