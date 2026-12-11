@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 2/70 tasks open · updated 2026-12-11T22:24:20.987Z
+> dabba perpetual ledger — 2/70 tasks open · updated 2026-12-11T22:33:40Z
 
 ## Goal
 
@@ -85,6 +85,14 @@ the protocol underneath it.
 
 ## State
 
+- Session 27 (2026-12-11, loop 25/25 - final iteration): both remaining
+  tasks re-verified externally blocked at HEAD c1b08f6: no git remote, no
+  token in the environment, `~/.ssh` and the gh config are unreadable, and
+  the twigpine mesh has no configured remote; the external audit still needs
+  a human auditor. The launch gate was re-run green: `cargo test --workspace`
+  exit 0, workspace clippy `-D warnings` exit 0, audit snapshot 11/11 OK,
+  portal 37 tests + typecheck + production build. No code changed; 2/70 tasks
+  remain open, both blocked outside this workspace.
 - Session 26 (2026-12-11, loop 24/25): reconciled the last stale
   sub-checklist - the CLI lib split and its sandbox-handler fuzz suite were
   already shipped and committed (ea93621, 1d193dd) but still sat open in the
@@ -437,9 +445,15 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 2/70 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-works…
+/daloop continue the HANDOFF.md ledger in this repo — 2/70 tasks still open, both externally blocked: External audit of `drypt-crypto` and the stable-unit math (needs an outside auditor) and Push the repository to a remote (needs credentials/remote). The launch gate is green at HEAD (workspace tests + clippy, portal 37 tests + typecheck + build, audit snapshot 11/11); nothing in-workspace is left.
 
 ## Log
+
+### 2026-12-11T22:33:40Z — loop session 25 (write)
+- closed by: done · tasks 68/70 done (2 externally blocked)
+- final loop iteration (25/25): the two `[~]` tasks were re-verified as still externally blocked - no git remote, no token in the environment, `~/.ssh` and gh config unreadable, no twigpine remote, and the audit needs a human auditor
+- launch gate re-run at HEAD c1b08f6: `cargo test --workspace` exit 0, workspace clippy `-D warnings` exit 0, audit snapshot 11/11 OK, portal 37 tests + typecheck + production build green
+- no code changed; the ledger is closed as far as this environment allows
 
 ### 2026-12-11T22:24:20.987Z — loop session 24 (write)
 - closed by: done · tasks 68/70 done
