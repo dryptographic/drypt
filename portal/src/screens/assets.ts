@@ -1,6 +1,6 @@
 import { shortHex } from "../format";
 import { exact, object, text, wad } from "../json.ts";
-import { asset, type AssetState, type MintedNote } from "../rpc";
+import { asset, fetchAssets, type AssetState, type MintedNote } from "../rpc";
 import { el, message, problem, screenHead, spinner } from "../ui";
 import { loadWasmWallet, type WasmWallet } from "../wasm";
 
@@ -78,10 +78,14 @@ export function mountAssets(root: HTMLElement): () => void {
     renderHoldings();
   }
 
-  function apply(state: AssetState): void {
-    registry = state.assets;
+  function applyRegistry(list: Registry): void {
+    registry = list;
     registrySlot.replaceChildren(registryView(registry));
     renderSelect();
+  }
+
+  function apply(state: AssetState): void {
+    applyRegistry(state.assets);
   }
 
   function renderSelect(): void {
@@ -251,11 +255,7 @@ export function mountAssets(root: HTMLElement): () => void {
   async function load(): Promise<void> {
     registrySlot.replaceChildren(spinner("Reading the registry…"));
     try {
-      const state = await asset({ action: "status" });
-      apply(state);
-      if (state.error) {
-        registrySlot.replaceChildren(problem("Registry unreachable", state.error, () => void load()));
-      }
+      applyRegistry(await fetchAssets());
     } catch (error) {
       registrySlot.replaceChildren(problem("Registry unreachable", message(error), () => void load()));
     }

@@ -276,6 +276,7 @@ version = "0.0.1"
 name = "drypt-node"
 version = "0.0.1"
 dependencies = [
+ "drypt-asset",
  "drypt-crypto",
  "drypt-ledger",
  "drypt-rpc",

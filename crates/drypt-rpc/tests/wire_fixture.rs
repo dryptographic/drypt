@@ -14,7 +14,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use drypt_rpc::{NoteView, PROTOCOL_VERSION, Request, Response, RpcError, Status};
+use drypt_rpc::{AssetView, NoteView, PROTOCOL_VERSION, Request, Response, RpcError, Status};
 use serde_json::json;
 
 fn fixture_path() -> PathBuf {
@@ -27,6 +27,8 @@ fn render() -> String {
     let requests = json!({
         "status": serde_json::to_value(Request::Status).expect("request"),
         "note": serde_json::to_value(Request::Note { commitment: "00ff".into() }).expect("request"),
+        "assets": serde_json::to_value(Request::Assets).expect("request"),
+        "asset": serde_json::to_value(Request::Asset { id: "00".repeat(32) }).expect("request"),
         "draft": serde_json::to_value(Request::Draft {
             notes: vec!["11".repeat(32)],
             nullifiers: vec!["22".repeat(32)],
@@ -49,6 +51,23 @@ fn render() -> String {
         "note_some": serde_json::to_value(Response::Note(Some(NoteView {
             commitment: "11".repeat(32),
             index: 3,
+        })))
+        .expect("response"),
+        "assets": serde_json::to_value(Response::Assets(vec![AssetView {
+            id: "00".repeat(32),
+            name: "Drypt".into(),
+            symbol: "DRYPT".into(),
+            decimals: 0,
+            minted: "42".into(),
+        }]))
+        .expect("response"),
+        "asset_none": serde_json::to_value(Response::Asset(None)).expect("response"),
+        "asset_some": serde_json::to_value(Response::Asset(Some(AssetView {
+            id: "ab".repeat(32),
+            name: "Solar".into(),
+            symbol: "SOLR".into(),
+            decimals: 6,
+            minted: "1000".into(),
         })))
         .expect("response"),
         "drafted": serde_json::to_value(Response::Drafted {

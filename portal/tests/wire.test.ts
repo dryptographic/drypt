@@ -11,6 +11,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
+  assetRequest,
+  assetsRequest,
   decodeResponse,
   draftRequest,
   encodeRequest,
@@ -32,6 +34,11 @@ const fixture: Fixture = JSON.parse(
 test("request builders match the Rust contract", () => {
   assert.deepEqual(JSON.parse(encodeRequest(statusRequest())), fixture.requests.status);
   assert.deepEqual(JSON.parse(encodeRequest(noteRequest("00ff"))), fixture.requests.note);
+  assert.deepEqual(JSON.parse(encodeRequest(assetsRequest())), fixture.requests.assets);
+  assert.deepEqual(
+    JSON.parse(encodeRequest(assetRequest("00".repeat(32)))),
+    fixture.requests.asset,
+  );
   assert.deepEqual(
     JSON.parse(encodeRequest(draftRequest(["11".repeat(32)], ["22".repeat(32)]))),
     fixture.requests.draft,
@@ -51,8 +58,9 @@ test("the portal speaks the contract's protocol version", () => {
   assert.equal(response.status.protocol, fixture.protocol);
 });
 
-test("a missing note is a valid null answer", () => {
+test("a missing note or asset is a valid null answer", () => {
   assert.deepEqual(decodeResponse({ note: null }), { note: null });
+  assert.deepEqual(decodeResponse({ asset: null }), { asset: null });
 });
 
 test("the decoder rejects anything off-contract", () => {
@@ -69,6 +77,10 @@ test("the decoder rejects anything off-contract", () => {
     ["a fractional counter", { status: { ...status, height: 7.5 } }],
     ["a negative counter", { status: { ...status, notes: -1 } }],
     ["a note that is not an object", { note: "aa" }],
+    ["an asset list that is not an array", { assets: {} }],
+    ["an asset with a numeric minted total", { asset: { id: "00", name: "D", symbol: "D", decimals: 0, minted: 42 } }],
+    ["an asset missing a symbol", { asset: { id: "00", name: "D", decimals: 0, minted: "1" } }],
+    ["an asset with a fractional decimals field", { asset: { id: "00", name: "D", symbol: "D", decimals: 1.5, minted: "1" } }],
     ["a negative note index", { note: { commitment: "aa", index: -1 } }],
     ["a block id that is not a string", { submitted: { block_id: 7 } }],
     ["a drafted block without a height", { drafted: { block: "00" } }],

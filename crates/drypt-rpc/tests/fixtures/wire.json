@@ -2,6 +2,15 @@
   "comment": "Rendered by crates/drypt-rpc/tests/wire_fixture.rs; regenerate with DRYPT_UPDATE_WIRE_FIXTURES=1 cargo test -p drypt-rpc --test wire_fixture.",
   "protocol": "drypt/0",
   "requests": {
+    "asset": {
+      "method": "asset",
+      "params": {
+        "id": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "assets": {
+      "method": "assets"
+    },
     "draft": {
       "method": "draft",
       "params": {
@@ -30,6 +39,29 @@
     }
   },
   "responses": {
+    "asset_none": {
+      "asset": null
+    },
+    "asset_some": {
+      "asset": {
+        "decimals": 6,
+        "id": "abababababababababababababababababababababababababababababababab",
+        "minted": "1000",
+        "name": "Solar",
+        "symbol": "SOLR"
+      }
+    },
+    "assets": {
+      "assets": [
+        {
+          "decimals": 0,
+          "id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "minted": "42",
+          "name": "Drypt",
+          "symbol": "DRYPT"
+        }
+      ]
+    },
     "drafted": {
       "drafted": {
         "block": "0102",

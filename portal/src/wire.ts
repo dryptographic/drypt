@@ -11,7 +11,7 @@
  * the two suites fails.
  */
 
-import { count, errorCode, exact, malformed, object, text } from "./json.ts";
+import { count, errorCode, exact, malformed, object, text, wad } from "./json.ts";
 
 export type Status = {
   protocol: string;
@@ -25,12 +25,23 @@ export type Status = {
 
 export type NoteView = { commitment: string; index: number };
 
+/** One registered asset. `minted` is a decimal string: it is a u128. */
+export type AssetView = {
+  id: string;
+  name: string;
+  symbol: string;
+  decimals: number;
+  minted: string;
+};
+
 export type RpcError = { code: number; message: string };
 
 /** A request to a drypt node, tagged by `method` exactly like the Rust enum. */
 export type Request =
   | { method: "status" }
   | { method: "note"; params: { commitment: string } }
+  | { method: "assets" }
+  | { method: "asset"; params: { id: string } }
   | { method: "draft"; params: { notes: string[]; nullifiers: string[] } }
   | { method: "submit"; params: { block: string } };
 
@@ -38,6 +49,8 @@ export type Request =
 export type Response =
   | { status: Status }
   | { note: NoteView | null }
+  | { assets: AssetView[] }
+  | { asset: AssetView | null }
   | { drafted: { block: string; height: number } }
   | { submitted: { block_id: string } }
   | { error: RpcError };
@@ -48,6 +61,14 @@ export function statusRequest(): Request {
 
 export function noteRequest(commitment: string): Request {
   return { method: "note", params: { commitment } };
+}
+
+export function assetsRequest(): Request {
+  return { method: "assets" };
+}
+
+export function assetRequest(id: string): Request {
+  return { method: "asset", params: { id } };
 }
 
 export function draftRequest(notes: string[], nullifiers: string[]): Request {
@@ -95,6 +116,20 @@ export function decodeNoteView(value: unknown): NoteView {
   };
 }
 
+const ASSET_FIELDS = ["id", "name", "symbol", "decimals", "minted"] as const;
+
+export function decodeAssetView(value: unknown): AssetView {
+  const asset = object(value, "asset");
+  exact(asset, "asset", ASSET_FIELDS);
+  return {
+    id: text(asset.id, "asset.id"),
+    name: text(asset.name, "asset.name"),
+    symbol: text(asset.symbol, "asset.symbol"),
+    decimals: count(asset.decimals, "asset.decimals"),
+    minted: wad(asset.minted, "asset.minted"),
+  };
+}
+
 export function decodeRpcError(value: unknown): RpcError {
   const error = object(value, "error");
   exact(error, "error", ["code", "message"]);
@@ -104,14 +139,14 @@ export function decodeRpcError(value: unknown): RpcError {
   };
 }
 
-const RESPONSE_TAGS = ["status", "note", "drafted", "submitted", "error"] as const;
+const RESPONSE_TAGS = ["status", "note", "assets", "asset", "drafted", "submitted", "error"] as const;
 
 /** Validates one node response and returns it as the typed union. */
 export function decodeResponse(value: unknown): Response {
   const envelope = object(value, "response");
   const tags = RESPONSE_TAGS.filter((tag) => tag in envelope);
   if (tags.length !== 1) {
-    malformed("response", "exactly one of status, note, submitted, error");
+    malformed("response", `exactly one of ${RESPONSE_TAGS.join(", ")}`);
   }
   const tag = tags[0];
   exact(envelope, "response", [tag]);
@@ -120,6 +155,12 @@ export function decodeResponse(value: unknown): Response {
       return { status: decodeStatus(envelope.status) };
     case "note":
       return { note: envelope.note === null ? null : decodeNoteView(envelope.note) };
+    case "assets": {
+      if (!Array.isArray(envelope.assets)) malformed("assets", "an array");
+      return { assets: envelope.assets.map((entry) => decodeAssetView(entry)) };
+    }
+    case "asset":
+      return { asset: envelope.asset === null ? null : decodeAssetView(envelope.asset) };
     case "drafted": {
       const drafted = object(envelope.drafted, "drafted");
       exact(drafted, "drafted", ["block", "height"]);

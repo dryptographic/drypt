@@ -8,16 +8,28 @@
 
 use std::{collections::BTreeMap, path::Path};
 
+use drypt_asset::{Asset, AssetId, Registry};
 use drypt_crypto::Blake3Hasher;
 use drypt_ledger::{Block, Ledger, LedgerError};
 use drypt_rpc::{
-    NoteView, PROTOCOL_VERSION, Request, Response, RpcError, Status, decode_request,
+    AssetView, NoteView, PROTOCOL_VERSION, Request, Response, RpcError, Status, decode_request,
     encode_response,
 };
 
 mod store;
 use store::BlockLog;
 pub use store::{BLOCKS_FILE, StoreError};
+
+/// One registry entry as the contract's client view.
+fn asset_view(asset: &Asset) -> AssetView {
+    AssetView {
+        id: hex::encode(asset.id),
+        name: asset.descriptor.name.clone(),
+        symbol: asset.descriptor.symbol.clone(),
+        decimals: asset.descriptor.decimals,
+        minted: asset.minted.to_string(),
+    }
+}
 
 /// Parses one 32-byte hex node, naming the field in the error.
 fn node(raw: &str, what: &str) -> Result<[u8; 32], RpcError> {
@@ -32,6 +44,10 @@ fn node(raw: &str, what: &str) -> Result<[u8; 32], RpcError> {
 pub struct Node {
     ledger: Ledger<Blake3Hasher>,
     commitments: BTreeMap<[u8; 32], u64>,
+    /// The fungible asset registry this node serves. The native unit is always
+    /// present. Registration and minting are devnet sandbox actions, not
+    /// consensus rules, so the chain log does not carry this state.
+    assets: Registry,
     /// The durable block log, when this node was opened on a data directory.
     store: Option<BlockLog>,
 }
@@ -48,6 +64,7 @@ impl Node {
         Self {
             ledger: Ledger::new(Blake3Hasher),
             commitments: BTreeMap::new(),
+            assets: Registry::new(),
             store: None,
         }
     }
@@ -64,6 +81,7 @@ impl Node {
         let mut node = Self {
             ledger: Ledger::new(Blake3Hasher),
             commitments: BTreeMap::new(),
+            assets: Registry::new(),
             store: Some(log),
         };
         for (index, block) in blocks.iter().enumerate() {
@@ -100,11 +118,24 @@ impl Node {
         &self.ledger
     }
 
+    /// The asset registry this node serves.
+    pub fn assets(&self) -> &Registry {
+        &self.assets
+    }
+
+    /// Mutable registry access for the devnet issuance sandbox. This is not
+    /// consensus state: a node only holds what its operator's sandbox minted.
+    pub fn assets_mut(&mut self) -> &mut Registry {
+        &mut self.assets
+    }
+
     /// Serve one request.
     pub fn handle(&mut self, request: Request) -> Response {
         match request {
             Request::Status => Response::Status(self.status()),
             Request::Note { commitment } => self.note(&commitment),
+            Request::Assets => Response::Assets(self.assets.list().map(asset_view).collect()),
+            Request::Asset { id } => self.asset(&id),
             Request::Draft { notes, nullifiers } => self.draft(&notes, &nullifiers),
             Request::Submit { block } => self.submit(&block),
         }
@@ -135,6 +166,14 @@ impl Node {
             nullifier_root: hex::encode(self.ledger.nullifier_root()),
             tip: hex::encode(self.ledger.tip()),
         }
+    }
+
+    fn asset(&self, id: &str) -> Response {
+        let id: AssetId = match node(id, "asset id") {
+            Ok(id) => id,
+            Err(error) => return Response::Error(error),
+        };
+        Response::Asset(self.assets.get(&id).map(asset_view))
     }
 
     fn note(&self, commitment: &str) -> Response {
@@ -309,6 +348,43 @@ mod tests {
             }),
             Response::Note(None)
         );
+    }
+
+    #[test]
+    fn assets_speak_the_contract() {
+        let mut node = Node::new();
+        match node.handle(Request::Assets) {
+            Response::Assets(list) => {
+                assert_eq!(list.len(), 1);
+                assert_eq!(list[0].id, hex::encode([0u8; 32]));
+                assert_eq!(list[0].symbol, "DRYPT");
+                assert_eq!(list[0].minted, "0");
+            }
+            other => panic!("expected assets, got {other:?}"),
+        }
+
+        let descriptor = drypt_asset::Descriptor::new("Solar", "SOLR", 6).expect("descriptor");
+        let id = node.assets_mut().register(descriptor).expect("register");
+        node.assets_mut().mint(id, 7).expect("mint");
+        match node.handle(Request::Asset { id: hex::encode(id) }) {
+            Response::Asset(Some(view)) => {
+                assert_eq!(view.symbol, "SOLR");
+                assert_eq!(view.decimals, 6);
+                assert_eq!(view.minted, "7");
+            }
+            other => panic!("expected asset, got {other:?}"),
+        }
+
+        assert_eq!(
+            node.handle(Request::Asset {
+                id: hex::encode([9u8; 32]),
+            }),
+            Response::Asset(None)
+        );
+        match node.handle(Request::Asset { id: "zz".into() }) {
+            Response::Error(err) => assert_eq!(err.code, RpcError::PARSE_ERROR),
+            other => panic!("expected parse error, got {other:?}"),
+        }
     }
 
     #[test]

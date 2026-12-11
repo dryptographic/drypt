@@ -19,6 +19,10 @@ pub enum Request {
     Status,
     /// Look up one note commitment by hex encoding.
     Note { commitment: String },
+    /// List every registered asset, ordered by id.
+    Assets,
+    /// Look up one registered asset by its 32-byte hex id.
+    Asset { id: String },
     /// Assemble the next block from note commitments and nullifiers, without
     /// applying it. The client signs nothing: a nullifier is only computable
     /// by the note's owner, and the ledger rejects a repeat.
@@ -36,6 +40,8 @@ pub enum Request {
 pub enum Response {
     Status(Status),
     Note(Option<NoteView>),
+    Assets(Vec<AssetView>),
+    Asset(Option<AssetView>),
     Drafted { block: String, height: u64 },
     Submitted { block_id: String },
     Error(RpcError),
@@ -62,6 +68,19 @@ pub struct Status {
 pub struct NoteView {
     pub commitment: String,
     pub index: u64,
+}
+
+/// One registered asset as seen by a client.
+///
+/// `minted` is a decimal string, not a JSON number: the registry total is a
+/// `u128`, which a JavaScript client cannot hold exactly.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssetView {
+    pub id: String,
+    pub name: String,
+    pub symbol: String,
+    pub decimals: u8,
+    pub minted: String,
 }
 
 /// Structured failure.
@@ -128,6 +147,10 @@ mod tests {
             Request::Note {
                 commitment: "deadbeef".into(),
             },
+            Request::Assets,
+            Request::Asset {
+                id: "00".repeat(32),
+            },
             Request::Draft {
                 notes: vec!["aa".into()],
                 nullifiers: vec!["bb".into()],
@@ -158,6 +181,14 @@ mod tests {
                 commitment: "11".into(),
                 index: 3,
             })),
+            Response::Assets(vec![AssetView {
+                id: "00".repeat(32),
+                name: "Drypt".into(),
+                symbol: "DRYPT".into(),
+                decimals: 0,
+                minted: "42".into(),
+            }]),
+            Response::Asset(None),
             Response::Drafted {
                 block: "0102".into(),
                 height: 1,

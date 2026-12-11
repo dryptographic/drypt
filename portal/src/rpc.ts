@@ -11,8 +11,16 @@
 import { decodeAmmState, decodeAssetState, decodeVaultState } from "./sandbox";
 import type { AmmAction, AmmState, AssetAction, AssetState, VaultAction, VaultState } from "./sandbox";
 import { handleWasm } from "./wasm";
-import { decodeResponse, draftRequest, noteRequest, statusRequest, submitRequest } from "./wire";
-import type { NoteView, RpcError, Status } from "./wire";
+import {
+  assetRequest,
+  assetsRequest,
+  decodeResponse,
+  draftRequest,
+  noteRequest,
+  statusRequest,
+  submitRequest,
+} from "./wire";
+import type { AssetView as WireAssetView, NoteView, RpcError, Status } from "./wire";
 
 export type { NoteView, RpcError, Status } from "./wire";
 export type {
@@ -103,6 +111,22 @@ export async function fetchStatus(): Promise<Status> {
   if ("error" in response) throw failed(response);
   if (!("status" in response)) throw new Error("Unexpected response to status.");
   return response.status;
+}
+
+/** The node's asset registry, ordered by id (the native unit is first). */
+export async function fetchAssets(): Promise<WireAssetView[]> {
+  const response = decodeResponse(await post("/rpc", assetsRequest()));
+  if ("error" in response) throw failed(response);
+  if (!("assets" in response)) throw new Error("Unexpected response to assets.");
+  return response.assets;
+}
+
+/** One registered asset, or null when the id is unknown. */
+export async function fetchAsset(id: string): Promise<WireAssetView | null> {
+  const response = decodeResponse(await post("/rpc", assetRequest(id)));
+  if ("error" in response) throw failed(response);
+  if (!("asset" in response)) throw new Error("Unexpected response to asset.");
+  return response.asset;
 }
 
 export async function fetchNote(commitment: string): Promise<NoteView | null> {
