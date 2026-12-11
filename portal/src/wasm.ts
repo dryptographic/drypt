@@ -20,6 +20,16 @@ export type WasmWallet = {
 
 export type IssuerCommitment = { issuer: string; verifying_key: string };
 
+/** A mint record signed in the page, ready for `draft` as hex. */
+export type SignedMint = { mint: string; asset: string; issuer_key: string };
+
+export type SignMintRequest = {
+  seed: string;
+  descriptor: { name: string; symbol: string; decimals: number; issuer: string };
+  amount: string;
+  commitment: string;
+};
+
 type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 type WasmGlue = {
@@ -27,6 +37,7 @@ type WasmGlue = {
   WasmNode: new () => WasmNode;
   WasmWallet: new (phrase: string) => WasmWallet;
   issuer_commitment: (seed: string) => string;
+  sign_mint: (request: string) => string;
 };
 
 let glue: WasmGlue | null = null;
@@ -116,6 +127,30 @@ export async function issuerCommitment(
   return {
     issuer: text(answer.issuer, "issuer.issuer"),
     verifying_key: text(answer.verifying_key, "issuer.verifying_key"),
+  };
+}
+
+/**
+ * Signs a mint record in the page with an issuer seed. The seed goes no
+ * further than this call; the node only ever sees the returned record. Null
+ * means the wasm bundle is unavailable.
+ */
+export async function signMint(
+  request: SignMintRequest,
+  url = "/wasm/drypt_wasm.js",
+): Promise<SignedMint | null> {
+  const loaded = await loadGlue(url);
+  if (!loaded) return null;
+  const answer = object(JSON.parse(loaded.sign_mint(JSON.stringify(request))), "mint");
+  if ("error" in answer) {
+    exact(answer, "mint", ["error"]);
+    throw new Error(text(answer.error, "mint error"));
+  }
+  exact(answer, "mint", ["mint", "asset", "issuer_key"]);
+  return {
+    mint: text(answer.mint, "mint.mint"),
+    asset: text(answer.asset, "mint.asset"),
+    issuer_key: text(answer.issuer_key, "mint.issuer_key"),
   };
 }
 

@@ -1,8 +1,16 @@
 import { shortHex } from "../format";
-import { exact, object, text, wad } from "../json.ts";
-import { asset, fetchAssets, type AssetState, type MintedNote } from "../rpc";
+import {
+  asset,
+  draftBlock,
+  fetchAssets,
+  fetchNote,
+  submitBlock,
+  type AssetState,
+  type MintedNote,
+} from "../rpc";
+import { addressOf, openedNote, randomCounter, randomHex, sealedOutput } from "../sealing.ts";
 import { el, message, problem, screenHead, spinner } from "../ui";
-import { issuerCommitment, loadWasmWallet, type WasmWallet } from "../wasm";
+import { issuerCommitment, loadWasmWallet, signMint, type WasmWallet } from "../wasm";
 
 const STORE_KEY = "drypt.minted";
 const ISSUER_KEY = "drypt.issuers";
@@ -37,8 +45,6 @@ function newSeed(): string {
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
-
-type Address = { view_pk: string; spend_pk: string };
 
 type TrackedMint = {
   asset: string;
@@ -146,11 +152,15 @@ export function mountAssets(root: HTMLElement): () => void {
     renderIssuerField();
   }
 
+  /** The registry entry behind the asset picker, if any. */
+  function selectedEntry(): Registry[number] | null {
+    const value = assetSelect.value;
+    return registry.find((candidate) => (candidate.id === NATIVE ? "native" : candidate.id) === value) ?? null;
+  }
+
   /** The issuer commitment of the selected asset, if it has one. */
   function selectedIssuer(): string | null {
-    const value = assetSelect.value;
-    const entry = registry.find((candidate) => (candidate.id === NATIVE ? "native" : candidate.id) === value);
-    return entry?.issuer ?? null;
+    return selectedEntry()?.issuer ?? null;
   }
 
   /** An issued asset needs its seed to mint: offer the one this browser holds. */
@@ -250,42 +260,104 @@ export function mountAssets(root: HTMLElement): () => void {
       if (!wallet) {
         throw new Error("The wallet bundle is unavailable. Build it with `pnpm wasm`.");
       }
-      const address = addressOf(wallet);
       const issuer = selectedIssuer();
-      let seed: string | undefined;
-      if (issuer !== null) {
-        seed = issuerSeed.value.trim();
-        if (!/^[0-9a-f]{64}$/.test(seed)) {
-          throw new Error("This asset is issuer-gated: a 32-byte hex issuer seed is required.");
-        }
+      if (issuer === null) {
+        await mintFaucet(wallet, raw);
+      } else {
+        await mintIssued(wallet, issuer, raw);
       }
-      mintFeedback.textContent = "Minting…";
-      const state = await asset({
-        action: "mint",
-        asset: assetSelect.value || "native",
-        amount: raw,
-        address,
-        ...(seed === undefined ? {} : { issuer_seed: seed }),
-      });
-      apply(state);
-      if (state.error) throw new Error(state.error);
-      if (!state.minted) throw new Error("The node minted nothing.");
-      const opened = openedNote(wallet, state.minted);
-      if (opened.commitment !== state.minted.commitment) {
-        throw new Error("The node returned a note your wallet does not own.");
-      }
-      const ticker = symbolOf(registry, state.minted.asset);
-      track(state.minted, ticker);
-      receipt.append(receiptView(state.minted, ticker, opened.amount));
-      mintFeedback.textContent = `Minted ${opened.amount} ${ticker} · opened and matched by your wallet`;
-      mintFeedback.dataset.tone = "ok";
-      phrase.value = "";
     } catch (error) {
       mintFeedback.textContent = message(error);
       mintFeedback.dataset.tone = "error";
     } finally {
       mintButton.disabled = false;
     }
+  }
+
+  /** The native unit: a devnet faucet whose total the node journals. */
+  async function mintFaucet(wallet: WasmWallet, raw: string): Promise<void> {
+    mintFeedback.textContent = "Minting…";
+    const state = await asset({
+      action: "mint",
+      asset: assetSelect.value || "native",
+      amount: raw,
+      address: addressOf(wallet.address()),
+    });
+    apply(state);
+    if (state.error) throw new Error(state.error);
+    if (!state.minted) throw new Error("The node minted nothing.");
+    const opened = openMinted(wallet, state.minted);
+    const ticker = symbolOf(registry, state.minted.asset);
+    track(state.minted, ticker);
+    receipt.append(receiptView(state.minted, ticker, opened.amount));
+    mintFeedback.textContent = `Minted ${opened.amount} ${ticker} · opened and matched by your wallet`;
+    mintFeedback.dataset.tone = "ok";
+    phrase.value = "";
+  }
+
+  /**
+   * An issued asset: the note is sealed and the mint record is signed in this
+   * page, then the node only drafts and submits the block. The issuer seed
+   * never reaches the node.
+   */
+  async function mintIssued(wallet: WasmWallet, issuer: string, raw: string): Promise<void> {
+    const entry = selectedEntry();
+    if (!entry) throw new Error("The selected asset is not in the registry.");
+    const seed = issuerSeed.value.trim();
+    if (!/^[0-9a-f]{64}$/.test(seed)) {
+      throw new Error(
+        "This asset is issuer-gated: paste its 32-byte issuer seed (the browser that registered it holds one).",
+      );
+    }
+    mintFeedback.textContent = "Sealing the note…";
+    const sealed = sealedOutput(
+      wallet.seal_note(
+        JSON.stringify({
+          address: addressOf(wallet.address()),
+          counter: randomCounter(),
+          amount: raw,
+          rho: randomHex(32),
+          asset: entry.id,
+        }),
+      ),
+    );
+    mintFeedback.textContent = "Signing the mint in this page…";
+    const signed = await signMint({
+      seed,
+      descriptor: { name: entry.name, symbol: entry.symbol, decimals: entry.decimals, issuer },
+      amount: raw,
+      commitment: sealed.commitment,
+    });
+    if (!signed) {
+      throw new Error("The signing helper is unavailable. Build the wasm bundle with `pnpm wasm`.");
+    }
+    if (signed.asset !== entry.id) {
+      throw new Error("The signed record does not name the selected asset.");
+    }
+    const note: MintedNote = {
+      asset: entry.id,
+      amount: raw,
+      commitment: sealed.commitment,
+      envelope: sealed.envelope,
+      payload: sealed.payload,
+    };
+    // Open the note before publishing: a sealed note the wallet cannot read
+    // must never reach the chain as an untracked mint.
+    const opened = openMinted(wallet, note);
+    mintFeedback.textContent = "Drafting the block…";
+    const draft = await draftBlock([sealed.commitment], [], [signed.mint]);
+    mintFeedback.textContent = "Submitting…";
+    const blockId = await submitBlock(draft.block);
+    if (!(await fetchNote(sealed.commitment))) {
+      throw new Error("The node accepted the block but does not index the minted note.");
+    }
+    const ticker = symbolOf(registry, note.asset);
+    track(note, ticker);
+    receipt.append(receiptView(note, ticker, opened.amount));
+    mintFeedback.textContent = `Minted ${opened.amount} ${ticker} · signed in this page · block ${shortHex(blockId)}`;
+    mintFeedback.dataset.tone = "ok";
+    phrase.value = "";
+    void load();
   }
 
   registerButton.addEventListener("click", () => {
@@ -377,7 +449,7 @@ export function mountAssets(root: HTMLElement): () => void {
       el(
         "p",
         { class: "card-note" },
-        "Devnet faucet: seals a real note to your phrase's address and submits its commitment. Keys stay in this page.",
+        "Seals a real note to your phrase's address. The native unit is a devnet faucet; an issued asset is signed here, so the node never sees the issuer seed.",
       ),
       el("div", { class: "form-row" }, el("label", { class: "field" }, el("span", {}, "Recovery phrase"), phrase)),
       el(
@@ -464,29 +536,15 @@ function symbolOf(registry: Registry, id: string): string {
   return registry.find((entry) => entry.id === id)?.symbol ?? shortHex(id);
 }
 
-function addressOf(wallet: WasmWallet): Address {
-  const value = object(JSON.parse(wallet.address()), "address");
-  exact(value, "address", ["view_pk", "spend_pk"]);
-  return {
-    view_pk: text(value.view_pk, "address.view_pk"),
-    spend_pk: text(value.spend_pk, "address.spend_pk"),
-  };
-}
-
-function openedNote(wallet: WasmWallet, note: MintedNote): { amount: string; commitment: string } {
-  const raw = wallet.open_note(JSON.stringify({ envelope: note.envelope, payload: note.payload }));
-  const value = object(JSON.parse(raw), "wallet answer");
-  if ("error" in value) {
-    exact(value, "wallet answer", ["error"]);
-    throw new Error(text(value.error, "wallet error"));
+/** Opens a minted note with the wallet that sealed it and checks it is ours. */
+function openMinted(wallet: WasmWallet, note: MintedNote): { amount: string; commitment: string } {
+  const opened = openedNote(
+    wallet.open_note(JSON.stringify({ envelope: note.envelope, payload: note.payload })),
+  );
+  if (opened.commitment !== note.commitment) {
+    throw new Error("The sealed note does not open to the commitment it was minted at.");
   }
-  exact(value, "wallet answer", ["note"]);
-  const opened = object(value.note, "note");
-  exact(opened, "note", ["amount", "rho", "asset", "owner", "commitment", "nullifier"]);
-  return {
-    amount: wad(opened.amount, "note.amount"),
-    commitment: text(opened.commitment, "note.commitment"),
-  };
+  return { amount: opened.amount, commitment: opened.commitment };
 }
 
 /** Local metadata only: a malformed entry is dropped, never half-read. */
