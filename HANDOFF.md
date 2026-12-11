@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 3/44 tasks open (2 externally blocked, 1 in progress) · updated by loop 18
+> dabba perpetual ledger — 3/44 tasks open · updated 2026-12-11T19:00:04.000Z
 
 ## Goal
 
@@ -315,9 +315,13 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 3/44 tasks open: 2 externally blocked (auditor; push credentials) and reproducible builds in progress. Next: run `scripts/repro-check.sh` (a double full build) and either check it off or diff the two artifacts; then fuzz the remaining decoders.
+/daloop continue the HANDOFF.md ledger in this repo — 3/44 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-works…
 
 ## Log
+
+### 2026-12-11T19:00:04.000Z — loop session 18 (write)
+- closed by: done · tasks 41/44 done
+- Loop session 18 reconciled the ledger and shipped roadmap 6 hardening; the only open tasks are the two externally blocked ones plus reproducible builds, which stays in progress with its findings recor
 
 ### 2026-12-11 (loop session 18)
 - closed by: continue · tasks 41/43 done (2 externally blocked)
