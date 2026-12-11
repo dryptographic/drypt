@@ -258,7 +258,10 @@ const RESPONSE_TAGS = [
 /** Validates one node response and returns it as the typed union. */
 export function decodeResponse(value: unknown): Response {
   const envelope = object(value, "response");
-  const tags = RESPONSE_TAGS.filter((tag) => tag in envelope);
+  // Own properties only: `in` would also see an inherited tag if anything in
+  // the page ever polluted Object.prototype, and a valid answer would then be
+  // rejected as ambiguous.
+  const tags = RESPONSE_TAGS.filter((tag) => Object.hasOwn(envelope, tag));
   if (tags.length !== 1) {
     malformed("response", `exactly one of ${RESPONSE_TAGS.join(", ")}`);
   }
