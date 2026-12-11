@@ -208,15 +208,19 @@ pub struct Header {
     pub prev: Node,
     pub notes_root: Node,
     pub nullifier_root: Node,
+    /// Commitment to this block's issuance records, so a relay cannot strip or
+    /// rewrite them without changing the block id.
+    pub issuance_root: Node,
 }
 
 impl Header {
     fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(8 + 32 * 3);
+        let mut out = Vec::with_capacity(8 + 32 * 4);
         out.extend_from_slice(&self.height.to_le_bytes());
         out.extend_from_slice(&self.prev);
         out.extend_from_slice(&self.notes_root);
         out.extend_from_slice(&self.nullifier_root);
+        out.extend_from_slice(&self.issuance_root);
         out
     }
 
@@ -226,12 +230,18 @@ impl Header {
     }
 }
 
-/// A block: a header plus the notes and nullifiers it introduces.
+/// A block: a header plus the notes, nullifiers and issuance records it
+/// introduces.
+///
+/// A mint record is opaque here: the ledger commits to it and the node's
+/// issuance rule (`drypt-asset`) interprets it. Keeping it opaque means the
+/// ledger stays a pure commitment machine and its codec has no policy in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
     pub header: Header,
     pub notes: Vec<Node>,
     pub nullifiers: Vec<Node>,
+    pub mints: Vec<Vec<u8>>,
 }
 
 /// Why a byte slice is not a canonical block.
@@ -305,14 +315,25 @@ impl<'a> Cursor<'a> {
         Ok(out)
     }
 
+    fn records(&mut self) -> Result<Vec<Vec<u8>>, CodecError> {
+        let count = self.u32()? as usize;
+        // Same discipline as `nodes`: a length prefix is never trusted.
+        let mut out = Vec::with_capacity(count.min(1024));
+        for _ in 0..count {
+            let len = self.u32()? as usize;
+            out.push(self.take(len)?.to_vec());
+        }
+        Ok(out)
+    }
+
     fn is_empty(&self) -> bool {
         self.offset == self.raw.len()
     }
 }
 
 impl Block {
-    /// Canonical wire encoding: header, then length-prefixed notes and
-    /// nullifiers.
+    /// Canonical wire encoding: header, then length-prefixed notes, nullifiers
+    /// and issuance records.
     #[allow(clippy::expect_used)] // 4 billion entries cannot fit in memory.
     pub fn encode(&self) -> Vec<u8> {
         let notes: u32 = self.notes.len().try_into().expect("note count fits u32");
@@ -321,8 +342,14 @@ impl Block {
             .len()
             .try_into()
             .expect("nullifier count fits u32");
-        let mut out =
-            Vec::with_capacity(8 + 32 * 3 + 8 + 32 * (self.notes.len() + self.nullifiers.len()));
+        let mints: u32 = self.mints.len().try_into().expect("mint count fits u32");
+        let mut out = Vec::with_capacity(
+            8 + 32 * 4
+                + 8
+                + 32 * (self.notes.len() + self.nullifiers.len())
+                + 4
+                + self.mints.iter().map(|m| 4 + m.len()).sum::<usize>(),
+        );
         out.extend_from_slice(&self.header.encode());
         out.extend_from_slice(&notes.to_le_bytes());
         for note in &self.notes {
@@ -331,6 +358,12 @@ impl Block {
         out.extend_from_slice(&nullifiers.to_le_bytes());
         for nullifier in &self.nullifiers {
             out.extend_from_slice(nullifier);
+        }
+        out.extend_from_slice(&mints.to_le_bytes());
+        for mint in &self.mints {
+            let len: u32 = mint.len().try_into().expect("mint record fits u32");
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(mint);
         }
         out
     }
@@ -342,8 +375,10 @@ impl Block {
         let prev = cursor.node()?;
         let notes_root = cursor.node()?;
         let nullifier_root = cursor.node()?;
+        let issuance_root = cursor.node()?;
         let notes = cursor.nodes()?;
         let nullifiers = cursor.nodes()?;
+        let mints = cursor.records()?;
         if !cursor.is_empty() {
             return Err(CodecError::TrailingData);
         }
@@ -353,9 +388,11 @@ impl Block {
                 prev,
                 notes_root,
                 nullifier_root,
+                issuance_root,
             },
             notes,
             nullifiers,
+            mints,
         })
     }
 }
@@ -371,9 +408,11 @@ mod codec_tests {
                 prev: [1u8; 32],
                 notes_root: [2u8; 32],
                 nullifier_root: [3u8; 32],
+                issuance_root: [4u8; 32],
             },
             notes: vec![[4u8; 32], [5u8; 32]],
             nullifiers: vec![[6u8; 32]],
+            mints: vec![vec![7u8; 5], vec![8u8; 9]],
         }
     }
 
@@ -391,9 +430,11 @@ mod codec_tests {
                 prev: [0u8; 32],
                 notes_root: [0u8; 32],
                 nullifier_root: [0u8; 32],
+                issuance_root: [0u8; 32],
             },
             notes: Vec::new(),
             nullifiers: Vec::new(),
+            mints: Vec::new(),
         };
         assert_eq!(Block::decode(&block.encode()).expect("decode"), block);
     }
@@ -417,6 +458,7 @@ pub enum LedgerError {
     DoubleSpend(Node),
     NotesRoot { expected: Node, found: Node },
     NullifierRoot { expected: Node, found: Node },
+    IssuanceRoot { expected: Node, found: Node },
 }
 
 impl fmt::Display for LedgerError {
@@ -450,6 +492,14 @@ impl fmt::Display for LedgerError {
                     hex32(expected)
                 )
             }
+            Self::IssuanceRoot { expected, found } => {
+                write!(
+                    f,
+                    "issuance root {} does not match {}",
+                    hex32(found),
+                    hex32(expected)
+                )
+            }
         }
     }
 }
@@ -464,6 +514,15 @@ fn fold_nullifiers<H: NodeHasher>(hasher: &H, spent: &BTreeSet<Node>) -> Node {
     let mut acc = hasher.empty();
     for n in spent {
         acc = hasher.inner(&acc, n);
+    }
+    acc
+}
+
+/// Folds issuance records into the header commitment, in block order.
+fn fold_records<H: NodeHasher>(hasher: &H, records: &[Vec<u8>]) -> Node {
+    let mut acc = hasher.empty();
+    for record in records {
+        acc = hasher.inner(&acc, &hasher.leaf(record));
     }
     acc
 }
@@ -485,6 +544,7 @@ impl<H: NodeHasher> Ledger<H> {
             prev: hasher.empty(),
             notes_root: hasher.empty(),
             nullifier_root: hasher.empty(),
+            issuance_root: hasher.empty(),
         };
         Self {
             hasher,
@@ -528,8 +588,14 @@ impl<H: NodeHasher> Ledger<H> {
         self.mmr.prove(index)
     }
 
-    /// Build the next block for the given notes and nullifiers.
-    pub fn draft(&self, notes: Vec<Node>, nullifiers: Vec<Node>) -> Result<Block, LedgerError> {
+    /// Build the next block for the given notes, nullifiers and issuance
+    /// records.
+    pub fn draft(
+        &self,
+        notes: Vec<Node>,
+        nullifiers: Vec<Node>,
+        mints: Vec<Vec<u8>>,
+    ) -> Result<Block, LedgerError> {
         let mut mmr = self.mmr.clone();
         let mut spent = self.spent.clone();
         for n in &nullifiers {
@@ -546,9 +612,11 @@ impl<H: NodeHasher> Ledger<H> {
                 prev: self.tip(),
                 notes_root: mmr.root(&self.hasher),
                 nullifier_root: fold_nullifiers(&self.hasher, &spent),
+                issuance_root: fold_records(&self.hasher, &mints),
             },
             notes,
             nullifiers,
+            mints,
         })
     }
 
@@ -590,6 +658,13 @@ impl<H: NodeHasher> Ledger<H> {
             return Err(LedgerError::NullifierRoot {
                 expected: nullifier_root,
                 found: block.header.nullifier_root,
+            });
+        }
+        let issuance_root = fold_records(&self.hasher, &block.mints);
+        if block.header.issuance_root != issuance_root {
+            return Err(LedgerError::IssuanceRoot {
+                expected: issuance_root,
+                found: block.header.issuance_root,
             });
         }
         self.mmr = mmr;
@@ -699,25 +774,37 @@ mod tests {
         let hasher = TestHasher;
         let mut ledger = Ledger::new(hasher);
         let block = ledger
-            .draft(vec![[1u8; 32], [2u8; 32]], vec![[9u8; 32]])
+            .draft(vec![[1u8; 32], [2u8; 32]], vec![[9u8; 32]], vec![vec![1, 2, 3]])
             .expect("valid draft");
         ledger.apply(&block).expect("valid block");
         assert_eq!(ledger.note_count(), 2);
         assert!(ledger.is_spent(&[9u8; 32]));
 
         let err = ledger
-            .draft(vec![[3u8; 32]], vec![[9u8; 32]])
+            .draft(vec![[3u8; 32]], vec![[9u8; 32]], vec![])
             .expect_err("double spend");
         assert_eq!(err, LedgerError::DoubleSpend([9u8; 32]));
 
-        let mut bad = ledger.draft(vec![[4u8; 32]], vec![]).expect("valid draft");
+        let mut bad = ledger
+            .draft(vec![[4u8; 32]], vec![], vec![])
+            .expect("valid draft");
         bad.header.notes_root = [0u8; 32];
         assert!(matches!(
             ledger.apply(&bad),
             Err(LedgerError::NotesRoot { .. })
         ));
 
-        let mut wrong = ledger.draft(vec![], vec![]).expect("valid draft");
+        // An issuance record that the header does not commit to is rejected.
+        let mut stripped = ledger
+            .draft(vec![], vec![], vec![vec![7, 7]])
+            .expect("valid draft");
+        stripped.mints.clear();
+        assert!(matches!(
+            ledger.apply(&stripped),
+            Err(LedgerError::IssuanceRoot { .. })
+        ));
+
+        let mut wrong = ledger.draft(vec![], vec![], vec![]).expect("valid draft");
         wrong.header.height = 99;
         assert!(matches!(
             ledger.apply(&wrong),
@@ -731,7 +818,9 @@ mod tests {
         let mut ledger = Ledger::new(hasher);
         let before_tip = ledger.tip();
         let before_count = ledger.note_count();
-        let mut block = ledger.draft(vec![[1u8; 32]], vec![]).expect("valid draft");
+        let mut block = ledger
+            .draft(vec![[1u8; 32]], vec![], vec![])
+            .expect("valid draft");
         block.header.prev = [0u8; 32];
         assert!(ledger.apply(&block).is_err());
         assert_eq!(ledger.tip(), before_tip);

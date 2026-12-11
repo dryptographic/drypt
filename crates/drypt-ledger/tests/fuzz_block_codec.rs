@@ -43,14 +43,16 @@ fn sample() -> Block {
             prev: [1u8; 32],
             notes_root: [2u8; 32],
             nullifier_root: [3u8; 32],
+            issuance_root: [4u8; 32],
         },
         notes: vec![[4u8; 32], [5u8; 32]],
         nullifiers: vec![[6u8; 32]],
+        mints: vec![vec![7u8; 5], vec![8u8; 9]],
     }
 }
 
-/// Offset of the notes count: the 104-byte header, then a `u32` length.
-const NOTES_COUNT: usize = 8 + 32 * 3;
+/// Offset of the notes count: the 136-byte header, then a `u32` length.
+const NOTES_COUNT: usize = 8 + 32 * 4;
 
 /// Applies one random corruption: a byte flip, a truncation, appended bytes, a
 /// burst of flips, or a hostile length prefix.
