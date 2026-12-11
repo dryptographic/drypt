@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 2/55 tasks open · updated 2026-12-11T20:49:00.000Z
+> dabba perpetual ledger — 10/63 tasks open · updated 2026-12-11T20:53:59.183Z
 
 ## Goal
 
@@ -67,6 +67,14 @@ the protocol underneath it.
 - [x] `drypt-cli` `/asset`: issuer registration, signed mint records for issued assets (chain state, not journaled), native faucet kept journaled, `reset` returns to chain state (18 tests).
 - [x] Note counter across JSON: the node's mint draws a 32-bit counter and `drypt-wasm` refuses a counter above 2^53-1 (found live: a full u64 counter arrived rounded and the mint receipt would not decode).
 - [x] Portal issuer custody: wasm `issuer_commitment`, `Assets` screen registration generates and stores the issuer seed, mint reuses it; wire mirror, sandbox decoders and fuzz corpus updated (33 tests, typecheck, build); live headless-Chrome run: register, mint 40, open the receipt, restart the node and still see 40.
+- [~] drypt-asset: issuer commitment in Descriptor, signed Mint record, Registry::apply_mint + tests
+- [ ] drypt-ledger: Block.mints + Header.issuance_root, codec, draft/apply, fuzz samples
+- [ ] drypt-node: enforce issuance on submit/replay, registry rebuild from blocks, RPC Draft.mints + AssetView.issuer
+- [ ] drypt-cli: /asset register issuer + mint signing, native faucet stays journaled, reset keeps chain assets
+- [ ] Consensus/CLI/demo call sites for the new draft signature
+- [ ] drypt-wasm: issuer_commitment helper; portal: wire mirror, Assets screen custody, sandbox decoder
+- [ ] Regenerate wire fixture; portal tests/typecheck/build; full workspace gates
+- [ ] Docs (AGENT.md, product-spec, TODO, HANDOFF) + commits
 
 ## State
 
@@ -378,9 +386,13 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 2/55 tasks still open, both externally blocked (a human auditor for the crypto/stable review; a git remote + credentials to push). In-workspace next candidates, from `docs/product-spec.md`: client-side mint signing (prepare → sign → submit) and a range proof binding a mint's public amount to its hidden note.
+/daloop continue the HANDOFF.md ledger in this repo — 10/63 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-work…
 
 ## Log
+
+### 2026-12-11T20:53:59.183Z — loop session 21 (write)
+- closed by: done · tasks 53/63 done
+- Consensus-enforced issuance is shipped end to end and verified; the two remaining ledger tasks are still externally blocked (auditor, push). - **Protocol** — a descriptor now commits to an issuer (BLA
 
 ### 2026-12-11T20:49:00.000Z — loop session 21 (write)
 - closed by: done · tasks 53/55 done
