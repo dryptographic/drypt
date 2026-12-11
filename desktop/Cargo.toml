@@ -14,5 +14,5 @@ tauri-build = "2.7.6"
 keyring = { version = "3.6", features = ["apple-native"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri = "2.12.7"
+tauri = { version = "2.12.7", features = ["devtools"] }
 thiserror = "2"

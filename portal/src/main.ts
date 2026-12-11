@@ -1,5 +1,6 @@
 import "./styles.css";
 import { desktopSettings } from "./desktop";
+import { mountTitlebar } from "./titlebar";
 import { setEndpoint, setTransport } from "./rpc";
 import { loadWasmNode } from "./wasm";
 import { mountAssets } from "./screens/assets";
@@ -25,6 +26,10 @@ const screens: Screen[] = [
 
 const app = document.querySelector<HTMLDivElement>("#app");
 if (!app) throw new Error("#app is missing from index.html");
+const root: HTMLDivElement = app;
+// Drop the static boot fallback from index.html; from here the app renders.
+root.replaceChildren();
+mountTitlebar();
 
 const tabs = el("nav", { class: "tabs", "aria-label": "Screens" });
 const tabLinks = new Map<string, HTMLAnchorElement>();
@@ -75,7 +80,46 @@ function render(): void {
   screenRoot.replaceChildren();
   screenRoot.dataset.screen = id;
   const screen = screens.find((candidate) => candidate.id === id);
-  if (screen) cleanup = screen.mount(screenRoot);
+  if (!screen) return;
+  try {
+    cleanup = screen.mount(screenRoot);
+  } catch (error) {
+    screenRoot.replaceChildren(
+      el(
+        "div",
+        { class: "notice notice-error", role: "alert" },
+        el("strong", {}, "This screen failed to mount"),
+        el("span", {}, error instanceof Error ? error.message : String(error)),
+      ),
+    );
+  }
+}
+
+/** Last-resort surface: the webview must never sit white and silent. */
+function bootFailure(error: unknown): void {
+  const detail = error instanceof Error ? error.message : String(error);
+  root.replaceChildren(
+    el(
+      "div",
+      { class: "shell" },
+      el(
+        "header",
+        { class: "bar" },
+        el("span", { class: "brand" }, el("span", { class: "mark", "aria-hidden": "true" }), "drypt"),
+      ),
+      el(
+        "main",
+        { class: "screen" },
+        el(
+          "div",
+          { class: "notice notice-error", role: "alert" },
+          el("strong", {}, "The portal did not boot"),
+          el("span", {}, detail),
+          el("span", {}, "Open devtools (⌥⌘I) for the full stack."),
+        ),
+      ),
+    ),
+  );
 }
 
 let booted = false;
@@ -90,13 +134,29 @@ window.addEventListener("hashchange", () => {
  * wasm bundle is missing the portal falls back to HTTP rather than failing.
  */
 async function boot(): Promise<void> {
-  const settings = await desktopSettings();
-  if (settings) setEndpoint(settings.node_endpoint);
-  if (import.meta.env.VITE_DRYPT_TRANSPORT === "wasm" && (await loadWasmNode())) {
-    setTransport("wasm");
+  try {
+    const settings = await desktopSettings();
+    if (settings) setEndpoint(settings.node_endpoint);
+    if (import.meta.env.VITE_DRYPT_TRANSPORT === "wasm") {
+      try {
+        if (await loadWasmNode()) setTransport("wasm");
+      } catch {
+        // Keep HTTP: the in-page node is an optimization, not a requirement.
+      }
+    }
+  } catch (error) {
+    console.error("drypt: boot", error);
   }
   booted = true;
   render();
+  window.dispatchEvent(new Event("drypt:booted"));
 }
 
-void boot();
+window.addEventListener("error", (event) => {
+  if (!booted) bootFailure(event.error ?? event.message);
+});
+window.addEventListener("unhandledrejection", (event) => {
+  if (!booted) bootFailure(event.reason);
+});
+
+void boot().catch(bootFailure);

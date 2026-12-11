@@ -9,7 +9,18 @@
   },
   "app": {
     "withGlobalTauri": true,
-    "windows": [{ "title": "Drypt", "width": 1280, "height": 800, "minWidth": 960, "minHeight": 640 }],
+    "windows": [
+      {
+        "title": "Drypt",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 960,
+        "minHeight": 640,
+        "resizable": true,
+        "decorations": false,
+        "theme": "Dark"
+      }
+    ],
     "security": { "csp": null }
   },
   "bundle": { "active": true, "targets": ["app"], "icon": ["icons/icon.png"] }

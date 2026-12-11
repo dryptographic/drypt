@@ -252,6 +252,36 @@ fn secret_delete(desktop: State<'_, Desktop>, name: String) -> Result<(), String
         .map_err(|error| error.to_string())
 }
 
+/// Opens the webview inspector. The shell is built with the `devtools`
+/// feature so this works in release too, not only in debug builds.
+#[tauri::command]
+fn open_devtools(window: tauri::WebviewWindow) {
+    window.open_devtools();
+}
+
+#[tauri::command]
+fn window_minimize(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.minimize().map_err(|error| error.to_string())
+}
+
+/// Maximizes or restores, returning the new maximized state.
+#[tauri::command]
+fn window_toggle_maximize(window: tauri::WebviewWindow) -> Result<bool, String> {
+    let maximized = window.is_maximized().map_err(|error| error.to_string())?;
+    if maximized {
+        window.unmaximize()
+    } else {
+        window.maximize()
+    }
+    .map_err(|error| error.to_string())?;
+    Ok(!maximized)
+}
+
+#[tauri::command]
+fn window_close(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.close().map_err(|error| error.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -259,7 +289,11 @@ fn main() {
             settings_set_node_endpoint,
             secret_set,
             secret_get,
-            secret_delete
+            secret_delete,
+            open_devtools,
+            window_minimize,
+            window_toggle_maximize,
+            window_close
         ])
         .setup(|app| {
             let path = app
@@ -276,6 +310,10 @@ fn main() {
             if let Some(window) = app.get_webview_window("main") {
                 if let Some(placement) = current.window {
                     restore_placement(&window, placement);
+                }
+                // Opt-in, so a normal launch stays quiet.
+                if std::env::var_os("DRYPT_DEVTOOLS").is_some() {
+                    window.open_devtools();
                 }
             }
 

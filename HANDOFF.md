@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 1/16 tasks open · updated 2026-12-11T16:46:36.000Z
+> dabba perpetual ledger — 1/21 tasks open · updated 2026-12-11T16:52:42.816Z
 
 ## Goal
 
@@ -28,6 +28,11 @@ the protocol underneath it.
 - [x] Durable node state so a wallet's funds survive a restart.
 - [x] Wallet note custody in the portal: import, hold, spend, keep the change.
 - [x] Trading desk: pools per asset pair, quotes and slippage (product spec roadmap 4).
+- [x] drypt-amm: canonical Pair, Pools registry, quote + slippage helper, tests (13 passed)
+- [x] drypt-cli /amm sandbox: pair-addressed pools, quote action, tolerance slippage, tests (13 passed)
+- [x] Portal: sandbox decoders, Trade screen (pair picker, live quote, slippage), tests (27 passed)
+- [x] Verify: cargo tests + clippy, portal tests/typecheck/build, live headless-Chrome run
+- [x] Update HANDOFF.md ledger and commit in focused slices (6e4f7c7, 572d2be)
 
 ## State
 
@@ -172,9 +177,13 @@ the protocol underneath it.
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — the external audit is still blocked on an outside auditor (the only open task). Trading (product spec roadmap 4) is done. Next real gap: roadmap 5 (multi-node testnet, faucet, indexer), or close the desktop-shell item once a machine with screen capture can check it. Read HANDOFF.md first, verify state, then continue.
+/daloop continue the HANDOFF.md ledger in this repo — 1/21 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision.. Read HANDOFF.md first, verify state, then finish the remai…
 
 ## Log
+
+### 2026-12-11T16:52:42.816Z — loop session 12 (write)
+- closed by: done · tasks 20/21 done
+- Trading desk shipped end to end — pools per asset pair, read-only quotes and slippage as a first-class bound (product spec roadmap 4) — committed as 6e4f7c7 and 572d2be on main, never pushed; all back
 
 ### 2026-12-11 - loop session 14
 
@@ -332,62 +341,3 @@ the protocol underneath it.
 - Environment: a stale Vite dev server (PID 55506) and a stale `drypt serve`
   hold 4175 and 8787; both were worked around (port 4176 with `--bypass-lock`,
   node on 8788) rather than reaped.
-
-### 2026-12-11 - loop session 10
-
-- Diagnosed the ledger first: the only open task is the external audit, which
-  no in-workspace work can close (re-scoped in session 9), so I took the gap the
-  Resume itself named - end-to-end coverage of the wire contract's TS mirror.
-- Split the contract out of `portal/src/rpc.ts` into `portal/src/wire.ts`:
-  types, request builders and strict decoders. The decoders check every
-  variant's exact field set and types, so a response with an unknown, missing
-  or mistyped field is rejected with a `Malformed <path>` error instead of
-  being cast and half-read. `rpc.ts` keeps endpoint/wasm/fetch plus the
-  vault/amm sandbox clients (their shapes are `drypt serve`'s, not drypt-rpc's).
-- Added `crates/drypt-rpc/tests/wire_fixture.rs`: it renders every Request and
-  Response variant from the real Rust types into
-  `crates/drypt-rpc/tests/fixtures/wire.json` and asserts the file on disk.
-  Regeneration is `DRYPT_UPDATE_WIRE_FIXTURES=1`; without it a contract change
-  fails with a message saying what to regenerate and update.
-- Added `portal/tests/wire.test.ts`: request builders must equal the fixture's
-  requests, every response fixture must decode to exactly its own fields, and
-  15 off-contract shapes (null, an array, two variants, unknown variant, extra,
-  missing, mistyped, fractional, negative, wrong nested types) must throw.
-- Proved the gate can fail instead of assuming it: changing a fixture value
-  turned the Rust test red (the portal test rightly ignores pure values);
-  injecting an extra status field turned two portal tests red with
-  `Malformed status: expected exactly the fields ...`. Restored, both green.
-- Verified: `cargo test -p drypt-rpc` 5 passed (4 unit + fixture), `cargo
-  clippy -p drypt-rpc --all-targets -- -D warnings` clean, `pnpm -C portal
-  test` 11 passed, `pnpm -C portal typecheck` and `build` green.
-- No `.git` in this workspace, so nothing was committed.
-
-### 2026-12-10 - loop session 9
-
-- Diagnosed the stall from the log: sessions 7 and 8 both mined the same
-  external-audit task, which no in-workspace work can close. Re-scoped it to
-  `[~]` (blocked externally) instead of re-mining it.
-- Took the next real gap in the Goal: the portal is the surface for moving
-  funds *and trading*, but the AMM only existed in the CLI demo.
-- `drypt serve`: new `POST /amm` sandbox over `drypt-amm` (add, remove, swap,
-  reset, status) sharing the vault's bearer-token gate; `amm_state` renders
-  reserves, shares and the WAD price. New test `amm_surface_runs_the_pool`
-  covers liquidity, a fee-paying swap, a slippage rejection, a removal, a
-  missing field and a reset.
-- Portal: `portal/src/screens/trade.ts` (live pool card with a
-  constant-product gauge plus add/remove/swap/reset controls), the `amm`
-  client in `rpc.ts`, the route in `main.ts`, `/amm` in the Vite proxy, and
-  shared `.pool-card` / `.pool-head` styles. `AGENT.md` and the portal
-  package description updated.
-- Wrote the missing root `README.md`, and added the portal's first tests
-  (`portal/tests/format.test.ts` on Node's built-in runner, no new
-  dependencies; the boundary case immediately caught a wrong assumption about
-  `parseWad`'s range).
-- Verified: `cargo test -p drypt-cli` 8 passed, `cargo clippy -p drypt-cli
-  --all-targets -- -D warnings` clean, `pnpm -C portal typecheck` and `build`
-  green, and headless Chrome on the built app showed the Trade screen reading
-  the live pool (after a swap: 0.9803 B per A, reserves 101 /
-  99.012841965602938702, 100 shares) with the Vault screen unchanged.
-- Sandbox note: the stale node on 8787 and Vite on 5173 cannot be killed
-  (signals denied), so the end-to-end check used 8788 / 4174.
-- No `.git` in this workspace, so nothing was committed.
