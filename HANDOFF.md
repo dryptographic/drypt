@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 2/30 tasks open · updated 2026-12-11T18:02:40.600Z
+> dabba perpetual ledger — 2/33 tasks open · updated 2026-12-11T18:27:02Z
 
 ## Goal
 
@@ -20,7 +20,7 @@ the protocol underneath it.
 - [x] Research spike 4: prototype circuit for a range proof + amount
 - [x] Stability-pool share accounting (F4) and the internal-audit follow-ups.
 - [x] Audit package current: citations re-grounded to the post-asset-registry tree, snapshot re-pinned, gates re-run (crypto 14 + 4 KATs + 2 fuzz, stable 23, clippy clean). Workspace launch gate: `cargo test --workspace` exit 0 (32 targets, 0 failures), workspace clippy `-D warnings` exit 0.
-- [~] External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: needs an outside auditor engaged; the package is current at HEAD: snapshot 12/12 OK and the 43-test + clippy gate re-run 2026-12-11).
+- [~] External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-workspace work can close it; the package is current - snapshot 12/12 OK and the 43-test + clippy gate re-run 2026-12-11, re-verified by loop session 17).
 - [x] Trading surface in the portal over the real AMM (`/amm` sandbox).
 - [x] Repository README (the root had none).
 - [x] Portal test runner (Node's built-in runner, zero new dependencies).
@@ -41,10 +41,32 @@ the protocol underneath it.
 - [x] Expose assets through RPC, wasm and the portal wire mirror (`assets`/`asset` methods + `AssetView`, wasm facade test, portal mirror + regenerated fixture, Assets screen reads over RPC).
 - [x] Portal Assets surface + squared design system (Assets screen mounted in `portal/src/main.ts`; every border radius is 0 in `portal/src/styles.css`).
 - [x] Desktop shell: blank window, devtools, squared window (dark boot shell in `index.html`, Tauri `devtools` feature + `open_devtools`, `decorations: false` + drag-region titlebar).
-- [~] Verify both surfaces, commit, push (both surfaces are verified and the work is committed locally; push is blocked - this sandbox has no git remote or credentials).
+- [~] Push the repository to a remote (blocked: no git remote and no usable credentials in this sandbox - verified 2026-12-11 by loop session 17: `gh` config and `~/.ssh` are unreadable, no token is in the environment, and the twigpine mesh is public so pushing there would disclose the code. From a machine with credentials: `gh repo create <owner>/drypt --private --source=. --remote=origin --push`).
+- [x] Indexer contract: `drypt-rpc` gained `block {height}`, `blocks {from,count}` (capped at `MAX_BLOCK_WINDOW`) and `nullifier {nullifier}` with `BlockView` / `BlockHead` / `BlockWindow` / `NullifierView`; round-trip tests and the golden fixture regenerated.
+- [x] Indexer in the node: `drypt-node` keeps every applied block in order (rebuilt from the durable log on open) and serves the three queries; 15 tests pass, including a reopen test that reads block 2 back from disk.
+- [x] Indexer in the portal: `wire.ts` mirrors and strictly decodes the new variants; the Cloud screen is a chain browser (window, block detail, commitment and nullifier lookups); portal 30 tests, typecheck, build, and a live headless-Chrome run against a 3-block node.
 
 ## State
 
+- Session 19 (2026-12-11, loop 17/25): the two open tasks were re-verified
+  as honestly blocked (the external audit needs a human auditor; a push needs
+  credentials that this sandbox does not have - `gh` config and `~/.ssh` are
+  unreadable, no token is in the environment, and twigpine is a public mesh),
+  so the session took roadmap item 5: the indexer. `drypt-rpc` now has
+  `block {height}`, `blocks {from,count}` and `nullifier {nullifier}` with
+  typed views (`BlockView` carries the header fields plus the commitments and
+  nullifiers a block introduced; `BlockWindow` pages the chain; `NullifierView`
+  answers spent/unspent without linking a nullifier to a commitment).
+  `drypt-node` keeps every applied block in order - rebuilt from the durable
+  log on open - and serves the queries. The portal mirror decodes all of it
+  strictly and the Cloud screen became a chain browser: the last 10 blocks
+  (newest first), a block inspector, and commitment/nullifier lookups. The
+  faucet half of roadmap 5 already shipped as the Assets screen's "Mint to my
+  address" panel. Verified: workspace 18 test binaries 0 failures, clippy
+  `-D warnings` clean on `drypt-rpc` + `drypt-node`, portal 30 tests +
+  typecheck + build, audit snapshot 12/12 OK, and a live headless-Chrome run
+  against a seeded 3-block node (chain rows, block #2 detail, note leaf index
+  2, nullifier spent). Remaining for roadmap 5: the multi-node testnet.
 - Session 18 (2026-12-11, loop 16/25): both remaining tasks are still
   externally blocked (auditor, push), so the session re-verified the launch gate
   at HEAD (`a6c9b11`) and re-read the in-scope audit code adversarially.
@@ -252,9 +274,16 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 2/30 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: needs an outside auditor engaged; the package is c…
+/daloop continue the HANDOFF.md ledger in this repo — 2/33 tasks open, both externally blocked (outside auditor; push credentials). The indexer shipped in session 19; next product slice is roadmap 5's multi-node testnet, then roadmap 6 hardening.
 
 ## Log
+
+### 2026-12-11T18:27:02Z — loop session 17 (write)
+- closed by: done · tasks 2/33 open
+- roadmap 5 indexer shipped end to end: `drypt-rpc` block/blocks/nullifier contract, `drypt-node` block index served over RPC, portal wire mirror, Cloud chain browser and lookups
+- re-scoped the two open tasks with verified evidence (no remote/credentials; the audit needs a human auditor) instead of repeating the no-op verification loop
+- verified: workspace 18 test binaries 0 failures, clippy `-D warnings` clean on rpc + node, portal 30 tests + typecheck + build, audit snapshot 12/12 OK, live headless-Chrome run on a seeded 3-block node
+- remaining for roadmap 5: multi-node testnet
 
 ### 2026-12-11T18:02:40.599Z — loop session 16 (write)
 - closed by: done · tasks 28/30 done
