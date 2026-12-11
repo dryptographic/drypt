@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 2/65 tasks open · updated 2026-12-11T22:12:00Z
+> dabba perpetual ledger — 7/70 tasks open · updated 2026-12-11T22:14:24.736Z
 
 ## Goal
 
@@ -77,6 +77,11 @@ the protocol underneath it.
 - [x] Docs (AGENT.md, product-spec, TODO, HANDOFF) + commits (duplicate; shipped in session 23's commits e6ada58, 9fa6d41)
 - [x] Client-side mint signing: wasm `sign_mint` builds the signed `Mint` record in the page, the Assets screen seals the note and submits through `draft`/`submit`, so an issuer seed never reaches the node. Verified: `drypt-wasm` 9 tests + clippy clean, `pnpm wasm:check` signs a mint on the rebuilt artifact, portal 33 tests + typecheck + build, live headless-Chrome register → mint 40 → wallet opened the receipt → node registry still 40 after a restart.
 - [x] `drypt-cli` lib target + sandbox-decoder fuzzing: the command now lives in `src/lib.rs` behind `run()`, `src/main.rs` is a thin wrapper, and the `/vault` `/amm` `/asset` JSON handlers are public. New `crates/drypt-cli/tests/fuzz_sandbox_json.rs` mutates a request corpus with a seeded splitmix64 PRNG and asserts every answer is JSON that describes the engines truthfully and that a refused action never moves them (plus minted totals only shrink on `reset`, and hostile shapes are answered not fatal). Teeth proven both ways: a lying `total_debt` and a refused mint that still minted each fail the suite. Verified: `drypt-cli` 18 unit + 3 fuzz tests, workspace 232 tests 0 failures, workspace clippy `-D warnings` clean.
+- [~] Split drypt-cli into lib.rs + thin main.rs, expose the sandbox handlers
+- [ ] Verify the split: cargo test -p drypt-cli + clippy
+- [ ] Write seeded-mutation fuzz suite for /vault /amm /asset JSON handlers
+- [ ] Prove the fuzz has teeth (inject a bug, watch it fail)
+- [ ] Run workspace gates and update HANDOFF.md, commit in slices
 
 ## State
 
@@ -423,9 +428,13 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 2/65 tasks still open, both externally blocked (the audit needs an outside auditor; the push needs a remote and credentials). Next reachable product work is in `docs/product-spec.md`'s open questions: the stable unit's collateral asset, a public burn, or binding the hidden mint amount with a range proof (the last one waits on the audit). Roadmap 6's decoder fuzzing is now complete on every surface.
+/daloop continue the HANDOFF.md ledger in this repo — 7/70 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-works…
 
 ## Log
+
+### 2026-12-11T22:14:24.736Z — loop session 23 (write)
+- closed by: done · tasks 63/70 done
+- drypt-cli is now a library plus a thin binary, and its three untrusted sandbox JSON handlers are fuzz-tested - the last recorded in-workspace hardening item, shipped in three commits (ea93621, 1d193dd
 
 ### 2026-12-11T22:12:00Z — loop session 23 (write)
 - closed by: done · tasks 63/65 done (2 externally blocked)
@@ -535,7 +544,3 @@ audit and a push (no remote in this sandbox).
 ### 2026-12-11T17:10:16.093Z — loop session 13 (write)
 - closed by: done · tasks 22/30 done
 - Audit package repaired and re-pinned, seeded mutation fuzzing added, and the asset representation audited with one durability fix landed. The only task that cannot be closed in-workspace is the extern
-
-### 2026-12-11T16:59:42.871Z — loop session 13 (write)
-- closed by: done · tasks 21/29 done
-- Shipped the asset-registry slice and the desktop-shell pass; all in-repo checks are green, while push and visual window verification are blocked by this sandbox. - **Protocol** — `Note.policy` is now
