@@ -549,7 +549,6 @@ struct ServeState {
     node: RpcNode,
     engine: StableEngine,
     amm: Pools,
-    assets: AssetRegistry,
     price: u128,
     /// Bearer token required on the stateful routes, when set.
     token: Option<String>,
@@ -1094,22 +1093,33 @@ fn asset_state(
 fn handle_asset(state: &mut ServeState, body: &str, replay: bool) -> String {
     let request: serde_json::Value = match serde_json::from_str(body) {
         Ok(request) => request,
-        Err(error) => return asset_state(&state.assets, None, None, Some(error.to_string())),
+        Err(error) => return asset_state(state.node.assets(), None, None, Some(error.to_string())),
     };
+    let action = request["action"].as_str().unwrap_or_default();
+    // Registry actions are deterministic, so they are journaled before they
+    // run and a replay reproduces them exactly. A mint is not: it seals a note
+    // and submits it to the node, so it is journaled only once the node holds
+    // the note. A crash can then under-count `minted`, but a restart can never
+    // claim a note that does not exist.
+    if !replay && action != "mint" {
+        if let Err(error) = record_if_mutating(state, "asset", body) {
+            return asset_state(state.node.assets(), None, None, Some(error));
+        }
+    }
     let mut minted = None;
-    let outcome: Result<String, String> = match request["action"].as_str().unwrap_or_default() {
+    let outcome: Result<String, String> = match action {
         "status" => Ok(String::new()),
         "reset" => {
-            state.assets = AssetRegistry::new();
+            *state.node.assets_mut() = AssetRegistry::new();
             Ok("registry reset".into())
         }
         "register" => register_asset(state, &request),
-        "mint" => mint_asset(state, &request, replay, &mut minted),
+        "mint" => mint_asset(state, &request, body, replay, &mut minted),
         other => Err(format!("unknown action {other:?}")),
     };
     match outcome {
-        Ok(event) => asset_state(&state.assets, minted, Some(event), None),
-        Err(error) => asset_state(&state.assets, minted, None, Some(error)),
+        Ok(event) => asset_state(state.node.assets(), minted, Some(event), None),
+        Err(error) => asset_state(state.node.assets(), minted, None, Some(error)),
     }
 }
 
@@ -1120,7 +1130,8 @@ fn register_asset(state: &mut ServeState, request: &serde_json::Value) -> Result
     let decimals = u8::try_from(decimals).map_err(|_| "decimals must fit in a byte")?;
     let descriptor = Descriptor::new(name, symbol, decimals).map_err(|error| error.to_string())?;
     let id = state
-        .assets
+        .node
+        .assets_mut()
         .register(descriptor)
         .map_err(|error| error.to_string())?;
     Ok(format!("registered {symbol} · {}", hex::encode(id)))
@@ -1129,6 +1140,7 @@ fn register_asset(state: &mut ServeState, request: &serde_json::Value) -> Result
 fn mint_asset(
     state: &mut ServeState,
     request: &serde_json::Value,
+    body: &str,
     replay: bool,
     minted: &mut Option<serde_json::Value>,
 ) -> Result<String, String> {
@@ -1147,7 +1159,7 @@ fn mint_asset(
 
     // Mint into a copy first: a sealing or submission failure must leave the
     // registry exactly as it was.
-    let mut registry = state.assets.clone();
+    let mut registry = state.node.assets().clone();
     let total = registry.mint(asset, amount).map_err(|error| error.to_string())?;
     let symbol = registry
         .get(&asset)
@@ -1155,7 +1167,7 @@ fn mint_asset(
         .unwrap_or_default();
 
     if replay {
-        state.assets = registry;
+        *state.node.assets_mut() = registry;
         return Ok(format!("replayed mint of {amount} {symbol}"));
     }
 
@@ -1207,12 +1219,19 @@ fn mint_asset(
                 },
                 "payload": hex::encode(&sealed.payload),
             }));
-            state.assets = registry;
-            Ok(format!(
+            *state.node.assets_mut() = registry;
+            let event = format!(
                 "minted {amount} {symbol} · total {total} · note {} · block {}",
                 &hex::encode(commitment)[..12],
                 &block_id[..12.min(block_id.len())]
-            ))
+            );
+            // The note is on chain now, so the mint stands even if the
+            // journal write fails; the warning makes the durability gap
+            // visible instead of pretending the mint did not happen.
+            match state.record("asset", body) {
+                Ok(()) => Ok(event),
+                Err(error) => Ok(format!("{event} · warning: {error}")),
+            }
         }
         Response::Error(error) => Err(error.message),
         other => Err(format!("unexpected submit answer: {other:?}")),
@@ -1276,7 +1295,6 @@ fn serve_state(data_dir: Option<&Path>, token: Option<String>) -> Result<ServeSt
         node,
         engine,
         amm: Pools::new(),
-        assets: AssetRegistry::new(),
         price: WAD,
         token,
         journal,
@@ -1416,10 +1434,7 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
         ("POST", "/asset") => {
             let response = {
                 let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
-                match record_if_mutating(&mut state, "asset", &body) {
-                    Ok(()) => handle_asset(&mut state, &body, false),
-                    Err(error) => asset_state(&state.assets, None, None, Some(error)),
-                }
+                handle_asset(&mut state, &body, false)
             };
             respond(reader.get_mut(), "200 OK", "application/json", &response)
         }
@@ -1681,12 +1696,22 @@ mod tests {
                 node: RpcNode::new(),
                 engine: StableEngine::new(Params::default()).expect("params"),
                 amm: Pools::new(),
-                assets: AssetRegistry::new(),
                 price: WAD,
                 token: token.map(str::to_owned),
                 journal: None,
             },
             request,
+        )
+    }
+
+    /// One JSON POST against `state` on an ephemeral port.
+    fn post(state: ServeState, path: &str, body: &str) -> String {
+        exchange(
+            state,
+            &format!(
+                "POST {path} HTTP/1.1\r\nHost: drypt\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ),
         )
     }
 
@@ -1735,7 +1760,6 @@ mod tests {
             node: RpcNode::open(&dir).expect("open"),
             engine: StableEngine::new(Params::default()).expect("params"),
             amm: Pools::new(),
-            assets: AssetRegistry::new(),
             price: WAD,
             token: None,
             journal: None,
@@ -1933,7 +1957,6 @@ mod tests {
             node: RpcNode::new(),
             engine: StableEngine::new(Params::default()).expect("params"),
             amm: Pools::new(),
-            assets: AssetRegistry::new(),
             price: WAD,
             token: None,
             journal: None,
@@ -1989,7 +2012,6 @@ mod tests {
             node: RpcNode::new(),
             engine: StableEngine::new(Params::default()).expect("params"),
             amm: Pools::new(),
-            assets: AssetRegistry::new(),
             price: WAD,
             token: None,
             journal: None,
@@ -2144,7 +2166,6 @@ mod tests {
             node: RpcNode::new(),
             engine: StableEngine::new(Params::default()).expect("params"),
             amm: Pools::new(),
-            assets: AssetRegistry::new(),
             price: WAD,
             token: None,
             journal: None,
@@ -2183,7 +2204,6 @@ mod tests {
             node: RpcNode::new(),
             engine: StableEngine::new(Params::default()).expect("params"),
             amm: Pools::new(),
-            assets: AssetRegistry::new(),
             price: WAD,
             token: None,
             journal: None,
@@ -2191,12 +2211,60 @@ mod tests {
         let answer = handle_asset(&mut replayed, &body, true);
         assert!(answer.contains("replayed mint"), "{answer}");
         assert_eq!(
-            replayed.assets.get(&NATIVE_ASSET).expect("native").minted,
+            replayed.node.assets().get(&NATIVE_ASSET).expect("native").minted,
             100
         );
         match replayed.node.handle(Request::Status) {
             Response::Status(status) => assert_eq!(status.height, 0),
             other => panic!("unexpected status {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_failed_mint_is_never_replayed() {
+        let dir = std::env::temp_dir().join(format!("drypt-mint-replay-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let view = kem_keypair(&[7u8; 64]);
+        let spend = kem_keypair(&[9u8; 64]);
+        let refused = serde_json::json!({
+            "action": "mint",
+            "asset": "native",
+            "amount": "100",
+            "address": { "view_pk": "not-hex", "spend_pk": hex::encode(&spend.public_key) },
+        })
+        .to_string();
+        let accepted = serde_json::json!({
+            "action": "mint",
+            "asset": "native",
+            "amount": "100",
+            "address": {
+                "view_pk": hex::encode(&view.public_key),
+                "spend_pk": hex::encode(&spend.public_key),
+            },
+        })
+        .to_string();
+
+        let state = serve_state(Some(&dir), None).expect("open");
+        let response = post(state, "/asset", &refused);
+        assert!(response.contains("\"error\":\"address.view_pk is not hex\""), "{response}");
+
+        // The refused mint sealed nothing, so a restart must not count it.
+        let state = serve_state(Some(&dir), None).expect("reopen");
+        assert_eq!(
+            state.node.assets().get(&NATIVE_ASSET).expect("native").minted,
+            0,
+            "a failed mint was resurrected by the replay"
+        );
+
+        let response = post(state, "/asset", &accepted);
+        assert!(response.contains("\"minted\":{"), "{response}");
+
+        let mut state = serve_state(Some(&dir), None).expect("reopen after a mint");
+        assert_eq!(state.node.assets().get(&NATIVE_ASSET).expect("native").minted, 100);
+        match state.node.handle(Request::Status) {
+            Response::Status(status) => assert_eq!(status.height, 1),
+            other => panic!("unexpected status {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
