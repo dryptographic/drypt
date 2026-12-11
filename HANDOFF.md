@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 3/44 tasks open · updated 2026-12-11T19:00:04.000Z
+> dabba perpetual ledger — 2/44 tasks open · updated 2026-12-11T19:22:18Z
 
 ## Goal
 
@@ -55,10 +55,25 @@ the protocol underneath it.
 - [x] HANDOFF.md: re-scope the two blocked tasks, check off the indexer tasks, journal (loop 18 reconciled this list; the two `[~]` tasks above remain externally blocked).
 - [x] Fuzz hardening (roadmap 6): seeded mutation fuzzing for the canonical block codec (`crates/drypt-ledger/tests/fuzz_block_codec.rs`), the node's JSON facade (`crates/drypt-node/tests/fuzz_handle_json.rs`) and the peer wire codec (`crates/drypt-consensus/tests/fuzz_wire.rs`) - 9 tests; decode never panics, accepted input is canonical (re-encoding reproduces it), hostile length prefixes fail without allocating, and a mutated block never advances the chain.
 - [x] HTTP head cap: `drypt serve` enforces its 16 KiB head budget while reading (`read_head_line`), so a client streaming an unterminated line can no longer grow memory past it; regression test sends exactly the budget and expects 431 (`crates/drypt-cli/src/main.rs`).
-- [~] Reproducible builds (roadmap 6): `scripts/repro-check.sh` rebuilds an artifact twice (incremental off, both target dirs remapped to one prefix, macOS linker UUID + ad-hoc signature stripped) and compares the bytes. Proven in parts: a `drypt-ledger` rlib rebuilds byte-identically across target dirs, and a hello-world Mach-O links byte-identically with `-no_uuid -no_adhoc_codesign`; the full `drypt-cli` run has not been re-run with the final flags (every run is a double full build) - next step: run `scripts/repro-check.sh`, then either check this off or diff the two artifacts.
+- [x] Reproducible builds (roadmap 6): `scripts/repro-check.sh` rebuilds an artifact twice (incremental off, both target dirs remapped to one prefix) and compares the bytes. Full `drypt-cli` run passes: `reproducible: drypt-cli debug/drypt 9e691ee3…`; the `drypt-ledger` rlib reproduces too (`90d13a33…`). macOS normalization happens on copies (strip -S drops the linker's OSO debug map, codesign removes the ad-hoc signature, the random LC_UUID is zeroed) because stripping at link time kills build scripts on arm64 (the kernel refuses unsigned binaries and dyld requires LC_UUID); the real artifacts stay signed and runnable.
 
 ## State
 
+- Session 21 (2026-12-11, loop 19/25): closed roadmap 6's reproducible
+  builds. `scripts/repro-check.sh` passes end to end:
+  `reproducible: drypt-cli debug/drypt 9e691ee3…`, and the `drypt-ledger`
+  rlib reproduces too (`90d13a33…`). The old recipe was broken on arm64
+  macOS: `-Wl,-no_uuid -Wl,-no_adhoc_codesign` in RUSTFLAGS also reaches
+  build scripts and proc macros, which then cannot execute (the kernel
+  kills unsigned binaries; dyld also rejects a missing LC_UUID), so the
+  build died with SIGKILL at proc-macro2. The script now builds normally
+  and normalizes copies for the comparison: strip -S (the linker's N_OSO
+  debug-map entries embed object paths that path remapping cannot
+  rewrite), codesign --remove-signature, and zeroing the random LC_UUID.
+  The real artifacts stay signed and runnable. Also re-verified this
+  session: portal typecheck green, and both remaining tasks are still
+  externally blocked (no remote, `~/.ssh` and gh config unreadable, no
+  token in the environment; the audit needs a human auditor).
 - Session 20 (2026-12-11, loop 18/25): reconciled the stale indexer
   sub-checklist at HEAD (it was a duplicate of already-shipped work; all six
   entries checked off with this session's gate output) and took roadmap 6's
@@ -315,9 +330,16 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 3/44 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-works…
+/daloop continue the HANDOFF.md ledger in this repo — 2/44 tasks still open, both externally blocked (external audit of `drypt-crypto` + the stable-unit math; push to a remote). Next reachable work: re-scope roadmap items from docs/product-spec.md into the ledger, or close the audit/push from a machine with an auditor and credentials.
 
 ## Log
+
+### 2026-12-11T19:22:18Z — loop session 19 (write)
+- closed by: done · tasks 42/44 done (2 externally blocked)
+- reproducible builds closed: full `drypt-cli` double build byte-identical after normalizing copies (`9e691ee3…`), and the `drypt-ledger` rlib reproduces (`90d13a33…`)
+- fixed the recipe: `-no_uuid -no_adhoc_codesign` in RUSTFLAGS broke the build (build scripts end up unsigned and arm64 macOS refuses to run them; dyld also requires LC_UUID), so normalization moved to copies: strip -S (OSO debug map), codesign --remove-signature, zero LC_UUID
+- verified: portal typecheck green; the two `[~]` tasks re-confirmed blocked (no git remote, `~/.ssh` and gh config unreadable, no token in the environment; external audit needs an auditor)
+- next: nothing reachable in this ledger without an auditor or push credentials
 
 ### 2026-12-11T19:00:04.000Z — loop session 18 (write)
 - closed by: done · tasks 41/44 done
