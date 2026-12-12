@@ -7,7 +7,9 @@ Orientation for agents and humans working in this repository.
 - `crates/` - the Rust workspace: crypto, note, ledger, rpc, node, stable, amm,
   connectors, agent, consensus, wasm, research prototypes, and the `drypt` CLI.
 - `portal/` - the Vite + TypeScript web portal (wallet, vault, trade, cloud).
-- `docs/` - integration notes, e.g. `docs/thaypley-connector.md`.
+- `docs/` - integration notes, e.g. `docs/thaypley-connector.md`, and the
+  constitution, `docs/dryptographic-manifest.md` - read it before changing an
+  invariant; `docs/adr/` records the decisions behind the primitives.
 
 ## Rust workspace
 

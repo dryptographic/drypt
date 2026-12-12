@@ -58,6 +58,8 @@ being skipped.
 
 `AGENT.md` is the orientation for agents and humans working in the repo;
 `HANDOFF.md` is the loop ledger and `TODO.md` the human-facing work list.
+`docs/dryptographic-manifest.md` is the constitution: what drypt is, what it
+claims, and the gates it has not passed yet.
 
 ## License
 
