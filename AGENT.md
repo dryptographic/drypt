@@ -125,3 +125,24 @@ HOME into the workspace:
   in `src/lib.rs`, and the `/vault` `/amm` `/asset` sandbox handlers are
   public, so `tests/fuzz_sandbox_json.rs` can fuzz them (answers stay faithful
   to the engines, refused actions never move them).
+- CORS is an allowlist, not `*`: `drypt serve` echoes only
+  `http://localhost:5173`, `http://127.0.0.1:5173` and the Tauri origins
+  (`tauri://localhost`, `http(s)://tauri.localhost`), and refuses a preflight
+  from anything else. Requests without an `Origin` (curl, the shell's health
+  probe) still work and get no CORS headers.
+- The desktop shell spawns its sidecar with a per-launch bearer token
+  (`DRYPT_SERVE_TOKEN`) and hands it to the portal through `node_token`;
+  `DRYPT_SERVE_TOKEN` still works for manual runs, paired with
+  `VITE_DRYPT_TOKEN`. The shell also keeps the sidecar's recent output in a
+  ring buffer (`node_log`) and starts it off the UI thread.
+- Portal custody is one sealed document, `drypt.vault.v1` (`portal/src/custody.ts`):
+  notes, issuer seeds, minted notes and tracked commitments migrate into it on
+  unlock, and a legacy key is deleted only after the sealed write succeeded.
+  The vault gate (`portal/src/vault-gate.ts`) unlocks it with the macOS
+  Keychain master key in the desktop shell (`desktop/src/vault.rs`) or an
+  Argon2id-derived passphrase key on the web (`drypt-wasm`'s `vault_key`,
+  `vault_seal`, `vault_open`). Five idle minutes, a hidden window (desktop) or
+  the header's lock button drop the key and reload into the gate
+  (`portal/src/lock.ts`).
+- The desktop shell ships a strict CSP (`desktop/tauri.conf.json`); a Rust test
+  fails the build if it is removed or gains `'unsafe-eval'`.
