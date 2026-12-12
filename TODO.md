@@ -4,6 +4,15 @@ _Updated 2026-12-12._
 
 ## Done and verified
 
+- **Market, marks and handles (2026-12-12, power session)**
+  - `POST /directory`: a signed @handle directory. A claim signs the canonical handle and the receiving address with a key derived from the wallet's spend seed (`drypt-rpc::handle_claim_message`, `drypt-wallet::sign_handle`, wasm `WasmWallet.handle_claim`); the node verifies it and enforces one owner per handle. Journaled beside the sandbox engines, no consensus change.
+  - Mint marks: `POST /asset {"action":"mark"}` stores an image sealed to the asset id (AES-GCM, `portal/src/mint-mark.ts`) and signed by the issuer over the asset id and the sealed hash (`drypt-asset::mark_message`, wasm `sign_mark`). The state carries `mark` per asset; the portal renders a QR at error correction H with the logo in its center, encoding `drypt://asset/<id>`.
+  - Market screen: searchable minted registry, per-asset stats, mark/detail view, guided pool creation, exact-math quote/swap, liquidity, and @handle lookup. `#/trade` remains an alias for `#/market`.
+  - Create screen: a four-step mint wizard (name, control, review, mark) with a local file picker; issuer custody and the mark are published without the node ever seeing a seed.
+  - Wallet: one session unlock shared by every screen, a portfolio with holdings by asset, receive/send, @handle claim, and the existing spend/change custody.
+  - Desktop: a node already on the configured port is reused only when it advertises the current API level and answers tokenless; otherwise the bundled sidecar starts on the next free port for that launch. The titlebar double-click is left to Tauri's drag-region handler (a second handler toggled it straight back).
+  - Verified: workspace 249 Rust tests 0 failures, `clippy -D warnings` clean, desktop 23 tests, portal 59 tests + typecheck + build, `pnpm wasm:check` (spend, mint, handle claim, mark signature), QR decoded by Chrome/macOS BarcodeDetector with and without the center logo, and a live headless-Chrome E2E: vault, handle claim, coin mint with mark, Market detail, pool open, quote, swap, Stable open/deposit/borrow and a six-screen sweep with zero console errors.
+
 - `drypt-crypto` - BLAKE3 domain-separated hashing, ML-KEM-768, ML-DSA-65, sealed notes.
 - `drypt-note` - view/spend split, commitments, nullifiers.
 - `drypt-wallet` - the client side: phrase-expanded view/spend seeds, note opening and view-only scan, output sealing, and the commitment/nullifier pair that spending reveals. Secrets are zeroized and `Debug` is redacted.

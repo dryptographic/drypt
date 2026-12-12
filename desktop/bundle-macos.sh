@@ -3,6 +3,16 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 STAGE="$ROOT/dist/dmg"
 APP="$STAGE/Drypt.app"
+
+# Build what the bundle contains instead of packaging whatever happens to be
+# in target/. A stale desktop binary is how the DMG once shipped a shell
+# compiled in Tauri's dev mode: it loaded devUrl and opened a blank window.
+(cd "$ROOT/portal" && pnpm build)
+cargo build --release --manifest-path "$ROOT/Cargo.toml" -p drypt-cli
+# `custom-protocol` embeds the portal; without it the webview points at
+# http://localhost:5173. `tauri dev` leaves the feature off on purpose.
+cargo build --release --manifest-path "$ROOT/desktop/Cargo.toml" --features custom-protocol
+
 rm -rf "$ROOT/dist"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$ROOT/desktop/target/release/drypt-desktop" "$APP/Contents/MacOS/Drypt"

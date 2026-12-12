@@ -87,6 +87,11 @@ HOME into the workspace:
 - `POST /vault` is the portal's stable-unit sandbox (open, deposit, mint,
   stability, unstake, claim, liquidate, redeem, reset, status). It runs the
   real `drypt-stable` engine and is deliberately separate from `drypt-rpc`.
+- `POST /directory` is the signed @handle directory (status, lookup, register,
+  reset). A claim signs the canonical handle plus the receiving address with a
+  key derived from the wallet's spend seed; the node verifies it and enforces
+  one owner per handle. It is node state, journaled beside the engines, not
+  chain state.
 - `POST /amm` is the portal's pool sandbox (add, remove, swap, quote, reset,
   status) over the real `drypt-amm` exchange. Pools are keyed by a canonical
   asset pair, so every action names `asset_a`/`asset_b` (32-byte hex ids) and
@@ -95,9 +100,12 @@ HOME into the workspace:
   derives the floor from its own quote and enforces the stricter bound).
   `portal/src/sandbox.ts` strictly decodes both sandbox shapes (their golden
   shapes are covered by `portal/tests/sandbox.test.ts`).
-- `POST /asset` is the portal's asset sandbox (status, register, mint, reset)
-  over the node's `drypt-asset` registry - the same registry the `assets` and
-  `asset` RPC methods read, so the sandbox and the contract cannot disagree.
+- `POST /asset` is the portal's asset sandbox (status, register, mint, mark,
+  reset) over the node's `drypt-asset` registry - the same registry the
+  `assets` and `asset` RPC methods read, so the sandbox and the contract
+  cannot disagree. `mark` publishes an issuer-signed image sealed to the asset
+  id (AES-GCM); the state carries it per asset and `reset` keeps only marks
+  whose asset survived.
   A descriptor may carry an issuer (the BLAKE3 commitment of an ML-DSA-65
   verifying key): the mint is a signed record inside a block, so its total is
   chain state that a restart rebuilds from the block log. The portal signs that
@@ -136,7 +144,11 @@ HOME into the workspace:
   (`DRYPT_SERVE_TOKEN`) and hands it to the portal through `node_token`;
   `DRYPT_SERVE_TOKEN` still works for manual runs, paired with
   `VITE_DRYPT_TOKEN`. The shell also keeps the sidecar's recent output in a
-  ring buffer (`node_log`) and starts it off the UI thread.
+  ring buffer (`node_log`) and starts it off the UI thread. Before reusing a
+  node already on the configured port it probes `/health`'s `api` level and
+  the tokenless contract; an incompatible (stale or token-protected) node is
+  left alone and the bundled sidecar starts on the next free port for that
+  launch, so the app never shows ONLINE while every screen fails.
 - Portal custody is one sealed document, `drypt.vault.v1` (`portal/src/custody.ts`):
   notes, issuer seeds, minted notes and tracked commitments migrate into it on
   unlock, and a legacy key is deleted only after the sealed write succeeded.
