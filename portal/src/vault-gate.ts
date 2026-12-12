@@ -166,7 +166,8 @@ export function mountVaultGate(): Promise<void> {
     );
     const feedback = el("p", { class: "feedback", "aria-live": "polite" });
     const title = el("h1", { id: "gate-title", tabindex: "-1" }, "Unlock your vault");
-    const lede = el("p", { class: "lede" });
+    // The copy swaps once the async vault probe answers; announce the swap.
+    const lede = el("p", { class: "lede", "aria-live": "polite" });
     const panel = el(
       "div",
       { class: "gate-panel" },
@@ -181,6 +182,12 @@ export function mountVaultGate(): Promise<void> {
       { class: "gate", role: "dialog", "aria-modal": "true", "aria-labelledby": "gate-title" },
       panel,
     );
+    // The gate is modal: the app behind it is inert until custody is installed,
+    // so Tab and assistive tech cannot reach the shell underneath. The
+    // attribute is restored to its prior state, never assumed absent.
+    const host = document.querySelector<HTMLElement>("#app");
+    const hostWasInert = host?.hasAttribute("inert") ?? false;
+    host?.setAttribute("inert", "");
     document.body.append(overlay);
     title.focus();
 
@@ -220,8 +227,36 @@ export function mountVaultGate(): Promise<void> {
 
     function finish(): void {
       overlay.remove();
+      if (host && !hostWasInert) host.removeAttribute("inert");
       resolve();
     }
+
+    /** Keeps Tab inside the modal, the same contract as the onboarding tour. */
+    function trap(event: KeyboardEvent): void {
+      const focusable = [
+        ...overlay.querySelectorAll<HTMLElement>(
+          "button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])",
+        ),
+      ].filter((node) => !node.hasAttribute("disabled") && !node.hidden);
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const current = document.activeElement;
+      if (!overlay.contains(current)) {
+        event.preventDefault();
+        first.focus();
+      } else if (event.shiftKey && (current === first || current === overlay || current === title)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && current === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
+    overlay.addEventListener("keydown", (event) => {
+      if (event.key === "Tab") trap(event);
+    });
 
     async function unlockDesktop(): Promise<void> {
       const status = await vaultStatus();

@@ -27,7 +27,12 @@ type View = {
 };
 
 export function mountNodeStatus(host: HTMLElement): () => void {
-  const chip = el("span", { class: "chip idle node-chip" }, "connecting");
+  // Only the phase lives in the live region: the height changes on every new
+  // block, and announcing it would make the header chatter. The summary's
+  // accessible name is its text, so both stay readable on focus.
+  const phaseText = el("span", { "aria-live": "polite" }, "connecting");
+  const heightText = el("span", { class: "node-height" });
+  const chip = el("span", { class: "chip idle node-chip" }, phaseText, heightText);
   const endpointLine = el("code", { class: "node-endpoint" }, "…");
   const protocolLine = el("span", { class: "node-protocol" });
   const errorLine = el("p", { class: "node-error" });
@@ -60,7 +65,7 @@ export function mountNodeStatus(host: HTMLElement): () => void {
   const details = el(
     "details",
     { class: "node-status" },
-    el("summary", { "aria-label": "Node status" }, chip),
+    el("summary", {}, chip),
     panel,
   );
   host.append(details);
@@ -84,13 +89,10 @@ export function mountNodeStatus(host: HTMLElement): () => void {
 
   function paint(next: View): void {
     view = next;
-    const label =
-      next.phase === "online"
-        ? next.height === null
-          ? "online"
-          : `online · height ${next.height}`
-        : next.phase;
-    if (chip.textContent !== label) chip.textContent = label;
+    if (phaseText.textContent !== next.phase) phaseText.textContent = next.phase;
+    const height =
+      next.phase === "online" && next.height !== null ? ` · height ${next.height}` : "";
+    if (heightText.textContent !== height) heightText.textContent = height;
     if (chip.dataset.phase !== next.phase) {
       chip.dataset.phase = next.phase;
       chip.className = `chip node-chip ${
