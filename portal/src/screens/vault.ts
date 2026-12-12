@@ -1,6 +1,6 @@
 import { formatPercent, formatWad, parseWad } from "../format";
 import { vault, type VaultAction, type VaultState } from "../rpc";
-import { el, glossaryNote, message, nodeProblem, problem, screenHead, spinner } from "../ui";
+import { arm, el, glossaryNote, message, nodeProblem, problem, screenHead, spinner } from "../ui";
 
 /** drypt-stable defaults (Params::default), as percentages. */
 const MIN_RATIO = 150;
@@ -9,8 +9,16 @@ const GAUGE_MAX = 300;
 
 type Control = {
   label: string;
+  group: "vault" | "pool" | "risk";
+  kind?: "primary" | "danger";
+  /** Present when the action is irreversible: the second click runs it. */
+  confirm?: string;
   build: (amount: string, price: string) => VaultAction | string;
 };
+
+function group(label: string, row: HTMLElement): HTMLElement {
+  return el("div", { class: "action-group" }, el("p", { class: "action-label" }, label), row);
+}
 
 function amountPayload(raw: string): string | null {
   return parseWad(raw);
@@ -29,9 +37,10 @@ export function mountVault(root: HTMLElement): () => void {
   const actions = el("div", { class: "actions" });
 
   const controls: Control[] = [
-    { label: "Open vault", build: () => ({ action: "open" }) },
+    { label: "Open vault", group: "vault", build: () => ({ action: "open" }) },
     {
       label: "Deposit",
+      group: "vault",
       build: (rawAmount) => {
         const parsed = amountPayload(rawAmount);
         return parsed === null ? "Amount is a decimal like 100 or 12.5." : { action: "deposit", amount: parsed };
@@ -39,6 +48,8 @@ export function mountVault(root: HTMLElement): () => void {
     },
     {
       label: "Mint DRIP",
+      group: "vault",
+      kind: "primary",
       build: (rawAmount, rawPrice) => {
         const parsedAmount = amountPayload(rawAmount);
         const parsedPrice = pricePayload(rawPrice);
@@ -48,29 +59,8 @@ export function mountVault(root: HTMLElement): () => void {
       },
     },
     {
-      label: "Pool deposit",
-      build: (rawAmount) => {
-        const parsed = amountPayload(rawAmount);
-        return parsed === null ? "Amount is a decimal like 100 or 12.5." : { action: "stability", amount: parsed };
-      },
-    },
-    {
-      label: "Pool withdraw",
-      build: (rawAmount) => {
-        const parsed = amountPayload(rawAmount);
-        return parsed === null ? "Amount is a decimal like 100 or 12.5." : { action: "unstake", amount: parsed };
-      },
-    },
-    { label: "Claim collateral", build: () => ({ action: "claim" }) },
-    {
-      label: "Liquidate",
-      build: (_rawAmount, rawPrice) => {
-        const parsed = pricePayload(rawPrice);
-        return parsed === null ? "Price is a positive decimal." : { action: "liquidate", price: parsed };
-      },
-    },
-    {
       label: "Redeem",
+      group: "vault",
       build: (rawAmount, rawPrice) => {
         const parsedAmount = amountPayload(rawAmount);
         const parsedPrice = pricePayload(rawPrice);
@@ -79,14 +69,58 @@ export function mountVault(root: HTMLElement): () => void {
         return { action: "redeem", amount: parsedAmount, price: parsedPrice };
       },
     },
-    { label: "Reset", build: () => ({ action: "reset" }) },
+    {
+      label: "Pool deposit",
+      group: "pool",
+      build: (rawAmount) => {
+        const parsed = amountPayload(rawAmount);
+        return parsed === null ? "Amount is a decimal like 100 or 12.5." : { action: "stability", amount: parsed };
+      },
+    },
+    {
+      label: "Pool withdraw",
+      group: "pool",
+      build: (rawAmount) => {
+        const parsed = amountPayload(rawAmount);
+        return parsed === null ? "Amount is a decimal like 100 or 12.5." : { action: "unstake", amount: parsed };
+      },
+    },
+    { label: "Claim collateral", group: "pool", build: () => ({ action: "claim" }) },
+    {
+      label: "Liquidate",
+      group: "risk",
+      confirm: "confirm liquidation",
+      build: (_rawAmount, rawPrice) => {
+        const parsed = pricePayload(rawPrice);
+        return parsed === null ? "Price is a positive decimal." : { action: "liquidate", price: parsed };
+      },
+    },
+    {
+      label: "Reset",
+      group: "risk",
+      kind: "danger",
+      confirm: "erase the sandbox",
+      build: () => ({ action: "reset" }),
+    },
   ];
 
   let busy = false;
 
+  const rows: Record<Control["group"], HTMLElement> = {
+    vault: el("div", { class: "actions" }),
+    pool: el("div", { class: "actions" }),
+    risk: el("div", { class: "actions" }),
+  };
+  actions.append(
+    group("Vault", rows.vault),
+    group("Stability pool", rows.pool),
+    group("Irreversible", rows.risk),
+  );
+
   const buttons = controls.map((control) => {
-    const button = el("button", { class: "button ghost", type: "button" }, control.label);
-    button.addEventListener("click", () => {
+    const kind = control.kind === "primary" ? "" : control.kind === "danger" ? " danger" : " ghost";
+    const button = el("button", { class: `button${kind}`, type: "button" }, control.label);
+    const act = (): void => {
       const payload = control.build(amount.value, price.value);
       if (typeof payload === "string") {
         feedback.textContent = payload;
@@ -94,8 +128,11 @@ export function mountVault(root: HTMLElement): () => void {
         return;
       }
       void run(payload);
-    });
-    actions.append(button);
+    };
+    const valid = (): boolean => typeof control.build(amount.value, price.value) !== "string";
+    if (control.confirm) arm(button, act, control.confirm, valid);
+    else button.addEventListener("click", act);
+    rows[control.group].append(button);
     return button;
   });
 

@@ -61,6 +61,43 @@ export function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * Two-click confirmation for irreversible actions: the first click arms the
+ * button for a few seconds, the second runs. Returns the disarm function so a
+ * caller can reset the button when the action's inputs change.
+ */
+export function arm(
+  button: HTMLButtonElement,
+  action: () => void,
+  confirmLabel = "confirm",
+  guard?: () => boolean,
+): () => void {
+  const label = button.textContent ?? "";
+  let armed = false;
+  let timer = 0;
+  function disarm(): void {
+    armed = false;
+    window.clearTimeout(timer);
+    button.textContent = label;
+    delete button.dataset.armed;
+  }
+  button.addEventListener("click", () => {
+    if (!armed) {
+      // Invalid inputs never arm: the guard reports its own error and the
+      // button stays innocent.
+      if (guard && !guard()) return;
+      armed = true;
+      button.textContent = confirmLabel;
+      button.dataset.armed = "true";
+      timer = window.setTimeout(disarm, 3_000);
+      return;
+    }
+    disarm();
+    action();
+  });
+  return disarm;
+}
+
 export function spinner(label: string): HTMLElement {
   return el(
     "div",

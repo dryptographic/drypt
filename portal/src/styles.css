@@ -195,7 +195,9 @@ body::before {
 h1 {
   margin: 0;
   font-family: var(--font-display);
-  font-weight: 500;
+  /* STALPH ships one 400 cut: never let the browser synthesize another. */
+  font-weight: 400;
+  font-synthesis: none;
   font-size: clamp(2rem, 4.4vw, 3rem);
   line-height: 1.02;
   letter-spacing: -0.02em;
@@ -429,6 +431,24 @@ h1 {
   background: rgba(155, 170, 209, 0.06);
 }
 
+/* The destructive variant: outlined, never filled, so it cannot be mistaken
+   for the primary action. The armed state is the second-click warning. */
+.button.danger {
+  background: transparent;
+  color: var(--danger);
+  border-color: rgba(255, 143, 122, 0.38);
+}
+
+.button.danger:hover {
+  border-color: var(--danger);
+  background: rgba(255, 143, 122, 0.08);
+}
+
+.button[data-armed="true"] {
+  border-color: var(--danger);
+  background: rgba(255, 143, 122, 0.12);
+}
+
 input,
 textarea,
 select {
@@ -457,7 +477,8 @@ select:focus-visible {
 }
 
 button:focus-visible,
-a:focus-visible {
+a:focus-visible,
+summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
@@ -513,6 +534,27 @@ a:focus-visible {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
+}
+
+/* One group per intent; irreversible actions never share a row with the
+   routine ones. */
+.action-groups {
+  display: grid;
+  gap: 16px;
+}
+
+.action-group {
+  display: grid;
+  gap: 8px;
+}
+
+.action-label {
+  margin: 0;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
 
 .feedback {
@@ -760,7 +802,24 @@ a:focus-visible {
     order: 3;
     width: 100%;
     margin-left: 0;
-    justify-content: space-between;
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    -webkit-overflow-scrolling: touch;
+  }
+  .tabs .tab {
+    flex: 0 0 auto;
+  }
+  /* The header wraps here, so an absolutely anchored popover can fall off the
+     left edge. Open, the node panel becomes an inline full-width disclosure. */
+  .node-status[open] {
+    order: 5;
+    width: 100%;
+  }
+  .node-panel {
+    position: static;
+    width: auto;
+    margin-top: 10px;
   }
   .status-head {
     flex-direction: column;
@@ -1305,7 +1364,8 @@ a:focus-visible {
 .glossary-head h2 {
   margin: 0;
   font-family: var(--font-display);
-  font-weight: 500;
+  font-weight: 400;
+  font-synthesis: none;
   font-size: 1.6rem;
 }
 

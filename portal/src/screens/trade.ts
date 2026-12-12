@@ -1,7 +1,7 @@
 import { formatWad, parseWad, shortHex } from "../format";
 import { amm, asset, type AmmAction, type AmmState } from "../rpc";
 import type { AmmPoolView, AmmQuote, AssetView } from "../sandbox";
-import { el, glossaryNote, message, nodeProblem, problem, screenHead, spinner } from "../ui";
+import { arm, el, glossaryNote, message, nodeProblem, problem, screenHead, spinner } from "../ui";
 
 /** Canonical pair order: the smaller id first, matching the pool key. */
 function canonical(a: string, b: string): { a: string; b: string } {
@@ -91,7 +91,7 @@ export function mountTrade(root: HTMLElement): () => void {
   const swapButton = el("button", { class: "button", type: "button" }, "Swap");
   const addButton = el("button", { class: "button ghost", type: "button" }, "Add liquidity");
   const removeButton = el("button", { class: "button ghost", type: "button" }, "Remove liquidity");
-  const resetButton = el("button", { class: "button ghost", type: "button" }, "Reset pool");
+  const resetButton = el("button", { class: "button danger", type: "button" }, "Reset pool");
   const buttons = [swapButton, addButton, removeButton, resetButton];
 
   function symbolOf(id: string): string {
@@ -387,18 +387,46 @@ export function mountTrade(root: HTMLElement): () => void {
     void run({ action: "add", asset_a: pair.a, asset_b: pair.b, amount_a: a, amount_b: b });
   });
 
-  removeButton.addEventListener("click", () => {
+  /** The removal input, or null after reporting why it is not usable. */
+  function removal(): { pair: { a: string; b: string }; shares: string } | null {
     const pair = currentPair();
-    if (!pair) return refuse("Pick two different assets.");
+    if (!pair) {
+      refuse("Pick two different assets.");
+      return null;
+    }
     const parsed = positive(shares);
-    if (parsed === null) return refuse("Shares are a positive decimal.");
-    void run({ action: "remove", asset_a: pair.a, asset_b: pair.b, shares: parsed });
-  });
+    if (parsed === null) {
+      refuse("Shares are a positive decimal.");
+      return null;
+    }
+    return { pair, shares: parsed };
+  }
 
-  resetButton.addEventListener("click", () => {
-    const pair = currentPair();
-    void run(pair ? { action: "reset", asset_a: pair.a, asset_b: pair.b } : { action: "reset" });
-  });
+  arm(
+    removeButton,
+    () => {
+      const pending = removal();
+      if (pending) {
+        void run({
+          action: "remove",
+          asset_a: pending.pair.a,
+          asset_b: pending.pair.b,
+          shares: pending.shares,
+        });
+      }
+    },
+    "confirm removal",
+    () => removal() !== null,
+  );
+
+  arm(
+    resetButton,
+    () => {
+      const pair = currentPair();
+      void run(pair ? { action: "reset", asset_a: pair.a, asset_b: pair.b } : { action: "reset" });
+    },
+    "erase the pool",
+  );
 
   async function load(): Promise<void> {
     poolSlot.replaceChildren(spinner("Reading the pools…"));
@@ -476,7 +504,13 @@ export function mountTrade(root: HTMLElement): () => void {
         { class: "form-row" },
         el("label", { class: "field" }, el("span", {}, "Shares"), shares),
       ),
-      el("div", { class: "actions" }, removeButton, resetButton),
+      el("div", { class: "actions" }, removeButton),
+      el(
+        "div",
+        { class: "action-group" },
+        el("p", { class: "action-label" }, "Irreversible"),
+        el("div", { class: "actions" }, resetButton),
+      ),
       feedback,
     ),
   );
