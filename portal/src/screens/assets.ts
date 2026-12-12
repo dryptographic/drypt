@@ -82,6 +82,13 @@ export function mountAssets(root: HTMLElement): () => void {
     "aria-label": "Amount in base units",
   });
   const mintButton = el("button", { class: "button", type: "button" }, "Mint to my address");
+  // Keep the phrase in a form (password-manager pairing, Enter submits) while
+  // the mint button stays the one path that runs.
+  const phraseForm = el("form", {}, phrase);
+  phraseForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    mintButton.click();
+  });
   const mintFeedback = el("p", { class: "feedback", "aria-live": "polite" });
   const receipt = el("div", { class: "slot", "aria-live": "polite" });
   const issuerSeed = el("input", {
@@ -460,7 +467,7 @@ export function mountAssets(root: HTMLElement): () => void {
         { class: "card-note" },
         "Seals a real note to your phrase's address. The native unit is a devnet faucet; an issued asset is signed here, so the node never sees the issuer seed.",
       ),
-      el("div", { class: "form-row" }, el("label", { class: "field" }, el("span", {}, "Recovery phrase"), phrase)),
+      el("div", { class: "form-row" }, el("label", { class: "field" }, el("span", {}, "Recovery phrase"), phraseForm)),
       el(
         "div",
         { class: "form-row" },

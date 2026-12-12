@@ -186,6 +186,13 @@ function walletCards(track: (commitment: string) => void, cleanups: Array<() => 
     "aria-label": "Recovery phrase",
   });
   const unlock = el("button", { class: "button", type: "button" }, "Unlock");
+  // The phrase lives in a form so password managers can pair it and Enter
+  // submits; the action stays the one the button runs.
+  const phraseForm = el("form", {}, phrase);
+  phraseForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    unlock.click();
+  });
   const addressSlot = el("div", { class: "slot", "aria-live": "polite" });
   const keyFeedback = el("p", { class: "feedback", "aria-live": "polite" });
 
@@ -610,7 +617,7 @@ function walletCards(track: (commitment: string) => void, cleanups: Array<() => 
       el(
         "div",
         { class: "form-row" },
-        el("label", { class: "field" }, el("span", {}, "Recovery phrase"), phrase),
+        el("label", { class: "field" }, el("span", {}, "Recovery phrase"), phraseForm),
       ),
       el("div", { class: "actions" }, unlock),
       addressSlot,

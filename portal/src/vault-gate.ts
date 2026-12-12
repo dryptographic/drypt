@@ -151,6 +151,19 @@ export function mountVaultGate(): Promise<void> {
     });
     const submit = el("button", { class: "button", type: "submit" }, "Unlock");
     const form = el("form", { class: "gate-form" });
+    // A hidden username lets password managers pair the passphrase with the
+    // vault, and keeps Chrome's password-form heuristic quiet.
+    form.append(
+      el("input", {
+        name: "username",
+        type: "text",
+        autocomplete: "username",
+        value: "drypt vault",
+        hidden: "true",
+        "aria-hidden": "true",
+        tabindex: "-1",
+      }),
+    );
     const feedback = el("p", { class: "feedback", "aria-live": "polite" });
     const title = el("h1", { id: "gate-title", tabindex: "-1" }, "Unlock your vault");
     const lede = el("p", { class: "lede" });
