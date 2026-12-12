@@ -52,7 +52,7 @@ export function mountDroplet(host: HTMLElement, options: DropletOptions = {}): (
   canvas.setAttribute("role", "img");
   canvas.setAttribute(
     "aria-label",
-    "drypt network: concentric rings of notes, nullifiers, and assets and issuers",
+    "Schematic of the drypt network: three rings for notes, nullifiers, and assets and issuers",
   );
   const still = el("div", { class: "droplet-still" });
   if (reduced) still.append(staticNetwork());
@@ -66,7 +66,7 @@ export function mountDroplet(host: HTMLElement, options: DropletOptions = {}): (
     el(
       "p",
       { class: "droplet-summary" },
-      "From the middle out: notes the chain has seen, nullifiers it has spent, and the asset and issuer registry around both. A pulse marks a new block.",
+      "A schematic, not a live tally: from the middle out, the note, nullifier, and asset/issuer registries. A pulse marks a new block.",
     ),
   );
 
