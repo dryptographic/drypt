@@ -1,6 +1,6 @@
 # drypt · work list
 
-_Updated 2026-12-11._
+_Updated 2026-12-12._
 
 ## Done and verified
 
@@ -27,7 +27,16 @@ _Updated 2026-12-11._
 - `docs/research-spikes.md` - open research questions (threshold signatures, VRFs, shielded staking, lattice SNARKs) with options and exit criteria.
 - `docs/thaypley-connector.md` - the connector integration contract.
 
-`cargo test --workspace` runs the whole workspace: 21 test binaries, 228 tests, 0 failures (session 23); the umbrella command can still hang during orchestration in some sandboxes (see below), in which case run `cargo test --workspace --no-run` and execute the printed binaries. `cargo test` in `desktop/`: 11 passed. `pnpm build` in `portal/` typechecks and bundles, and the wasm transport is smoke-tested by `pnpm wasm:check`.
+- **The constitution** - `docs/dryptographic-manifest.md` states what drypt is, what it claims and the gates (G0-G5) it has not passed; it is linked from `README.md` and `AGENT.md`.
+- **Portal accessibility (P0)** - the vault gate is truly modal (`#app` inert, Tab trapped), the node chip announces phase changes and carries height in its summary text, `summary` has a focus ring, the tabs scroll on narrow screens, and the node panel is an inline disclosure there.
+- **Action hierarchy** - Vault and Trade group actions by intent, mark one primary, outline the destructive ones, and require a second click (guarded by input validation) for liquidation, sandbox reset, liquidity removal and pool reset (`arm()` in `portal/src/ui.ts`).
+- **One commitment list** - the Wallet's tracked commitments and stored notes render as one row per commitment with explicit states; the separate Tracked card is gone.
+- **Display typography** - STALPH ships one 400 cut, so headings request 400 with `font-synthesis: none` rather than a synthesized 500.
+- **Non-inclusion prototype (I3)** - `crates/drypt-research/src/noninclusion.rs`: sorted-set non-inclusion from Merkle adjacency plus two bounded-gap range proofs, 6 tests. I1 is not prototyped: it needs a hash gate the prototype does not have.
+- **Decision records** - ADRs 0002 (proof system: Plonky3 proposed; KZG rejected; Halo2-IPA rejected as discrete-log based), 0003 (value conservation), 0004 (consensus), 0005 (USD rail) - all proposed.
+- **Governance** - `GOVERNANCE.md`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `TRADEMARK.md`; MIT, no single owner, quorum for invariant changes.
+
+`cargo test --workspace` runs the whole workspace: 243 tests, 0 failures (verified 2026-12-12); the umbrella command can still hang during orchestration in some sandboxes (see below), in which case run `cargo test --workspace --no-run` and execute the printed binaries. `cargo test` in `desktop/`: 11 passed. `pnpm build` in `portal/` typechecks and bundles, and the wasm transport is smoke-tested by `pnpm wasm:check`.
 
 ## Blocked in this environment
 
