@@ -20,13 +20,21 @@ import {
 } from "../notes.ts";
 import { custodyValue, setCustodyValue } from "../custody.ts";
 import { draftBlock, fetchNote, submitBlock, type NoteView } from "../rpc";
-import { el, message, problem, screenHead, spinner } from "../ui";
+import { arm, el, message, problem, screenHead, spinner } from "../ui";
 import { loadWasmWallet, type WasmWallet } from "../wasm";
 
 const STORE_KEY = "drypt.tracked";
 const COMMITMENT = /^[0-9a-fA-F]{64}$/;
 const HEX = /^([0-9a-fA-F]{2})+$/;
 const NATIVE_ASSET = "00".repeat(32);
+
+/** The commitments this browser watches, shared by the lookup and the list. */
+type TrackedStore = {
+  list: () => string[];
+  track: (commitment: string) => void;
+  untrack: (commitment: string) => void;
+  subscribe: (listener: () => void) => () => void;
+};
 
 /** What the unlocked wallet knows about one stored note. */
 type NoteState =
@@ -47,13 +55,14 @@ export function mountWallet(root: HTMLElement): () => void {
   const lookup = el("button", { class: "button", type: "submit" }, "Look up");
   const form = el("form", { class: "lookup" }, input, lookup);
 
-  const list = el("ul", { class: "notes" });
   let tracked = readTracked();
+  /** Bumped per commitment so a slow lookup cannot overwrite a newer one. */
   const requestTokens = new Map<string, number>();
   /** Teardown for listeners the wallet cards register. */
   const cleanups: Array<() => void> = [];
+  const trackedListeners = new Set<() => void>();
 
-  function persist(): void {
+  function persistTracked(): void {
     const raw = JSON.stringify(tracked);
     if (!setCustodyValue("tracked", raw)) localStorage.setItem(STORE_KEY, raw);
   }
@@ -62,8 +71,15 @@ export function mountWallet(root: HTMLElement): () => void {
     const normalized = commitment.toLowerCase();
     if (tracked.includes(normalized)) return;
     tracked = [...tracked, normalized];
-    persist();
-    renderTracked();
+    persistTracked();
+    for (const listener of trackedListeners) listener();
+  }
+
+  function untrack(commitment: string): void {
+    if (!tracked.includes(commitment)) return;
+    tracked = tracked.filter((entry) => entry !== commitment);
+    persistTracked();
+    for (const listener of trackedListeners) listener();
   }
 
   async function check(commitment: string, status: HTMLElement): Promise<void> {
@@ -81,39 +97,15 @@ export function mountWallet(root: HTMLElement): () => void {
     }
   }
 
-  function renderTracked(): void {
-    list.replaceChildren();
-    if (tracked.length === 0) {
-      list.append(
-        el("li", {}, el("div", { class: "empty" }, "No notes tracked yet. Paste a commitment above.")),
-      );
-      return;
-    }
-    for (const commitment of tracked) {
-      const status = el("span", { class: "note-status" }, "checking…");
-      const remove = el(
-        "button",
-        { class: "copy", type: "button", "aria-label": `Stop tracking ${shortHex(commitment)}` },
-        "remove",
-      );
-      remove.addEventListener("click", () => {
-        tracked = tracked.filter((entry) => entry !== commitment);
-        persist();
-        renderTracked();
-      });
-      list.append(
-        el(
-          "li",
-          { class: "note-row" },
-          el("code", { title: commitment }, shortHex(commitment)),
-          el("span", { class: "grow" }),
-          status,
-          remove,
-        ),
-      );
-      void check(commitment, status);
-    }
-  }
+  const store: TrackedStore = {
+    list: () => tracked,
+    track,
+    untrack,
+    subscribe(listener) {
+      trackedListeners.add(listener);
+      return () => trackedListeners.delete(listener);
+    },
+  };
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -152,17 +144,8 @@ export function mountWallet(root: HTMLElement): () => void {
       form,
       result,
     ),
-    ...walletCards(track, cleanups),
-    el(
-      "section",
-      { class: "card" },
-      el("h2", {}, "Tracked"),
-      el("p", { class: "card-note" }, "Kept in this browser only."),
-      list,
-    ),
+    ...walletCards(store, check, cleanups),
   );
-
-  renderTracked();
   return () => {
     for (const cleanup of cleanups) cleanup();
   };
@@ -176,7 +159,11 @@ export function mountWallet(root: HTMLElement): () => void {
  * game: the sender hands over JSON, the recipient imports it, and every spend
  * stores its change output back into the same store.
  */
-function walletCards(track: (commitment: string) => void, cleanups: Array<() => void>): HTMLElement[] {
+function walletCards(
+  store: TrackedStore,
+  check: (commitment: string, status: HTMLElement) => Promise<void>,
+  cleanups: Array<() => void>,
+): HTMLElement[] {
   const phrase = el("input", {
     name: "phrase",
     type: "password",
@@ -265,9 +252,15 @@ function walletCards(track: (commitment: string) => void, cleanups: Array<() => 
     send.disabled = !wallet || notes.length === 0;
   }
 
+  /**
+   * One row per commitment: a stored note carries its sealed ciphertext and
+   * removal; a commitment that is only tracked shows its on-chain status.
+   */
   function renderNotes(): void {
     notesList.replaceChildren();
-    if (notes.length === 0) {
+    const stored = new Map(notes.map((note) => [note.commitment, note]));
+    const commitments = [...new Set([...stored.keys(), ...store.list()])];
+    if (commitments.length === 0) {
       notesList.append(
         el(
           "li",
@@ -277,21 +270,34 @@ function walletCards(track: (commitment: string) => void, cleanups: Array<() => 
       );
       return;
     }
-    for (const note of notes) {
-      const state = opened.get(note.commitment);
-      const status = el("span", { class: "note-status" }, describe(state));
+    for (const commitment of commitments) {
+      const note = stored.get(commitment);
+      const state = opened.get(commitment);
+      const status = el("span", { class: "note-status" }, note ? describe(state) : "checking…");
       if (state?.kind === "held" && state.onChain) status.dataset.tone = "ok";
-      notesList.append(
-        el(
-          "li",
-          { class: "note-row" },
-          el("code", { title: note.commitment }, shortHex(note.commitment)),
-          el("span", { class: "grow" }),
-          status,
-          copyButton(JSON.stringify(note.sealed), "Copy sealed note"),
-          removeControl(note.commitment, state?.kind === "held"),
-        ),
+      const row = el(
+        "li",
+        { class: "note-row" },
+        el("code", { title: commitment }, shortHex(commitment)),
+        el("span", { class: "grow" }),
+        status,
       );
+      if (note) {
+        row.append(
+          copyButton(JSON.stringify(note.sealed), "Copy sealed note"),
+          removeControl(commitment, state?.kind === "held"),
+        );
+      } else {
+        const remove = el(
+          "button",
+          { class: "copy", type: "button", "aria-label": `Stop tracking ${shortHex(commitment)}` },
+          "remove",
+        );
+        remove.addEventListener("click", () => store.untrack(commitment));
+        row.append(remove);
+        void check(commitment, status);
+      }
+      notesList.append(row);
     }
   }
 
@@ -348,23 +354,11 @@ function walletCards(track: (commitment: string) => void, cleanups: Array<() => 
       { class: "copy", type: "button", "aria-label": `Forget ${shortHex(commitment)}` },
       "remove",
     );
-    let armed = false;
-    let timer = 0;
-    button.addEventListener("click", () => {
-      // A held note is money: the first click only arms, the second removes.
-      if (held && !armed) {
-        armed = true;
-        button.textContent = "confirm";
-        timer = window.setTimeout(() => {
-          armed = false;
-          button.textContent = "remove";
-        }, 3_000);
-        return;
-      }
-      window.clearTimeout(timer);
+    const forget = (): void => {
       const previous = notes;
       notes = removeNote(notes, commitment);
       opened.delete(commitment);
+      store.untrack(commitment);
       const failure = persist();
       if (failure) {
         notes = previous;
@@ -372,7 +366,10 @@ function walletCards(track: (commitment: string) => void, cleanups: Array<() => 
         notesFeedback.dataset.tone = "error";
       }
       render();
-    });
+    };
+    // A held note is money: the first click only arms, the second removes.
+    if (held) arm(button, forget);
+    else button.addEventListener("click", forget);
     return button;
   }
 
@@ -479,7 +476,7 @@ function walletCards(track: (commitment: string) => void, cleanups: Array<() => 
         ? "Already held · refreshed."
         : `Imported · ${note.amount} ${unit(note.asset)}.`;
       notesFeedback.dataset.tone = "ok";
-      track(note.commitment);
+      store.track(note.commitment);
       render();
     } catch (error) {
       notesFeedback.textContent = message(error);
@@ -576,6 +573,7 @@ function walletCards(track: (commitment: string) => void, cleanups: Array<() => 
 
       notes = removeNote(notes, commitment);
       opened.delete(commitment);
+      store.untrack(commitment);
       if (change > 0n) {
         const changeOutput = outputs[1];
         notes = addNote(notes, {
@@ -589,7 +587,7 @@ function walletCards(track: (commitment: string) => void, cleanups: Array<() => 
         sendFeedback.dataset.tone = "error";
       }
       render();
-      for (const output of outputs) track(output.commitment);
+      for (const output of outputs) store.track(output.commitment);
       if (change > 0n) {
         const storedChange = notes.find((entry) => entry.commitment === outputs[1].commitment);
         if (storedChange) await openStored(storedChange);
@@ -602,6 +600,7 @@ function walletCards(track: (commitment: string) => void, cleanups: Array<() => 
     }
   }
 
+  cleanups.push(store.subscribe(renderNotes));
   render();
 
   return [
