@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Drypt",
+  "productName": "drypt",
   "version": "0.0.1",
   "identifier": "org.drypt.desktop",
   "build": {
@@ -11,7 +11,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "Drypt",
+        "title": "drypt",
         "width": 1280,
         "height": 800,
         "minWidth": 960,
@@ -21,7 +21,10 @@
         "theme": "Dark"
       }
     ],
-    "security": { "csp": null }
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' http://127.0.0.1:8787 http://localhost:8787; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      "devCsp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' http://127.0.0.1:8787 http://localhost:8787 ws://localhost:5173; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+    }
   },
   "bundle": { "active": true, "targets": ["app"], "icon": ["icons/icon.png"] }
 }

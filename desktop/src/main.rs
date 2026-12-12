@@ -1,22 +1,103 @@
 mod keychain;
 mod settings;
+mod vault;
 
 use std::{
-    io::{Read, Write},
+    collections::VecDeque,
+    io::{BufRead, BufReader, Read, Write},
     net::{IpAddr, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     thread::sleep,
     time::{Duration, Instant},
 };
 
 use keychain::{KeyringStore, SecretStore};
+use serde::Serialize;
 use settings::{Settings, SettingsStore, WindowPlacement};
+use vault::{Vault, VaultStatus};
 use tauri::{AppHandle, Manager, RunEvent, State};
 
-/// The sidecar child the shell owns, if it spawned one.
-struct NodeProcess(Mutex<Option<Child>>);
+/// How many sidecar log lines the shell keeps for the status popover.
+const LOG_LINES: usize = 200;
+
+/// The sidecar's recent output. A Finder launch has no terminal, so without
+/// this every startup failure would be invisible.
+#[derive(Default)]
+struct NodeLog(Mutex<VecDeque<String>>);
+
+impl NodeLog {
+    fn push(&self, line: String) {
+        let mut lines = self.0.lock().unwrap();
+        if lines.len() == LOG_LINES {
+            lines.pop_front();
+        }
+        lines.push_back(line);
+    }
+
+    fn tail(&self, count: usize) -> Vec<String> {
+        let lines = self.0.lock().unwrap();
+        let skip = lines.len().saturating_sub(count);
+        lines.iter().skip(skip).cloned().collect()
+    }
+}
+
+/// Everything the shell knows about the node it owns. Managed before the
+/// sidecar starts, so the portal can ask while it is still booting.
+struct NodeState {
+    endpoint: String,
+    child: Mutex<Option<Child>>,
+    error: Mutex<Option<String>>,
+    starting: AtomicBool,
+    log: Arc<NodeLog>,
+    /// The bearer token this launch gave the sidecar, if it spawned one.
+    token: Mutex<Option<String>>,
+}
+
+impl NodeState {
+    fn new(endpoint: String) -> Self {
+        Self {
+            endpoint,
+            child: Mutex::new(None),
+            error: Mutex::new(None),
+            starting: AtomicBool::new(false),
+            log: Arc::new(NodeLog::default()),
+            token: Mutex::new(None),
+        }
+    }
+}
+
+/// A fresh bearer token for one sidecar launch: 32 random bytes in hex.
+fn launch_token() -> Result<String, String> {
+    let mut token = [0u8; 32];
+    getrandom::fill(&mut token)
+        .map_err(|error| format!("the OS random number generator failed: {error}"))?;
+    Ok(hex::encode(token))
+}
+
+/// What the portal's node chip renders: which node, and whether it is up.
+#[derive(Serialize)]
+struct NodeStatus {
+    endpoint: String,
+    running: bool,
+    starting: bool,
+    error: Option<String>,
+}
+
+impl NodeStatus {
+    fn of(state: &NodeState) -> Self {
+        Self {
+            endpoint: state.endpoint.clone(),
+            running: state.child.lock().unwrap().is_some(),
+            starting: state.starting.load(Ordering::SeqCst),
+            error: state.error.lock().unwrap().clone(),
+        }
+    }
+}
 
 /// State shared by the shell's commands.
 struct Desktop {
@@ -92,13 +173,55 @@ fn sidecar_binary(app: &AppHandle) -> Option<PathBuf> {
 /// Starts `drypt serve` for a local endpoint that is not answering yet.
 ///
 /// A remote endpoint is never second-guessed: if it is unreachable the shell
-/// reports that instead of spawning a local node on the same port.
-fn start_node(app: &AppHandle, endpoint: &str) -> Result<Option<Child>, String> {
-    if node_healthy(endpoint) {
-        return Ok(None);
+/// reports that instead of spawning a local node on the same port. The
+/// failure is stored on the state as well as returned, because the portal -
+/// not a terminal - is where the user finds out.
+fn start_node(app: &AppHandle, state: &NodeState) -> Result<(), String> {
+    if state.starting.swap(true, Ordering::SeqCst) {
+        return Ok(());
     }
-    let (host, port) =
-        endpoint_parts(endpoint).ok_or_else(|| format!("cannot parse node endpoint {endpoint}"))?;
+    run_start(app, state)
+}
+
+/// One startup attempt, with `starting` already claimed by the caller.
+fn run_start(app: &AppHandle, state: &NodeState) -> Result<(), String> {
+    let outcome = start_node_inner(app, state);
+    state.starting.store(false, Ordering::SeqCst);
+    match &outcome {
+        Ok(()) => *state.error.lock().unwrap() = None,
+        Err(error) => {
+            eprintln!("drypt: {error}");
+            *state.error.lock().unwrap() = Some(error.clone());
+        }
+    }
+    outcome
+}
+
+fn start_node_inner(app: &AppHandle, state: &NodeState) -> Result<(), String> {
+    let endpoint = state.endpoint.clone();
+    if node_healthy(&endpoint) {
+        return Ok(());
+    }
+    // A child that exited is cleared so this attempt can respawn it; one that
+    // is still alive is left alone and the chip reports whether it answers.
+    let exited = {
+        let mut slot = state.child.lock().unwrap();
+        match slot.as_mut().map(|child| child.try_wait()) {
+            Some(Ok(Some(status))) => {
+                *slot = None;
+                Some(status.to_string())
+            }
+            Some(_) => return Ok(()),
+            None => None,
+        }
+    };
+    if let Some(status) = exited {
+        state.log.push(format!("[shell] drypt serve exited: {status}"));
+        // The child that held the token is gone; a respawn gets a new one.
+        *state.token.lock().unwrap() = None;
+    }
+    let (host, port) = endpoint_parts(&endpoint)
+        .ok_or_else(|| format!("cannot parse node endpoint {endpoint}"))?;
     let local = host == "localhost"
         || host
             .parse::<IpAddr>()
@@ -115,26 +238,55 @@ fn start_node(app: &AppHandle, endpoint: &str) -> Result<Option<Child>, String> 
     // The app-local data directory is what makes the node's chain outlive
     // the shell; without it every launch starts from genesis.
     let data_dir = app.path().app_local_data_dir().ok().map(|dir| dir.join("node"));
-    let child = Command::new(&binary)
+    let token = launch_token()?;
+    let mut child = Command::new(&binary)
         .args(node_args(&bind, data_dir.as_deref()))
+        .env("DRYPT_SERVE_TOKEN", &token)
         .stdin(Stdio::null())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| format!("spawn {}: {error}", binary.display()))?;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    if let Some(stdout) = child.stdout.take() {
+        pump(stdout, Arc::clone(&state.log), "out");
+    }
+    if let Some(stderr) = child.stderr.take() {
+        pump(stderr, Arc::clone(&state.log), "err");
+    }
+    let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline {
-        if node_healthy(endpoint) {
-            return Ok(Some(child));
+        if node_healthy(&endpoint) {
+            match child.try_wait() {
+                // The child we spawned is the node answering: it owns the token.
+                Ok(None) => {
+                    *state.child.lock().unwrap() = Some(child);
+                    *state.token.lock().unwrap() = Some(token);
+                }
+                // Something else already serves the port and our child exited;
+                // the portal talks to that node, so no token is stored.
+                _ => state
+                    .log
+                    .push("[shell] the endpoint was already served; the spawned node exited".to_owned()),
+            }
+            return Ok(());
         }
         sleep(Duration::from_millis(100));
     }
-    let mut child = child;
     let _ = child.kill();
     let _ = child.wait();
-    Err(format!(
-        "drypt serve did not answer on {endpoint} within 5s"
-    ))
+    Err(format!("drypt serve did not answer on {endpoint} within 15s"))
+}
+
+/// Copies a sidecar stream into the log ring until it closes.
+fn pump(reader: impl Read + Send + 'static, log: Arc<NodeLog>, stream: &'static str) {
+    std::thread::spawn(move || {
+        for line in BufReader::new(reader).lines() {
+            match line {
+                Ok(line) => log.push(format!("[{stream}] {line}")),
+                Err(_) => break,
+            }
+        }
+    });
 }
 
 /// The sidecar's arguments: the bind address plus, when available, the data
@@ -148,8 +300,8 @@ fn node_args(bind: &str, data_dir: Option<&Path>) -> Vec<String> {
     args
 }
 
-fn reap(state: &NodeProcess) {
-    if let Some(mut child) = state.0.lock().unwrap().take() {
+fn reap(state: &NodeState) {
+    if let Some(mut child) = state.child.lock().unwrap().take() {
         let _ = child.kill();
         let _ = child.wait();
     }
@@ -252,6 +404,79 @@ fn secret_delete(desktop: State<'_, Desktop>, name: String) -> Result<(), String
         .map_err(|error| error.to_string())
 }
 
+/// The node the chip in the portal header talks about.
+#[tauri::command]
+fn node_status(node: State<'_, NodeState>) -> NodeStatus {
+    NodeStatus::of(&node)
+}
+
+/// The sidecar's recent output, newest last.
+#[tauri::command]
+fn node_log(node: State<'_, NodeState>, lines: Option<usize>) -> Vec<String> {
+    node.log.tail(lines.unwrap_or(40).min(LOG_LINES))
+}
+
+/// The bearer token this launch gave the sidecar, so the portal can send it.
+/// `None` when the node was already running or is remote.
+#[tauri::command]
+fn node_token(node: State<'_, NodeState>) -> Option<String> {
+    node.token.lock().unwrap().clone()
+}
+
+/// Re-attempts startup without blocking the caller: the portal polls
+/// `node_status` while the attempt runs on its own thread.
+#[tauri::command]
+fn node_start(app: AppHandle, node: State<'_, NodeState>) -> Result<(), String> {
+    // Claimed here, not on the worker thread, so the chip flips to
+    // "connecting" before this command returns.
+    if node.starting.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let node = handle.state::<NodeState>();
+        let _ = run_start(&handle, &node);
+    });
+    Ok(())
+}
+
+/// Whether the vault has a master key at rest, and whether this session
+/// holds it. The key itself is never returned.
+#[tauri::command]
+fn vault_status(vault: State<'_, Vault<KeyringStore>>) -> Result<VaultStatus, String> {
+    vault.status().map_err(|error| error.to_string())
+}
+
+/// Creates the master key on first run and leaves the vault unlocked.
+#[tauri::command]
+fn vault_init(vault: State<'_, Vault<KeyringStore>>) -> Result<VaultStatus, String> {
+    vault.init().map_err(|error| error.to_string())
+}
+
+/// Reads the master key from the keychain into this session.
+#[tauri::command]
+fn vault_unlock(vault: State<'_, Vault<KeyringStore>>) -> Result<VaultStatus, String> {
+    vault.unlock().map_err(|error| error.to_string())
+}
+
+/// Drops the session key; the keychain copy stays.
+#[tauri::command]
+fn vault_lock(vault: State<'_, Vault<KeyringStore>>) -> Result<VaultStatus, String> {
+    vault.lock().map_err(|error| error.to_string())
+}
+
+/// Seals the portal's custody document with the master key.
+#[tauri::command]
+fn vault_seal(vault: State<'_, Vault<KeyringStore>>, plaintext: String) -> Result<String, String> {
+    vault.seal(&plaintext).map_err(|error| error.to_string())
+}
+
+/// Opens a document sealed by `vault_seal`.
+#[tauri::command]
+fn vault_open(vault: State<'_, Vault<KeyringStore>>, sealed: String) -> Result<String, String> {
+    vault.open(&sealed).map_err(|error| error.to_string())
+}
+
 /// Opens the webview inspector. The shell is built with the `devtools`
 /// feature so this works in release too, not only in debug builds.
 #[tauri::command]
@@ -290,6 +515,16 @@ fn main() {
             secret_set,
             secret_get,
             secret_delete,
+            node_status,
+            node_log,
+            node_start,
+            node_token,
+            vault_status,
+            vault_init,
+            vault_unlock,
+            vault_lock,
+            vault_seal,
+            vault_open,
             open_devtools,
             window_minimize,
             window_toggle_maximize,
@@ -317,17 +552,20 @@ fn main() {
                 }
             }
 
-            let node = match start_node(app.handle(), &current.node_endpoint) {
-                Ok(child) => child,
-                Err(error) => {
-                    eprintln!("drypt: {error}");
-                    None
-                }
-            };
-            app.manage(NodeProcess(Mutex::new(node)));
+            // Managed before the node starts, so `node_status` can answer
+            // while the sidecar is still booting.
+            app.manage(NodeState::new(current.node_endpoint.clone()));
+            app.manage(Vault::new(KeyringStore::new()));
             app.manage(Desktop {
                 settings: Mutex::new(store),
                 secrets: KeyringStore::new(),
+            });
+            // Startup waits up to 15s for the node; on the UI thread that
+            // would be a frozen first frame, so it runs beside the window.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let node = handle.state::<NodeState>();
+                let _ = start_node(&handle, &node);
             });
             Ok(())
         })
@@ -335,7 +573,7 @@ fn main() {
         .expect("failed to build the Drypt desktop shell")
         .run(|app, event| {
             if let RunEvent::Exit = event {
-                reap(&app.state::<NodeProcess>());
+                reap(&app.state::<NodeState>());
                 save_placement(app);
             }
         });
@@ -381,14 +619,79 @@ mod tests {
     fn reap_stops_a_spawned_child() {
         let child = Command::new("sleep").arg("5").spawn().expect("spawn sleep");
         let pid = child.id();
-        let state = NodeProcess(Mutex::new(Some(child)));
+        let state = NodeState::new("http://127.0.0.1:8787".to_owned());
+        *state.child.lock().unwrap() = Some(child);
         reap(&state);
-        assert!(state.0.lock().unwrap().is_none());
+        assert!(state.child.lock().unwrap().is_none());
         let alive = Command::new("kill")
             .args(["-0", &pid.to_string()])
             .status()
             .map(|status| status.success())
             .unwrap_or(false);
         assert!(!alive, "child {pid} survived reap");
+    }
+
+    #[test]
+    fn a_launch_token_is_32_random_bytes_of_hex() {
+        let first = launch_token().expect("token");
+        let second = launch_token().expect("token");
+        assert_eq!(first.len(), 64);
+        assert!(first.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn the_log_ring_keeps_the_newest_lines() {
+        let log = NodeLog::default();
+        for index in 0..LOG_LINES + 5 {
+            log.push(format!("line {index}"));
+        }
+        assert_eq!(log.tail(100_000).len(), LOG_LINES);
+        assert_eq!(
+            log.tail(2),
+            vec![
+                format!("line {}", LOG_LINES + 3),
+                format!("line {}", LOG_LINES + 4),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_shell_csp_is_strict() {
+        let config = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tauri.conf.json"
+        ))
+        .expect("tauri.conf.json");
+        let parsed: serde_json::Value = serde_json::from_str(&config).expect("valid JSON");
+        let csp = parsed["app"]["security"]["csp"]
+            .as_str()
+            .expect("a CSP is configured, not null");
+        for directive in [
+            "default-src 'self'",
+            "object-src 'none'",
+            "base-uri 'none'",
+            "frame-ancestors 'none'",
+        ] {
+            assert!(csp.contains(directive), "missing {directive}: {csp}");
+        }
+        // The wasm bundle needs wasm-unsafe-eval; full unsafe-eval is not acceptable.
+        assert!(csp.contains("'wasm-unsafe-eval'"), "{csp}");
+        assert!(!csp.contains("'unsafe-eval'"), "unsafe-eval is not acceptable: {csp}");
+    }
+
+    #[test]
+    fn node_status_reports_the_endpoint_and_flags() {
+        let state = NodeState::new("http://127.0.0.1:8787".to_owned());
+        let status = NodeStatus::of(&state);
+        assert_eq!(status.endpoint, "http://127.0.0.1:8787");
+        assert!(!status.running);
+        assert!(!status.starting);
+        assert!(status.error.is_none());
+        state.starting.store(true, Ordering::SeqCst);
+        *state.error.lock().unwrap() = Some("boom".to_owned());
+        let status = NodeStatus::of(&state);
+        assert!(status.starting);
+        assert_eq!(status.error.as_deref(), Some("boom"));
     }
 }

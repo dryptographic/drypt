@@ -90,7 +90,7 @@ impl SecretStore for KeyringStore {
 /// In-memory store for tests and headless runs.
 #[cfg(test)]
 #[derive(Debug, Default)]
-struct MemoryStore {
+pub(crate) struct MemoryStore {
     secrets: Mutex<BTreeMap<String, String>>,
 }
 
