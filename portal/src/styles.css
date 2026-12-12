@@ -1,16 +1,24 @@
+@font-face {
+  font-family: "STALPH";
+  src: url("/fonts/stalph.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   color-scheme: dark;
-  --ink: #03121a;
-  --text: #e8f4f2;
-  --muted: #8fb3b1;
-  --aqua: #5fe3cf;
-  --aqua-bright: #a5f3e5;
-  --sky: #7fd4ff;
+  --ink: #0a0814;
+  --text: #e9edf7;
+  --muted: #8b93ad;
+  --accent: #6581b8;
+  --accent-bright: #9baad1;
+  --sky: #8fa8dd;
   --danger: #ff8f7a;
   --warn: #f2c879;
-  --hairline: rgba(159, 216, 210, 0.14);
+  --hairline: rgba(155, 170, 209, 0.16);
   --radius: 0;
-  --font-display: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", ui-serif, Georgia, serif;
+  --font-display: "STALPH", "Iowan Old Style", "Palatino Linotype", "Book Antiqua", ui-serif, Georgia, serif;
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
 }
@@ -34,9 +42,9 @@ body {
   font-family: var(--font-sans);
   color: var(--text);
   background:
-    radial-gradient(1200px 800px at 85% -10%, rgba(28, 143, 148, 0.35), transparent 60%),
-    radial-gradient(900px 700px at -10% 30%, rgba(20, 90, 120, 0.45), transparent 55%),
-    radial-gradient(700px 500px at 50% 110%, rgba(14, 60, 70, 0.6), transparent 60%),
+    radial-gradient(1200px 800px at 85% -10%, rgba(61, 90, 153, 0.35), transparent 60%),
+    radial-gradient(900px 700px at -10% 30%, rgba(42, 58, 110, 0.45), transparent 55%),
+    radial-gradient(700px 500px at 50% 110%, rgba(22, 33, 62, 0.6), transparent 60%),
     var(--ink);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -50,8 +58,8 @@ body::before {
   z-index: -1;
   pointer-events: none;
   background:
-    conic-gradient(from 210deg at 30% 40%, transparent 0deg, rgba(95, 227, 207, 0.07) 40deg, transparent 90deg),
-    conic-gradient(from 20deg at 70% 60%, transparent 0deg, rgba(127, 212, 255, 0.06) 50deg, transparent 110deg);
+    conic-gradient(from 210deg at 30% 40%, transparent 0deg, rgba(101, 129, 184, 0.07) 40deg, transparent 90deg),
+    conic-gradient(from 20deg at 70% 60%, transparent 0deg, rgba(143, 168, 221, 0.06) 50deg, transparent 110deg);
   filter: blur(28px);
   animation: drift 26s ease-in-out infinite alternate;
 }
@@ -97,7 +105,7 @@ body::before {
   display: inline-flex;
   width: 22px;
   height: 22px;
-  color: var(--aqua);
+  color: var(--accent);
 }
 
 .tabs {
@@ -107,7 +115,7 @@ body::before {
   padding: 4px;
   border: 1px solid var(--hairline);
   border-radius: 0;
-  background: rgba(4, 20, 26, 0.5);
+  background: rgba(13, 16, 32, 0.5);
   backdrop-filter: blur(10px);
 }
 
@@ -126,8 +134,8 @@ body::before {
 }
 
 .tab[aria-current="page"] {
-  color: #04262a;
-  background: var(--aqua-bright);
+  color: #0a0e1c;
+  background: var(--accent-bright);
 }
 
 .badge {
@@ -181,7 +189,7 @@ body::before {
   font-weight: 700;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--aqua);
+  color: var(--accent);
 }
 
 h1 {
@@ -210,10 +218,10 @@ h1 {
 .what-toggle {
   appearance: none;
   border: 0;
-  border-bottom: 1px dotted rgba(159, 216, 210, 0.4);
+  border-bottom: 1px dotted rgba(155, 170, 209, 0.4);
   background: none;
   padding: 0 0 1px;
-  color: var(--aqua);
+  color: var(--accent);
   font: inherit;
   font-size: 0.82rem;
   letter-spacing: 0.04em;
@@ -221,7 +229,7 @@ h1 {
 }
 
 .what-toggle:hover {
-  color: var(--aqua-bright);
+  color: var(--accent-bright);
   border-bottom-style: solid;
 }
 
@@ -376,8 +384,8 @@ h1 {
 
 .copy:hover {
   color: var(--text);
-  border-color: rgba(159, 216, 210, 0.4);
-  background: rgba(159, 216, 210, 0.06);
+  border-color: rgba(155, 170, 209, 0.4);
+  background: rgba(155, 170, 209, 0.06);
 }
 
 .button {
@@ -390,8 +398,8 @@ h1 {
   font: inherit;
   font-weight: 600;
   letter-spacing: 0.01em;
-  color: #032022;
-  background: var(--aqua-bright);
+  color: #0a0e1c;
+  background: var(--accent-bright);
   cursor: pointer;
   transition: transform 140ms ease, filter 140ms ease, opacity 140ms ease;
 }
@@ -417,8 +425,8 @@ h1 {
 }
 
 .button.ghost:hover {
-  border-color: rgba(159, 216, 210, 0.4);
-  background: rgba(159, 216, 210, 0.06);
+  border-color: rgba(155, 170, 209, 0.4);
+  background: rgba(155, 170, 209, 0.06);
 }
 
 input,
@@ -426,7 +434,7 @@ textarea,
 select {
   font: inherit;
   color: var(--text);
-  background: rgba(4, 24, 30, 0.55);
+  background: rgba(14, 19, 37, 0.55);
   border: 1px solid var(--hairline);
   border-radius: 0;
   padding: 12px 14px;
@@ -444,13 +452,13 @@ input:focus-visible,
 textarea:focus-visible,
 select:focus-visible {
   outline: none;
-  border-color: var(--aqua);
-  box-shadow: 0 0 0 3px rgba(95, 227, 207, 0.18);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(101, 129, 184, 0.18);
 }
 
 button:focus-visible,
 a:focus-visible {
-  outline: 2px solid var(--aqua);
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
 
@@ -491,7 +499,7 @@ a:focus-visible {
 .field-check input {
   width: 16px;
   height: 16px;
-  accent-color: var(--aqua);
+  accent-color: var(--accent);
 }
 
 .field-check span {
@@ -519,7 +527,7 @@ a:focus-visible {
 }
 
 .feedback[data-tone="ok"] {
-  color: var(--aqua);
+  color: var(--accent);
 }
 
 .lookup {
@@ -548,7 +556,7 @@ a:focus-visible {
   padding: 12px 14px;
   border: 1px solid var(--hairline);
   border-radius: 0;
-  background: rgba(4, 22, 28, 0.4);
+  background: rgba(13, 18, 34, 0.4);
 }
 
 .note-row code {
@@ -566,7 +574,7 @@ a:focus-visible {
 }
 
 .note-status[data-tone="ok"] {
-  color: var(--aqua);
+  color: var(--accent);
 }
 
 .note-status[data-tone="error"] {
@@ -575,7 +583,7 @@ a:focus-visible {
 
 .empty {
   padding: 26px;
-  border: 1px dashed rgba(159, 216, 210, 0.25);
+  border: 1px dashed rgba(155, 170, 209, 0.25);
   border-radius: 0;
   color: var(--muted);
   text-align: center;
@@ -600,14 +608,14 @@ a:focus-visible {
   position: relative;
   height: 10px;
   border-radius: 0;
-  background: rgba(159, 216, 210, 0.12);
+  background: rgba(155, 170, 209, 0.12);
   overflow: hidden;
 }
 
 .gauge-fill {
   height: 100%;
   border-radius: 0;
-  background: linear-gradient(90deg, var(--aqua), #9ff2c9);
+  background: linear-gradient(90deg, var(--accent), #9baad1);
   transition: width 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
@@ -620,7 +628,7 @@ a:focus-visible {
 }
 
 .gauge-fill.idle {
-  background: rgba(159, 216, 210, 0.3);
+  background: rgba(155, 170, 209, 0.3);
 }
 
 .gauge-tick {
@@ -652,8 +660,8 @@ a:focus-visible {
 }
 
 .chip.ok {
-  color: #8ff2e1;
-  background: rgba(95, 227, 207, 0.12);
+  color: #a9bbdd;
+  background: rgba(101, 129, 184, 0.12);
 }
 
 .chip.warn {
@@ -668,7 +676,7 @@ a:focus-visible {
 
 .chip.idle {
   color: var(--muted);
-  background: rgba(159, 216, 210, 0.1);
+  background: rgba(155, 170, 209, 0.1);
 }
 
 .notice {
@@ -702,8 +710,8 @@ a:focus-visible {
 }
 
 .notice-ok {
-  border-color: rgba(95, 227, 207, 0.35);
-  background: rgba(95, 227, 207, 0.07);
+  border-color: rgba(101, 129, 184, 0.35);
+  background: rgba(101, 129, 184, 0.07);
 }
 
 .loading {
@@ -718,14 +726,14 @@ a:focus-visible {
   width: 8px;
   height: 8px;
   border-radius: 0;
-  background: var(--aqua);
-  box-shadow: 0 0 0 0 rgba(95, 227, 207, 0.5);
+  background: var(--accent);
+  box-shadow: 0 0 0 0 rgba(101, 129, 184, 0.5);
   animation: pulse 1.6s ease-out infinite;
 }
 
 @keyframes pulse {
   to {
-    box-shadow: 0 0 0 12px rgba(95, 227, 207, 0);
+    box-shadow: 0 0 0 12px rgba(101, 129, 184, 0);
   }
 }
 
@@ -810,7 +818,7 @@ a:focus-visible {
 
 .window-button:hover {
   color: var(--text);
-  background: rgba(159, 216, 210, 0.08);
+  background: rgba(155, 170, 209, 0.08);
 }
 
 .window-button:last-child:hover {
@@ -853,7 +861,7 @@ a:focus-visible {
   font-family: var(--font-mono);
   font-weight: 700;
   letter-spacing: 0.06em;
-  color: var(--aqua);
+  color: var(--accent);
 }
 
 .asset-name {
@@ -906,7 +914,7 @@ a:focus-visible {
 }
 
 .chain-height {
-  color: var(--aqua);
+  color: var(--accent);
   font-weight: 700;
 }
 
@@ -926,7 +934,7 @@ a:focus-visible {
 
 .chain-id:hover,
 .chain-id:focus-visible {
-  color: var(--aqua);
+  color: var(--accent);
 }
 
 .chain-count {
@@ -1008,7 +1016,7 @@ a:focus-visible {
   gap: 12px;
   padding: 16px;
   border: 1px solid var(--hairline);
-  background: rgba(4, 20, 26, 0.97);
+  background: rgba(13, 16, 32, 0.97);
   backdrop-filter: blur(14px);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
 }
@@ -1105,8 +1113,8 @@ a:focus-visible {
 
 .help-summary:hover {
   color: var(--text);
-  border-color: rgba(159, 216, 210, 0.4);
-  background: rgba(159, 216, 210, 0.06);
+  border-color: rgba(155, 170, 209, 0.4);
+  background: rgba(155, 170, 209, 0.06);
 }
 
 .help-panel {
@@ -1118,7 +1126,7 @@ a:focus-visible {
   display: grid;
   padding: 6px;
   border: 1px solid var(--hairline);
-  background: rgba(4, 20, 26, 0.97);
+  background: rgba(13, 16, 32, 0.97);
   backdrop-filter: blur(14px);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
 }
@@ -1136,7 +1144,7 @@ a:focus-visible {
 }
 
 .help-entry:hover {
-  background: rgba(159, 216, 210, 0.08);
+  background: rgba(155, 170, 209, 0.08);
 }
 
 /* First-run tour and glossary: full-screen modals over the shell. */
@@ -1148,7 +1156,7 @@ a:focus-visible {
   display: grid;
   place-items: center;
   padding: clamp(16px, 4vw, 40px);
-  background: rgba(2, 10, 14, 0.82);
+  background: rgba(8, 9, 20, 0.82);
   backdrop-filter: blur(10px);
 }
 
@@ -1166,7 +1174,7 @@ a:focus-visible {
   gap: clamp(18px, 3vw, 28px);
   padding: clamp(20px, 4vw, 36px);
   border: 1px solid var(--hairline);
-  background: linear-gradient(160deg, rgba(10, 36, 44, 0.96), rgba(3, 18, 26, 0.98));
+  background: linear-gradient(160deg, rgba(26, 34, 64, 0.96), rgba(10, 11, 24, 0.98));
   box-shadow: 0 40px 120px rgba(0, 0, 0, 0.6);
 }
 
@@ -1207,8 +1215,8 @@ a:focus-visible {
   place-items: center;
   aspect-ratio: 1;
   border: 1px solid var(--hairline);
-  color: var(--aqua);
-  background: radial-gradient(circle at 50% 40%, rgba(95, 227, 207, 0.12), transparent 70%);
+  color: var(--accent);
+  background: radial-gradient(circle at 50% 40%, rgba(101, 129, 184, 0.12), transparent 70%);
 }
 
 .onboarding-copy {
@@ -1246,7 +1254,7 @@ a:focus-visible {
   width: 5px;
   height: 5px;
   margin-top: 0.55em;
-  background: var(--aqua);
+  background: var(--accent);
 }
 
 .onboarding-dots {
@@ -1257,12 +1265,12 @@ a:focus-visible {
 .dot {
   width: 18px;
   height: 2px;
-  background: rgba(159, 216, 210, 0.25);
+  background: rgba(155, 170, 209, 0.25);
   transition: background 160ms ease;
 }
 
 .dot-active {
-  background: var(--aqua);
+  background: var(--accent);
 }
 
 .onboarding-paths {
@@ -1285,8 +1293,8 @@ a:focus-visible {
 
 .onboarding-path:hover,
 .onboarding-path:focus-visible {
-  border-color: rgba(159, 216, 210, 0.45);
-  background: rgba(159, 216, 210, 0.06);
+  border-color: rgba(155, 170, 209, 0.45);
+  background: rgba(155, 170, 209, 0.06);
 }
 
 .onboarding-path span {
@@ -1313,7 +1321,7 @@ a:focus-visible {
   font-size: 0.82rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--aqua);
+  color: var(--accent);
 }
 
 .glossary-list dt:first-child {
@@ -1346,8 +1354,8 @@ a:focus-visible {
   place-items: center;
   padding: clamp(16px, 4vw, 40px);
   background:
-    radial-gradient(900px 600px at 50% 0%, rgba(28, 143, 148, 0.28), transparent 60%),
-    rgba(2, 10, 14, 0.94);
+    radial-gradient(900px 600px at 50% 0%, rgba(61, 90, 153, 0.28), transparent 60%),
+    rgba(8, 9, 20, 0.94);
   backdrop-filter: blur(12px);
 }
 
@@ -1358,7 +1366,7 @@ a:focus-visible {
   gap: 16px;
   padding: clamp(22px, 4vw, 34px);
   border: 1px solid var(--hairline);
-  background: linear-gradient(160deg, rgba(10, 36, 44, 0.96), rgba(3, 18, 26, 0.98));
+  background: linear-gradient(160deg, rgba(26, 34, 64, 0.96), rgba(10, 11, 24, 0.98));
   box-shadow: 0 40px 120px rgba(0, 0, 0, 0.6);
 }
 
@@ -1371,7 +1379,7 @@ a:focus-visible {
 }
 
 .gate-art {
-  color: var(--aqua);
+  color: var(--accent);
 }
 
 .gate-form {
@@ -1426,11 +1434,11 @@ a:focus-visible {
 }
 
 .home-action:hover {
-  border-color: rgba(159, 216, 210, 0.4);
+  border-color: rgba(155, 170, 209, 0.4);
 }
 
 .home-action:hover h2 {
-  color: var(--aqua);
+  color: var(--accent);
 }
 
 .droplet {
@@ -1448,7 +1456,7 @@ a:focus-visible {
   padding: 18px;
   border: 0;
   background: none;
-  color: var(--aqua);
+  color: var(--accent);
   cursor: pointer;
 }
 
@@ -1468,8 +1476,8 @@ a:focus-visible {
   z-index: -1;
   border-radius: 50%;
   background:
-    conic-gradient(from 210deg, transparent 0deg, rgba(95, 227, 207, 0.22) 60deg, transparent 140deg),
-    radial-gradient(circle at 42% 38%, rgba(127, 212, 255, 0.3), transparent 62%);
+    conic-gradient(from 210deg, transparent 0deg, rgba(101, 129, 184, 0.22) 60deg, transparent 140deg),
+    radial-gradient(circle at 42% 38%, rgba(143, 168, 221, 0.3), transparent 62%);
   filter: blur(12px);
   animation: caustic 14s ease-in-out infinite alternate;
 }
