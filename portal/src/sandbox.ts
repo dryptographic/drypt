@@ -80,6 +80,13 @@ const AMM_FIELDS = ["pools", "quote", "event", "error"] as const;
 const AMM_POOL_FIELDS = ["pair", "pool", "price"] as const;
 const AMM_QUOTE_FIELDS = ["amount_in", "amount_out", "fee", "price_impact"] as const;
 
+export type MintMark = {
+  /** The image, sealed to the asset id (hex nonce + ciphertext). */
+  sealed: string;
+  /** The issuer verifying key that signed the mark. */
+  issuer_key: string;
+};
+
 export type AssetView = {
   id: string;
   name: string;
@@ -88,6 +95,8 @@ export type AssetView = {
   minted: string;
   /** The issuer commitment, or null for an asset nothing can mint but the faucet. */
   issuer: string | null;
+  /** The official mint mark, when the issuer published one. */
+  mark: MintMark | null;
 };
 
 /** A sealed note produced by the devnet mint: enough to open it later. */
@@ -116,9 +125,73 @@ export type AssetAction =
       address: { view_pk: string; spend_pk: string };
       /** Required when the asset has an issuer: it signs the mint record. */
       issuer_seed?: string;
+    }
+  | {
+      action: "mark";
+      asset: string;
+      sealed: string;
+      issuer_key: string;
+      signature: string;
     };
 
 const ASSET_FIELDS = ["assets", "minted", "event", "error"] as const;
+
+/** One signed @handle claim, as the directory renders it. */
+export type HandleEntry = {
+  handle: string;
+  address: { view_pk: string; spend_pk: string };
+  verifying_key: string;
+};
+
+export type DirectoryState = {
+  handles: HandleEntry[];
+  /** The entry a lookup or registration returned, if any. */
+  entry: HandleEntry | null;
+  event: string | null;
+  error: string | null;
+};
+
+export type DirectoryAction =
+  | { action: "status" | "reset" }
+  | { action: "lookup"; handle: string }
+  | {
+      action: "register";
+      handle: string;
+      address: { view_pk: string; spend_pk: string };
+      verifying_key: string;
+      signature: string;
+    };
+
+const DIRECTORY_FIELDS = ["handles", "entry", "event", "error"] as const;
+
+function handleEntry(value: unknown, path: string): HandleEntry {
+  const entry = object(value, path);
+  exact(entry, path, ["handle", "address", "verifying_key"]);
+  const address = object(entry.address, `${path}.address`);
+  exact(address, `${path}.address`, ["view_pk", "spend_pk"]);
+  return {
+    handle: text(entry.handle, `${path}.handle`),
+    address: {
+      view_pk: text(address.view_pk, `${path}.address.view_pk`),
+      spend_pk: text(address.spend_pk, `${path}.address.spend_pk`),
+    },
+    verifying_key: text(entry.verifying_key, `${path}.verifying_key`),
+  };
+}
+
+export function decodeDirectoryState(value: unknown): DirectoryState {
+  const state = object(value, "directory state");
+  exact(state, "directory state", DIRECTORY_FIELDS);
+  if (!Array.isArray(state.handles)) malformed("directory state.handles", "an array");
+  return {
+    handles: state.handles.map((entry, index) =>
+      handleEntry(entry, `directory state.handles[${index}]`),
+    ),
+    entry: nullable(state.entry, (raw) => handleEntry(raw, "directory state.entry")),
+    event: note(state.event, "directory state.event"),
+    error: note(state.error, "directory state.error"),
+  };
+}
 
 function collateralDebt(value: unknown, path: string): { collateral: string; debt: string } {
   const entry = object(value, path);
@@ -171,7 +244,7 @@ export function decodeVaultState(value: unknown): VaultState {
 
 function assetView(value: unknown, path: string): AssetView {
   const entry = object(value, path);
-  exact(entry, path, ["id", "name", "symbol", "decimals", "minted", "issuer"]);
+  exact(entry, path, ["id", "name", "symbol", "decimals", "minted", "issuer", "mark"]);
   return {
     id: text(entry.id, `${path}.id`),
     name: text(entry.name, `${path}.name`),
@@ -179,6 +252,14 @@ function assetView(value: unknown, path: string): AssetView {
     decimals: count(entry.decimals, `${path}.decimals`),
     minted: wad(entry.minted, `${path}.minted`),
     issuer: nullable(entry.issuer, (raw) => text(raw, `${path}.issuer`)),
+    mark: nullable(entry.mark, (raw) => {
+      const mark = object(raw, `${path}.mark`);
+      exact(mark, `${path}.mark`, ["sealed", "issuer_key"]);
+      return {
+        sealed: text(mark.sealed, `${path}.mark.sealed`),
+        issuer_key: text(mark.issuer_key, `${path}.mark.issuer_key`),
+      };
+    }),
   };
 }
 

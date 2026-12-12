@@ -26,9 +26,9 @@ type Screen = {
 const screens: Screen[] = [
   { id: "home", label: "Home", mount: mountHome },
   { id: "wallet", label: "Wallet", mount: mountWallet },
-  { id: "assets", label: "Assets", mount: mountAssets },
-  { id: "vault", label: "Vault", mount: mountVault },
-  { id: "trade", label: "Trade", mount: mountTrade },
+  { id: "assets", label: "Create", mount: mountAssets },
+  { id: "vault", label: "Stable", mount: mountVault },
+  { id: "market", label: "Market", mount: mountTrade },
   { id: "cloud", label: "Network", mount: mountCloud },
 ];
 
@@ -137,8 +137,11 @@ try {
 let cleanup: (() => void) | null = null;
 
 function active(): string {
-  const id = location.hash.replace(/^#\/?/, "");
-  return screens.some((screen) => screen.id === id) ? id : "home";
+  // A hash may carry a query (`#/market?asset=<id>`), so route on its path.
+  const id = location.hash.replace(/^#\/?/, "").split("?")[0];
+  // `trade` was the Market's old id; keep its links working.
+  const canonical = id === "trade" ? "market" : id;
+  return screens.some((screen) => screen.id === canonical) ? canonical : "home";
 }
 
 function render(): void {

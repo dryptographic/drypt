@@ -8,8 +8,8 @@
  * flicker the header every few seconds.
  */
 
-import { isDesktop, nodeLog, nodeStart, nodeStatus } from "./desktop";
-import { fetchHealth, fetchStatus, NodeError, nodeEndpoint } from "./rpc";
+import { isDesktop, nodeLog, nodeStart, nodeStatus, nodeToken } from "./desktop";
+import { fetchHealth, fetchStatus, NODE_API, NodeError, nodeEndpoint, setAuthToken } from "./rpc";
 import { el, message } from "./ui";
 
 const POLL_MS = 10_000;
@@ -119,6 +119,12 @@ export function mountNodeStatus(host: HTMLElement): () => void {
     const shell = isDesktop() ? await nodeStatus() : null;
     try {
       const health = await fetchHealth();
+      if (health.api < NODE_API) {
+        throw new NodeError(
+          nodeEndpoint(),
+          `This node is an older drypt build (API ${health.api}, this app needs ${NODE_API}). Restart it with the app's own binary.`,
+        );
+      }
       let height: number | null = null;
       try {
         height = (await fetchStatus()).height;
@@ -160,7 +166,12 @@ export function mountNodeStatus(host: HTMLElement): () => void {
   retry.addEventListener("click", () => {
     retry.disabled = true;
     void (async () => {
-      if (isDesktop()) await nodeStart();
+      if (isDesktop()) {
+        await nodeStart();
+        // A respawned sidecar gets a fresh per-launch token; the one from
+        // boot would answer 401 on every call.
+        setAuthToken((await nodeToken()) ?? "");
+      }
       await refresh();
       retry.disabled = false;
     })();

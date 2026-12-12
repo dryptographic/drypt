@@ -49,12 +49,12 @@ export const STEPS: OnboardingStep[] = [
   {
     id: "assets",
     eyebrow: "03 · assets",
-    title: "Assets are minted, not listed",
-    lede: "An asset is a registry entry with a 32-byte id anyone can recompute. An issuer key signs every mint, and the node only sees the issuer's commitment.",
+    title: "Coins are created, not listed",
+    lede: "A coin is a registry entry with a 32-byte id anyone can recompute. An issuer key signs every mint, and the node only sees a hash of the issuer's public key.",
     points: [
       "The native unit is the first registry entry.",
-      "An issuerless asset mints from the devnet faucet instead.",
-      "Issuer seeds live in this browser: back them up.",
+      "A coin with no issuer mints from the devnet faucet instead.",
+      "Issuer keys live in this browser: back them up.",
     ],
   },
   {
@@ -79,8 +79,8 @@ export const STEPS: OnboardingStep[] = [
 
 /** The last step's exits; each is a screen id. */
 export const PATHS = [
-  { id: "wallet", label: "Hold and spend notes", hint: "Open the Wallet" },
-  { id: "assets", label: "Issue an asset", hint: "Open Assets" },
+  { id: "wallet", label: "See your money", hint: "Open the Wallet" },
+  { id: "assets", label: "Make a coin", hint: "Open Create" },
   { id: "home", label: "Look around first", hint: "Stay on Home" },
 ] as const;
 

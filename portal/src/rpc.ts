@@ -8,8 +8,22 @@
  * answer.
  */
 
-import { decodeAmmState, decodeAssetState, decodeVaultState } from "./sandbox";
-import type { AmmAction, AmmState, AssetAction, AssetState, VaultAction, VaultState } from "./sandbox";
+import {
+  decodeAmmState,
+  decodeAssetState,
+  decodeDirectoryState,
+  decodeVaultState,
+} from "./sandbox";
+import type {
+  AmmAction,
+  AmmState,
+  AssetAction,
+  AssetState,
+  DirectoryAction,
+  DirectoryState,
+  VaultAction,
+  VaultState,
+} from "./sandbox";
 import { handleWasm } from "./wasm";
 import {
   assetRequest,
@@ -48,7 +62,11 @@ export type {
   AssetAction,
   AssetState,
   AssetView,
+  DirectoryAction,
+  DirectoryState,
+  HandleEntry,
   MintedNote,
+  MintMark,
   VaultAction,
   VaultState,
 } from "./sandbox";
@@ -147,8 +165,11 @@ function failed(envelope: { error: RpcError }): Error {
   return new Error(envelope.error.message);
 }
 
-/** Liveness (`GET /health`), plus the wire protocol the node speaks. */
-export async function fetchHealth(): Promise<{ status: string; protocol: string }> {
+/** The HTTP surface this portal needs from a node. */
+export const NODE_API = 2;
+
+/** Liveness (`GET /health`), plus the wire protocol and API level. */
+export async function fetchHealth(): Promise<{ status: string; protocol: string; api: number }> {
   let response: Response;
   try {
     response = await fetch(`${endpoint}/health`, { headers: authHeaders() });
@@ -167,13 +188,14 @@ export async function fetchHealth(): Promise<{ status: string; protocol: string 
   if (typeof body !== "object" || body === null) {
     throw new NodeError(endpoint, "Node sent a malformed /health response.");
   }
-  const record = body as { status?: unknown; protocol?: unknown };
+  const record = body as { status?: unknown; protocol?: unknown; api?: unknown };
   if (typeof record.status !== "string") {
     throw new NodeError(endpoint, "Node sent a malformed /health response.");
   }
   return {
     status: record.status,
     protocol: typeof record.protocol === "string" ? record.protocol : "",
+    api: typeof record.api === "number" && Number.isSafeInteger(record.api) ? record.api : 0,
   };
 }
 
@@ -266,4 +288,9 @@ export async function amm(action: AmmAction): Promise<AmmState> {
 /** The asset sandbox is served by `drypt serve`, so its shape is not drypt-rpc. */
 export async function asset(action: AssetAction): Promise<AssetState> {
   return decodeAssetState(await post("/asset", action));
+}
+
+/** The signed @handle directory is served by `drypt serve`, not the RPC contract. */
+export async function directory(action: DirectoryAction): Promise<DirectoryState> {
+  return decodeDirectoryState(await post("/directory", action));
 }

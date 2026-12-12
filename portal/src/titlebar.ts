@@ -57,11 +57,9 @@ export function mountTitlebar(): void {
   );
 
   bar.append(title, spacer, controls);
-  bar.addEventListener("dblclick", (event) => {
-    if (event.target === bar || event.target === title || event.target === spacer) {
-      void invoke("window_toggle_maximize");
-    }
-  });
+  // Double-click is deliberately not handled here: Tauri's drag-region script
+  // already toggles maximize on a double click (on macOS on mouseup, so a
+  // moved cursor cancels it). A second handler toggled it straight back.
   document.body.prepend(bar);
 
   window.addEventListener("keydown", (event) => {

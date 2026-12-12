@@ -2,21 +2,43 @@ import { shortHex } from "../format";
 import {
   asset,
   draftBlock,
-  fetchAssets,
   fetchNote,
   submitBlock,
   type AssetState,
+  type AssetView,
   type MintedNote,
 } from "../rpc";
 import { custodyValue, setCustodyValue } from "../custody.ts";
 import { addNote, loadNotes, saveNotes } from "../notes.ts";
-import { addressOf, openedNote, randomCounter, randomHex, sealedOutput } from "../sealing.ts";
-import { el, glossaryNote, message, nodeProblem, problem, screenHead, spinner } from "../ui";
-import { issuerCommitment, loadWasmWallet, signMint, type WasmWallet } from "../wasm";
+import {
+  addressOf,
+  openedNote,
+  randomCounter,
+  randomHex,
+  sealedOutput,
+} from "../sealing.ts";
+import {
+  copyControl,
+  el,
+  glossaryNote,
+  message,
+  nodeProblem,
+  problem,
+  screenHead,
+} from "../ui.ts";
+import { issuerCommitment, signMark, signMint, type WasmWallet } from "../wasm.ts";
+import {
+  assetLink,
+  downloadMintMark,
+  inAppLink,
+  mintMarkSvg,
+  readMarkFile,
+  sealMark,
+  type MarkImage,
+} from "../mint-mark.ts";
+import { subscribeSession, unlockSession, walletSession } from "../session.ts";
 
-const STORE_KEY = "drypt.minted";
 const ISSUER_KEY = "drypt.issuers";
-const NATIVE = "00".repeat(32);
 
 /** Issuer seeds by issuer commitment. The node never sees them at rest. */
 type IssuerStore = Record<string, string>;
@@ -51,278 +73,513 @@ function newSeed(): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-type TrackedMint = {
-  asset: string;
+type Draft = {
+  name: string;
   symbol: string;
-  amount: string;
-  commitment: string;
-  envelope: { view_ct: string; spend_ct: string; counter: number };
-  payload: string;
+  decimals: number;
+  logo: MarkImage | null;
+  gated: boolean;
+  supply: string;
 };
 
-type Registry = AssetState["assets"];
+type Result = {
+  view: AssetView;
+  mark: boolean;
+  warnings: string[];
+};
 
 export function mountAssets(root: HTMLElement): () => void {
-  const registrySlot = el("div", { class: "slot", "aria-live": "polite" });
-  let registry: Registry = [];
+  let step: 1 | 2 | 3 | 4 = 1;
+  let draft: Draft = { name: "", symbol: "", decimals: 0, logo: null, gated: true, supply: "1000" };
+  let result: Result | null = null;
+  let registry: AssetState["assets"] = [];
+  let busy = false;
+  /** The session listener of the step currently mounted, if any. */
+  let stepCleanup: (() => void) | null = null;
 
-  const phrase = el("input", {
-    name: "phrase",
-    type: "password",
-    spellcheck: "false",
-    autocomplete: "off",
-    placeholder: "recovery phrase",
-    "aria-label": "Recovery phrase",
-  });
-  const assetSelect = el("select", { name: "asset", "aria-label": "Asset" });
-  const amount = el("input", {
-    name: "amount",
-    value: "100",
-    inputmode: "numeric",
-    "aria-label": "Amount in base units",
-  });
-  const mintButton = el("button", { class: "button", type: "button" }, "Mint to my address");
-  // Keep the phrase in a form (password-manager pairing, Enter submits) while
-  // the mint button stays the one path that runs.
-  const phraseForm = el("form", {}, phrase);
-  phraseForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    mintButton.click();
-  });
-  const mintFeedback = el("p", { class: "feedback", "aria-live": "polite" });
-  const receipt = el("div", { class: "slot", "aria-live": "polite" });
-  const issuerSeed = el("input", {
-    name: "issuer-seed",
-    spellcheck: "false",
-    autocomplete: "off",
-    placeholder: "32-byte hex seed",
-    "aria-label": "Issuer seed",
-  });
-  const issuerSeedLabel = el("span", {}, "Issuer seed");
-  const issuerSeedField = el("label", { class: "field" }, issuerSeedLabel, issuerSeed);
-  issuerSeedField.hidden = true;
+  const wizardSlot = el("div", { class: "slot", "aria-live": "polite" });
+  const feedback = el("p", { class: "feedback", "aria-live": "polite" });
+  const controlledSlot = el("div", { class: "slot" });
 
-  const name = el("input", { name: "name", placeholder: "Solar", "aria-label": "Asset name" });
-  const symbol = el("input", { name: "symbol", placeholder: "SOLR", "aria-label": "Asset symbol" });
-  const decimals = el("input", {
-    name: "decimals",
-    value: "0",
-    inputmode: "numeric",
-    "aria-label": "Display decimals",
-  });
-  const registerButton = el("button", { class: "button ghost", type: "button" }, "Register asset");
-  const registerFeedback = el("p", { class: "feedback", "aria-live": "polite" });
-  const issuerGated = el("input", { name: "issuer-gated", type: "checkbox" });
-  issuerGated.checked = true;
-  const issuerNotice = el("div", { class: "slot", "aria-live": "polite" });
+  const say = (text: string, tone?: "ok" | "error"): void => {
+    feedback.textContent = text;
+    if (tone) feedback.dataset.tone = tone;
+    else delete feedback.dataset.tone;
+  };
 
-  const holdingsSlot = el("div", { class: "slot" });
-  let tracked = readTracked();
-
-  function persist(): void {
-    const raw = JSON.stringify(tracked);
-    if (!setCustodyValue("minted", raw)) localStorage.setItem(STORE_KEY, raw);
-  }
-
-  function track(note: MintedNote, symbol: string): void {
-    if (tracked.some((entry) => entry.commitment === note.commitment)) return;
-    tracked = [
-      ...tracked,
-      {
-        asset: note.asset,
-        symbol,
-        amount: note.amount,
-        commitment: note.commitment,
-        envelope: note.envelope,
-        payload: note.payload,
-      },
-    ];
-    persist();
-    renderHoldings();
-  }
-
-  function applyRegistry(list: Registry): void {
-    registry = list;
-    registrySlot.replaceChildren(registryView(registry));
-    renderSelect();
-  }
-
-  function apply(state: AssetState): void {
-    applyRegistry(state.assets);
-  }
-
-  function renderSelect(): void {
-    const previous = assetSelect.value;
-    assetSelect.replaceChildren();
-    for (const entry of registry) {
-      assetSelect.append(
-        el("option", { value: entry.id === NATIVE ? "native" : entry.id }, `${entry.symbol} · ${entry.name}`),
-      );
-    }
-    if (registry.some((entry) => (entry.id === NATIVE ? "native" : entry.id) === previous)) {
-      assetSelect.value = previous;
-    }
-    renderIssuerField();
-  }
-
-  /** The registry entry behind the asset picker, if any. */
-  function selectedEntry(): Registry[number] | null {
-    const value = assetSelect.value;
-    return registry.find((candidate) => (candidate.id === NATIVE ? "native" : candidate.id) === value) ?? null;
-  }
-
-  /** The issuer commitment of the selected asset, if it has one. */
-  function selectedIssuer(): string | null {
-    return selectedEntry()?.issuer ?? null;
-  }
-
-  /** An issued asset needs its seed to mint: offer the one this browser holds. */
-  function renderIssuerField(): void {
-    const issuer = selectedIssuer();
-    issuerSeedField.hidden = issuer === null;
-    if (issuer === null) {
-      issuerSeed.value = "";
-      return;
-    }
-    const held = readIssuers()[issuer];
-    issuerSeed.value = held ?? "";
-    issuerSeedLabel.textContent = held ? "Issuer seed · held" : "Issuer seed";
-  }
-
-  function renderHoldings(): void {
-    const totals = new Map<string, bigint>();
-    for (const entry of tracked) {
-      totals.set(entry.symbol, (totals.get(entry.symbol) ?? 0n) + BigInt(entry.amount));
-    }
-
-    const summary = el("dl", { class: "stats" });
-    if (totals.size === 0) {
-      summary.append(el("div", { class: "pair" }, el("dt", {}, "notes"), el("dd", {}, "none")));
-    } else {
-      for (const [ticker, total] of totals) {
-        summary.append(
-          el("div", { class: "pair" }, el("dt", {}, ticker), el("dd", {}, total.toString())),
-        );
-      }
-    }
-
-    const list = el("ul", { class: "notes" });
-    if (tracked.length === 0) {
-      list.append(el("li", {}, el("div", { class: "empty" }, "No minted notes in this browser yet.")));
-    }
-    for (const entry of tracked) {
-      const remove = el(
-        "button",
-        { class: "copy", type: "button", "aria-label": `Forget ${shortHex(entry.commitment)}` },
-        "remove",
-      );
-      remove.addEventListener("click", () => {
-        tracked = tracked.filter((candidate) => candidate.commitment !== entry.commitment);
-        persist();
-        renderHoldings();
-      });
+  function steps(): HTMLElement {
+    const labels = ["Name it", "Control it", "Review", "Mint mark"];
+    const list = el("ol", { class: "steps" });
+    labels.forEach((label, index) => {
+      const number = index + 1;
+      const state = step === number ? "current" : step > number ? "done" : "todo";
       list.append(
         el(
           "li",
-          { class: "note-row" },
-          el("span", { class: "asset-symbol" }, entry.symbol),
-          el("code", { title: entry.commitment }, shortHex(entry.commitment)),
-          el("span", { class: "grow" }),
-          el("span", { class: "note-status" }, entry.amount),
-          remove,
+          { class: `step ${state}`, "aria-current": step === number ? "step" : "false" },
+          el("span", { class: "step-number" }, String(number)),
+          el("span", {}, label),
         ),
       );
-    }
+    });
+    return list;
+  }
 
-    holdingsSlot.replaceChildren(
+  function render(): void {
+    stepCleanup?.();
+    stepCleanup = null;
+    wizardSlot.replaceChildren(steps(), stepContent());
+    renderControlled();
+  }
+
+  function stepContent(): HTMLElement {
+    if (step === 1) return identityStep();
+    if (step === 2) return controlStep();
+    if (step === 3) return reviewStep();
+    return resultStep();
+  }
+
+  function identityStep(): HTMLElement {
+    const name = el("input", {
+      name: "name",
+      value: draft.name,
+      placeholder: "Solar",
+      autocomplete: "off",
+      "aria-label": "Coin name",
+    });
+    const symbol = el("input", {
+      name: "symbol",
+      value: draft.symbol,
+      placeholder: "SOLR",
+      maxlength: "12",
+      autocomplete: "off",
+      spellcheck: "false",
+      "aria-label": "Ticker",
+    });
+    const decimals = el("select", { name: "decimals", "aria-label": "Decimals" });
+    for (const value of [0, 2, 4, 6, 9, 12, 18]) {
+      decimals.append(el("option", { value: String(value) }, String(value)));
+    }
+    decimals.value = String(draft.decimals);
+
+    const fileInput = el("input", { type: "file", accept: "image/*", hidden: "" });
+    const preview = el(
+      "div",
+      { class: "mark-preview" },
+      draft.logo
+        ? el("img", { src: draft.logo.dataUrl, alt: "Your mint mark preview" })
+        : el("span", { class: "empty" }, "No mark yet · optional"),
+    );
+    const choose = el(
+      "button",
+      { class: "button ghost", type: "button" },
+      draft.logo ? "Replace logo" : "Choose a logo",
+    );
+    choose.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      say("Shrinking your mark…");
+      readMarkFile(file)
+        .then((image) => {
+          // The step re-renders for the preview, so keep what is already typed.
+          draft = {
+            ...draft,
+            name: name.value.trim() || draft.name,
+            symbol: symbol.value.trim() || draft.symbol,
+            decimals: Number(decimals.value),
+            logo: image,
+          };
+          say("Mark ready. It is sealed to the coin when you mint.", "ok");
+          render();
+        })
+        .catch((error: unknown) => say(message(error), "error"));
+    });
+
+    const next = el("button", { class: "button", type: "button" }, "Continue");
+    next.addEventListener("click", () => {
+      const nameValue = name.value.trim();
+      const symbolValue = symbol.value.trim();
+      if (!nameValue) return say("Give your coin a name.", "error");
+      if (!/^[A-Za-z0-9]{1,12}$/.test(symbolValue)) {
+        return say("A ticker is 1-12 letters or digits, like SOLR.", "error");
+      }
+      draft = {
+        ...draft,
+        name: nameValue,
+        symbol: symbolValue,
+        decimals: Number(decimals.value),
+      };
+      step = 2;
+      say("");
+      render();
+    });
+
+    return el(
+      "section",
+      { class: "card form" },
+      el("h2", {}, "What are you making?"),
       el(
-        "section",
-        { class: "card" },
-        el("h2", {}, "Holdings"),
-        el("p", { class: "card-note" }, "Sealed notes this browser minted. Kept locally, never uploaded."),
-        summary,
-        list,
+        "p",
+        { class: "card-note" },
+        "A name, a ticker and a mark. The ticker is how people spot it in a list; the name is what it means.",
       ),
+      el(
+        "div",
+        { class: "form-row" },
+        el("label", { class: "field" }, el("span", {}, "Name"), name),
+        el("label", { class: "field" }, el("span", {}, "Ticker"), symbol),
+        el("label", { class: "field" }, el("span", {}, "Decimals"), decimals),
+      ),
+      el(
+        "div",
+        { class: "mark-picker" },
+        preview,
+        el(
+          "div",
+          {},
+          choose,
+          fileInput,
+          el(
+            "p",
+            { class: "card-note" },
+            "A square image works best. It is encrypted at mint and shown in the center of a scannable mark.",
+          ),
+        ),
+      ),
+      el("div", { class: "actions" }, next),
     );
   }
 
-  assetSelect.addEventListener("change", renderIssuerField);
-
-  mintButton.addEventListener("click", () => {
-    void mint();
-  });
-
-  async function mint(): Promise<void> {
-    const raw = amount.value.trim();
-    if (!/^(0|[1-9][0-9]*)$/.test(raw) || raw === "0") {
-      mintFeedback.textContent = "Amount is a positive whole number of base units.";
-      mintFeedback.dataset.tone = "error";
-      return;
-    }
-    if (!phrase.value.trim()) {
-      mintFeedback.textContent = "Enter the recovery phrase that should receive the note.";
-      mintFeedback.dataset.tone = "error";
-      return;
-    }
-    mintButton.disabled = true;
-    receipt.replaceChildren();
-    mintFeedback.textContent = "Deriving your address…";
-    delete mintFeedback.dataset.tone;
-    try {
-      const wallet = await loadWasmWallet(phrase.value.trim());
-      if (!wallet) {
-        throw new Error("The wallet bundle is unavailable. Build it with `pnpm wasm`.");
-      }
-      const issuer = selectedIssuer();
-      if (issuer === null) {
-        await mintFaucet(wallet, raw);
-      } else {
-        await mintIssued(wallet, issuer, raw);
-      }
-    } catch (error) {
-      mintFeedback.textContent = message(error);
-      mintFeedback.dataset.tone = "error";
-    } finally {
-      mintButton.disabled = false;
-    }
-  }
-
-  /** The native unit: a devnet faucet whose total the node journals. */
-  async function mintFaucet(wallet: WasmWallet, raw: string): Promise<void> {
-    mintFeedback.textContent = "Minting…";
-    const state = await asset({
-      action: "mint",
-      asset: assetSelect.value || "native",
-      amount: raw,
-      address: addressOf(wallet.address()),
+  function controlStep(): HTMLElement {
+    const gated = el("input", { type: "radio", name: "gated", value: "yes" });
+    const open = el("input", { type: "radio", name: "gated", value: "no" });
+    gated.checked = draft.gated;
+    open.checked = !draft.gated;
+    const supply = el("input", {
+      name: "supply",
+      value: draft.supply,
+      inputmode: "numeric",
+      "aria-label": "Initial supply",
     });
-    apply(state);
-    if (state.error) throw new Error(state.error);
-    if (!state.minted) throw new Error("The node minted nothing.");
-    const opened = openMinted(wallet, state.minted);
-    const ticker = symbolOf(registry, state.minted.asset);
-    track(state.minted, ticker);
-    receipt.append(receiptView(state.minted, ticker, opened.amount));
-    mintFeedback.textContent = `Minted ${opened.amount} ${ticker} · opened and matched by your wallet${custodyNote(state.minted)}`;
-    mintFeedback.dataset.tone = "ok";
-    phrase.value = "";
+
+    const sessionRow = el("div", { class: "slot" });
+    const paintSession = (): void => {
+      const session = walletSession();
+      if (session) {
+        sessionRow.replaceChildren(
+          el(
+            "div",
+            { class: "notice notice-ok" },
+            el("strong", {}, "Wallet unlocked"),
+            el("span", {}, `New coins go to ${shortHex(session.address.view_pk)}.`),
+          ),
+        );
+        return;
+      }
+      const phrase = el("input", {
+        name: "phrase",
+        type: "password",
+        autocomplete: "off",
+        placeholder: "recovery phrase",
+        "aria-label": "Recovery phrase",
+      });
+      const unlock = el("button", { class: "button ghost", type: "button" }, "Unlock");
+      const form = el("form", {}, phrase);
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        unlock.click();
+      });
+      unlock.addEventListener("click", () => {
+        if (!phrase.value.trim()) return say("Enter your recovery phrase.", "error");
+        unlock.disabled = true;
+        unlockSession(phrase.value)
+          .then((loaded) => {
+            if (!loaded) throw new Error("The wallet bundle is unavailable. Build it with `pnpm wasm`.");
+            phrase.value = "";
+            paintSession();
+            say("Wallet unlocked for this session.", "ok");
+          })
+          .catch((error: unknown) => say(message(error), "error"))
+          .finally(() => {
+            unlock.disabled = false;
+          });
+      });
+      sessionRow.replaceChildren(
+        el(
+          "div",
+          {},
+          el(
+            "p",
+            { class: "card-note" },
+            "The coin is minted to your wallet, so unlock it first. The phrase stays in this page.",
+          ),
+          el(
+            "div",
+            { class: "form-row" },
+            el("label", { class: "field" }, el("span", {}, "Recovery phrase"), form),
+          ),
+          el("div", { class: "actions" }, unlock),
+        ),
+      );
+    };
+    paintSession();
+    stepCleanup = subscribeSession(paintSession);
+
+    const back = el("button", { class: "button ghost", type: "button" }, "Back");
+    back.addEventListener("click", () => {
+      step = 1;
+      render();
+    });
+    const next = el("button", { class: "button", type: "button" }, "Review");
+    next.addEventListener("click", () => {
+      if (!walletSession()) return say("Unlock your wallet so the coin has somewhere to go.", "error");
+      if (!/^[1-9][0-9]*$/.test(supply.value.trim())) {
+        return say("The initial supply is a positive whole number.", "error");
+      }
+      if (BigInt(supply.value.trim()) > 18_446_744_073_709_551_615n) {
+        return say("The initial supply must fit in 64 bits.", "error");
+      }
+      draft = { ...draft, gated: gated.checked, supply: supply.value.trim() };
+      step = 3;
+      say("");
+      render();
+    });
+
+    return el(
+      "section",
+      { class: "card form" },
+      el("h2", {}, "Who can mint it?"),
+      el(
+        "div",
+        { class: "choice" },
+        el(
+          "label",
+          { class: "choice-option" },
+          gated,
+          el(
+            "span",
+            {},
+            el("strong", {}, "Only me"),
+            el(
+              "span",
+              { class: "card-note" },
+              "Recommended. A signing key lives in this browser, so nobody else can create more.",
+            ),
+          ),
+        ),
+        el(
+          "label",
+          { class: "choice-option" },
+          open,
+          el(
+            "span",
+            {},
+            el("strong", {}, "Nobody · display only"),
+            el(
+              "span",
+              { class: "card-note" },
+              "The name and ticker are registered, but no official mint or mark is possible.",
+            ),
+          ),
+        ),
+      ),
+      el(
+        "div",
+        { class: "form-row" },
+        el("label", { class: "field" }, el("span", {}, "Initial supply"), supply),
+      ),
+      sessionRow,
+      el("div", { class: "actions" }, back, next),
+    );
   }
 
-  /**
-   * An issued asset: the note is sealed and the mint record is signed in this
-   * page, then the node only drafts and submits the block. The issuer seed
-   * never reaches the node.
-   */
-  async function mintIssued(wallet: WasmWallet, issuer: string, raw: string): Promise<void> {
-    const entry = selectedEntry();
-    if (!entry) throw new Error("The selected asset is not in the registry.");
-    const seed = issuerSeed.value.trim();
-    if (!/^[0-9a-f]{64}$/.test(seed)) {
-      throw new Error(
-        "This asset is issuer-gated: paste its 32-byte issuer seed (the browser that registered it holds one).",
-      );
+  function reviewStep(): HTMLElement {
+    const stats = el("dl", { class: "stats" });
+    for (const [label, value] of [
+      ["name", draft.name],
+      ["ticker", draft.symbol],
+      ["decimals", String(draft.decimals)],
+      ["initial supply", draft.supply],
+      ["who can mint", draft.gated ? "only this wallet's issuer key" : "nobody (display only)"],
+      ["mint mark", draft.logo ? "sealed at mint" : "none"],
+    ]) {
+      stats.append(el("div", { class: "pair" }, el("dt", {}, label), el("dd", {}, value)));
     }
-    mintFeedback.textContent = "Sealing the note…";
+    const back = el("button", { class: "button ghost", type: "button" }, "Back");
+    back.addEventListener("click", () => {
+      step = 2;
+      render();
+    });
+    const mint = el("button", { class: "button", type: "button" }, "Mint it");
+    mint.addEventListener("click", () => void runMint(mint));
+    return el(
+      "section",
+      { class: "card form" },
+      el("h2", {}, "One last look"),
+      el(
+        "p",
+        { class: "card-note" },
+        "The id is derived from these fields, so it cannot be renamed later. Minting registers the coin and creates your first notes.",
+      ),
+      draft.logo ? el("img", { class: "mark-large", src: draft.logo.dataUrl, alt: "Your mint mark" }) : "",
+      stats,
+      el("div", { class: "actions" }, back, mint),
+    );
+  }
+
+  function resultStep(): HTMLElement {
+    const view = result?.view;
+    if (!view) return el("section", { class: "card" }, el("p", {}, "Nothing minted yet."));
+    const mark = mintMarkSvg({
+      link: assetLink(view.id),
+      logo: draft.logo?.dataUrl ?? null,
+      label: `Mint mark for ${view.symbol}`,
+    });
+    const download = el("button", { class: "button ghost", type: "button" }, "Download mark");
+    download.addEventListener("click", () => {
+      void downloadMintMark(
+        { link: assetLink(view.id), logo: draft.logo?.dataUrl ?? null },
+        `${view.symbol}-mint-mark.png`,
+      ).then((saved) => say(saved ? "Mark saved." : "This window could not save the mark.", saved ? "ok" : "error"));
+    });
+    const openMarket = el("button", { class: "button", type: "button" }, "Open in Market");
+    openMarket.addEventListener("click", () => {
+      location.hash = inAppLink(view.id);
+    });
+    const again = el("button", { class: "button ghost", type: "button" }, "Create another");
+    again.addEventListener("click", () => {
+      step = 1;
+      result = null;
+      draft = { name: "", symbol: "", decimals: 0, logo: null, gated: true, supply: "1000" };
+      render();
+    });
+    const warnings = (result?.warnings ?? []).map((warning) =>
+      el("p", { class: "feedback", "data-tone": "error" }, warning),
+    );
+    return el(
+      "section",
+      { class: "card mark-card" },
+      el("p", { class: "eyebrow" }, "Minted"),
+      el("h2", {}, `${view.symbol} exists`),
+      el(
+        "p",
+        { class: "card-note" },
+        result?.mark
+          ? "Scan the mark with a phone camera to open the coin on drypt."
+          : "Your coin is live. The mark could not be published (see below).",
+      ),
+      el("div", { class: "mint-mark" }, mark),
+      el(
+        "div",
+        { class: "mark-meta" },
+        el("code", { title: view.id }, assetLink(view.id)),
+        copyControl(assetLink(view.id), "Copy the asset link"),
+        copyControl(inAppLink(view.id), "Copy the in-app link"),
+      ),
+      el("div", { class: "actions" }, download, openMarket, again),
+      ...warnings,
+    );
+  }
+
+  async function runMint(button: HTMLButtonElement): Promise<void> {
+    if (busy) return;
+    const session = walletSession();
+    if (!session) return say("Unlock your wallet first.", "error");
+    busy = true;
+    button.disabled = true;
+    let created: AssetView | null = null;
+    let markPublished = false;
+    const warnings: string[] = [];
+    try {
+      let issuer: string | undefined;
+      let seed: string | undefined;
+      if (draft.gated) {
+        say("Creating your issuer key in this page…");
+        seed = newSeed();
+        const keys = await issuerCommitment(seed);
+        if (!keys) throw new Error("The issuer helper is unavailable. Build the wasm bundle with `pnpm wasm`.");
+        issuer = keys.issuer;
+      }
+      say("Registering the coin…");
+      const registered = await asset({
+        action: "register",
+        name: draft.name,
+        symbol: draft.symbol,
+        decimals: draft.decimals,
+        ...(issuer === undefined ? {} : { issuer }),
+      });
+      if (registered.error) throw new Error(registered.error);
+      created =
+        registered.assets.find(
+          (entry) => entry.symbol === draft.symbol && entry.issuer === (issuer ?? null),
+        ) ?? null;
+      if (!created) throw new Error("The node accepted the registration but did not return the coin.");
+      if (issuer && seed) saveIssuer(issuer, seed);
+
+      if (draft.logo && issuer && seed) {
+        try {
+          say("Sealing your mark to the coin…");
+          const sealed = await sealMark(created.id, draft.logo.bytes);
+          const signed = await signMark({ seed, asset: created.id, sealed });
+          if (!signed) throw new Error("The signing helper is unavailable. Build the wasm bundle with `pnpm wasm`.");
+          const marked = await asset({
+            action: "mark",
+            asset: created.id,
+            sealed,
+            issuer_key: signed.issuer_key,
+            signature: signed.signature,
+          });
+          if (marked.error) throw new Error(marked.error);
+          markPublished = true;
+        } catch (error) {
+          warnings.push(`The coin exists, but its mark was not published: ${message(error)}`);
+        }
+      }
+
+      say(`Minting ${draft.supply} ${draft.symbol}…`);
+      if (created.issuer && seed) {
+        const note = await mintIssued(session.wallet, created, seed, draft.supply);
+        trackMinted(note);
+      } else {
+        const minted = await asset({
+          action: "mint",
+          asset: created.id,
+          amount: draft.supply,
+          address: session.address,
+        });
+        if (minted.error) throw new Error(minted.error);
+        if (minted.minted) trackMinted(minted.minted);
+      }
+
+      result = { view: created, mark: markPublished, warnings };
+      step = 4;
+      say("Minted. Your mark is ready.", "ok");
+      void loadRegistry();
+    } catch (error) {
+      if (created) {
+        result = { view: created, mark: false, warnings: [...warnings, message(error)] };
+        step = 4;
+        say("The coin exists, but the last step failed.", "error");
+        void loadRegistry();
+      } else {
+        say(message(error), "error");
+      }
+    } finally {
+      busy = false;
+      button.disabled = false;
+      render();
+    }
+  }
+
+  /** Seals one note, signs the mint in the page, and submits the block. */
+  async function mintIssued(
+    wallet: WasmWallet,
+    entry: AssetView,
+    seed: string,
+    raw: string,
+  ): Promise<MintedNote> {
+    if (!entry.issuer) throw new Error("This coin has no issuer key.");
     const sealed = sealedOutput(
       wallet.seal_note(
         JSON.stringify({
@@ -334,19 +591,25 @@ export function mountAssets(root: HTMLElement): () => void {
         }),
       ),
     );
-    mintFeedback.textContent = "Signing the mint in this page…";
+    const opened = openedNote(
+      wallet.open_note(JSON.stringify({ envelope: sealed.envelope, payload: sealed.payload })),
+    );
+    if (opened.commitment !== sealed.commitment) {
+      throw new Error("The sealed note does not open to the commitment it was minted at.");
+    }
     const signed = await signMint({
       seed,
-      descriptor: { name: entry.name, symbol: entry.symbol, decimals: entry.decimals, issuer },
+      descriptor: {
+        name: entry.name,
+        symbol: entry.symbol,
+        decimals: entry.decimals,
+        issuer: entry.issuer,
+      },
       amount: raw,
       commitment: sealed.commitment,
     });
-    if (!signed) {
-      throw new Error("The signing helper is unavailable. Build the wasm bundle with `pnpm wasm`.");
-    }
-    if (signed.asset !== entry.id) {
-      throw new Error("The signed record does not name the selected asset.");
-    }
+    if (!signed) throw new Error("The signing helper is unavailable. Build the wasm bundle with `pnpm wasm`.");
+    if (signed.asset !== entry.id) throw new Error("The signed record does not name this coin.");
     const note: MintedNote = {
       asset: entry.id,
       amount: raw,
@@ -354,263 +617,109 @@ export function mountAssets(root: HTMLElement): () => void {
       envelope: sealed.envelope,
       payload: sealed.payload,
     };
-    // Open the note before publishing: a sealed note the wallet cannot read
-    // must never reach the chain as an untracked mint.
-    const opened = openMinted(wallet, note);
-    mintFeedback.textContent = "Drafting the block…";
     const draft = await draftBlock([sealed.commitment], [], [signed.mint]);
-    mintFeedback.textContent = "Submitting…";
-    const blockId = await submitBlock(draft.block);
+    await submitBlock(draft.block);
     if (!(await fetchNote(sealed.commitment))) {
       throw new Error("The node accepted the block but does not index the minted note.");
     }
-    const ticker = symbolOf(registry, note.asset);
-    track(note, ticker);
-    receipt.append(receiptView(note, ticker, opened.amount));
-    mintFeedback.textContent = `Minted ${opened.amount} ${ticker} · signed in this page · block ${shortHex(blockId)}${custodyNote(note)}`;
-    mintFeedback.dataset.tone = "ok";
-    phrase.value = "";
-    void load();
+    return note;
   }
 
-  registerButton.addEventListener("click", () => {
-    void register();
-  });
-
-  async function register(): Promise<void> {
-    const parsed = Number(decimals.value.trim());
-    if (!name.value.trim() || !/^[A-Za-z0-9]{1,12}$/.test(symbol.value.trim())) {
-      registerFeedback.textContent = "A name and a 1-12 character ASCII ticker are required.";
-      registerFeedback.dataset.tone = "error";
-      return;
-    }
-    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 18) {
-      registerFeedback.textContent = "Decimals are an integer from 0 to 18.";
-      registerFeedback.dataset.tone = "error";
-      return;
-    }
-    registerButton.disabled = true;
-    registerFeedback.textContent = "Registering…";
-    delete registerFeedback.dataset.tone;
-    issuerNotice.replaceChildren();
+  /** Keeps a minted note in wallet custody so the Wallet screen can spend it. */
+  function trackMinted(note: MintedNote): void {
     try {
-      // An issuer-gated asset gets a fresh key in this page: the node stores
-      // only the commitment, and the seed stays in this browser.
-      let issuer: string | undefined;
-      let seed: string | undefined;
-      if (issuerGated.checked) {
-        seed = newSeed();
-        const keys = await issuerCommitment(seed);
-        if (!keys) {
-          throw new Error("The issuer helper is unavailable. Build the wasm bundle with `pnpm wasm`.");
-        }
-        issuer = keys.issuer;
-      }
-      const state = await asset({
-        action: "register",
-        name: name.value.trim(),
-        symbol: symbol.value.trim(),
-        decimals: parsed,
-        ...(issuer === undefined ? {} : { issuer }),
+      saveNotes(
+        addNote(loadNotes(), {
+          commitment: note.commitment,
+          sealed: { envelope: note.envelope, payload: note.payload },
+        }),
+      );
+    } catch {
+      // The receipt in Market still shows the note; the wallet just missed it.
+    }
+  }
+
+  /** Coins whose issuer key this browser holds, with a quick top-up mint. */
+  function renderControlled(): void {
+    const issuers = readIssuers();
+    const owned = registry.filter((entry) => entry.issuer && issuers[entry.issuer]);
+    if (owned.length === 0) {
+      controlledSlot.replaceChildren();
+      return;
+    }
+    const rows = owned.map((entry) => {
+      const amount = el("input", {
+        name: `mint-${entry.symbol}`,
+        value: "100",
+        inputmode: "numeric",
+        "aria-label": `Amount of ${entry.symbol} to mint`,
       });
-      apply(state);
-      if (state.error) throw new Error(state.error);
-      if (issuer !== undefined && seed !== undefined) {
-        saveIssuer(issuer, seed);
-        issuerNotice.replaceChildren(
-          el(
-            "div",
-            { class: "notice notice-ok" },
-            el("strong", {}, "Issuer key"),
-            el("span", {}, "The only key that can mint this asset. It is kept in this browser: back up the seed."),
-            el("code", {}, seed),
-          ),
-        );
-      }
-      registerFeedback.textContent = state.event ?? "Registered.";
-      registerFeedback.dataset.tone = "ok";
-      name.value = "";
-      symbol.value = "";
-    } catch (error) {
-      registerFeedback.textContent = message(error);
-      registerFeedback.dataset.tone = "error";
-    } finally {
-      registerButton.disabled = false;
-    }
+      const mint = el("button", { class: "button ghost", type: "button" }, `Mint ${entry.symbol}`);
+      mint.addEventListener("click", () => {
+        const session = walletSession();
+        if (!session) return say("Unlock your wallet first.", "error");
+        if (!/^[1-9][0-9]*$/.test(amount.value.trim())) return say("Enter a positive whole amount.", "error");
+        mint.disabled = true;
+        mintIssued(session.wallet, entry, issuers[entry.issuer!], amount.value.trim())
+          .then((note) => {
+            trackMinted(note);
+            say(`Minted ${note.amount} ${entry.symbol}. The note is in your wallet.`, "ok");
+            void loadRegistry();
+          })
+          .catch((error: unknown) => say(message(error), "error"))
+          .finally(() => {
+            mint.disabled = false;
+          });
+      });
+      return el(
+        "li",
+        { class: "controlled-row" },
+        el("span", { class: "asset-symbol" }, entry.symbol),
+        el("span", { class: "asset-name" }, entry.name),
+        el("span", { class: "grow" }),
+        el("span", { class: "asset-minted" }, `minted ${entry.minted}`),
+        amount,
+        mint,
+      );
+    });
+    controlledSlot.replaceChildren(
+      el(
+        "section",
+        { class: "card" },
+        el("h2", {}, "Coins you can mint"),
+        el("p", { class: "card-note" }, "The issuer keys this browser holds. Mint more whenever you want."),
+        el("ul", { class: "asset-list" }, ...rows),
+      ),
+    );
   }
 
-  async function load(): Promise<void> {
-    registrySlot.replaceChildren(spinner("Reading the registry…"));
+  async function loadRegistry(): Promise<void> {
     try {
-      applyRegistry(await fetchAssets());
+      registry = (await asset({ action: "status" })).assets;
+      renderControlled();
     } catch (error) {
-      registrySlot.replaceChildren(problem("Registry unreachable", nodeProblem(error), () => void load()));
+      registry = [];
+      controlledSlot.replaceChildren(
+        problem("Registry unreachable", nodeProblem(error), () => void loadRegistry()),
+      );
     }
   }
 
+  render();
+  void loadRegistry();
   root.append(
     screenHead(
-      "Assets",
-      "The minted ecosystem",
+      "Create",
+      "Mint your own coin",
       glossaryNote(
-        "Every asset is an id anyone can recompute. Notes carry that id sealed, so ownership stays private.",
+        "Four short steps: name it, choose who can mint it, review, and get a scannable mark. Your keys stay in this browser.",
         ["asset", "issuer", "note"],
       ),
     ),
-    registrySlot,
-    el(
-      "section",
-      { class: "card form" },
-      el("h2", {}, "Mint"),
-      el(
-        "p",
-        { class: "card-note" },
-        "Seals a real note to your phrase's address. The native unit is a devnet faucet; an issued asset is signed here, so the node never sees the issuer seed.",
-      ),
-      el("div", { class: "form-row" }, el("label", { class: "field" }, el("span", {}, "Recovery phrase"), phraseForm)),
-      el(
-        "div",
-        { class: "form-row" },
-        el("label", { class: "field" }, el("span", {}, "Asset"), assetSelect),
-        el("label", { class: "field" }, el("span", {}, "Amount"), amount),
-        issuerSeedField,
-      ),
-      el("div", { class: "actions" }, mintButton),
-      mintFeedback,
-      receipt,
-    ),
-    el(
-      "section",
-      { class: "card form" },
-      el("h2", {}, "Register"),
-      el("p", { class: "card-note" }, "The id is derived from the descriptor; it cannot be renamed later."),
-      el(
-        "div",
-        { class: "form-row" },
-        el("label", { class: "field" }, el("span", {}, "Name"), name),
-        el("label", { class: "field" }, el("span", {}, "Ticker"), symbol),
-        el("label", { class: "field" }, el("span", {}, "Decimals"), decimals),
-        el("label", { class: "field field-check" }, issuerGated, el("span", {}, "Issuer-gated")),
-      ),
-      el("div", { class: "actions" }, registerButton),
-      registerFeedback,
-      issuerNotice,
-    ),
-    holdingsSlot,
+    el("section", { class: "card wizard" }, wizardSlot, feedback),
+    controlledSlot,
   );
-
-  renderHoldings();
-  void load();
-  return () => undefined;
+  return () => {
+    stepCleanup?.();
+  };
 }
-
-function registryView(registry: Registry): HTMLElement {
-  const rows = registry.map((entry) =>
-    el(
-      "li",
-      { class: "asset-row" },
-      el("span", { class: "asset-symbol" }, entry.symbol),
-      el("span", { class: "asset-name" }, entry.name),
-      el("code", { title: entry.id }, shortHex(entry.id)),
-      el("span", { class: "asset-minted" }, `minted ${entry.minted}`),
-      entry.id === NATIVE
-        ? el("span", { class: "chip ok" }, "native")
-        : entry.issuer
-          ? el("span", { class: "chip ok" }, "issued")
-          : el("span", { class: "chip idle" }, `${entry.decimals} dp`),
-    ),
-  );
-  return el(
-    "section",
-    { class: "card asset-card" },
-    el("h2", {}, `Registry · ${registry.length}`),
-    el("p", { class: "card-note" }, "Ordered by id. The native unit is always first."),
-    el("ul", { class: "asset-list" }, ...rows),
-  );
-}
-
-function receiptView(note: MintedNote, symbol: string, opened: string): HTMLElement {
-  const stats = el("dl", { class: "stats" });
-  for (const [label, value] of [
-    ["asset", symbol],
-    ["opened", opened],
-    ["envelope", `counter ${note.envelope.counter}`],
-    ["commitment", shortHex(note.commitment)],
-  ]) {
-    stats.append(el("div", { class: "pair" }, el("dt", {}, label), el("dd", {}, value)));
-  }
-  return el(
-    "div",
-    { class: "notice notice-ok" },
-    el("strong", {}, "Sealed note"),
-    el("span", {}, "The node published the commitment; only your wallet can open it."),
-    stats,
-  );
-}
-
-function symbolOf(registry: Registry, id: string): string {
-  return registry.find((entry) => entry.id === id)?.symbol ?? shortHex(id);
-}
-
-/**
- * Hands a minted note to the wallet's custody store, so the Wallet screen can
- * spend it. Returns a suffix for the feedback line: silence on success, a
- * warning when the funds are on chain but this browser could not keep them.
- */
-function custodyNote(note: MintedNote): string {
-  try {
-    saveNotes(
-      addNote(loadNotes(), {
-        commitment: note.commitment,
-        sealed: { envelope: note.envelope, payload: note.payload },
-      }),
-    );
-    return " · held by your wallet";
-  } catch {
-    return " · warning: custody write failed, copy the sealed note from the receipt now";
-  }
-}
-
-/** Opens a minted note with the wallet that sealed it and checks it is ours. */
-function openMinted(wallet: WasmWallet, note: MintedNote): { amount: string; commitment: string } {
-  const opened = openedNote(
-    wallet.open_note(JSON.stringify({ envelope: note.envelope, payload: note.payload })),
-  );
-  if (opened.commitment !== note.commitment) {
-    throw new Error("The sealed note does not open to the commitment it was minted at.");
-  }
-  return { amount: opened.amount, commitment: opened.commitment };
-}
-
-/** Local metadata only: a malformed entry is dropped, never half-read. */
-function readTracked(): TrackedMint[] {
-  try {
-    const parsed: unknown = JSON.parse(
-      custodyValue("minted") ?? localStorage.getItem(STORE_KEY) ?? "[]",
-    );
-    if (!Array.isArray(parsed)) return [];
-    return parsed.flatMap((entry) => {
-      if (typeof entry !== "object" || entry === null) return [];
-      const value = entry as Record<string, unknown>;
-      const envelope = value.envelope as Record<string, unknown> | undefined;
-      if (
-        typeof value.asset !== "string" ||
-        typeof value.symbol !== "string" ||
-        typeof value.amount !== "string" ||
-        typeof value.commitment !== "string" ||
-        typeof value.payload !== "string" ||
-        typeof envelope !== "object" ||
-        envelope === null ||
-        typeof envelope.view_ct !== "string" ||
-        typeof envelope.spend_ct !== "string" ||
-        typeof envelope.counter !== "number"
-      ) {
-        return [];
-      }
-      return [value as TrackedMint];
-    });
-  } catch {
-    return [];
-  }
-}
-

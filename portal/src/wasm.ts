@@ -16,6 +16,8 @@ export type WasmWallet = {
   address: () => string;
   open_note: (request: string) => string;
   seal_note: (request: string) => string;
+  /** Signs a @handle claim; absent until the bundle is rebuilt. */
+  handle_claim?: (request: string) => string;
   /** Present once the bundle is rebuilt: drops the keys. */
   lock?: () => void;
 };
@@ -32,6 +34,11 @@ export type IssuerCommitment = { issuer: string; verifying_key: string };
 /** A mint record signed in the page, ready for `draft` as hex. */
 export type SignedMint = { mint: string; asset: string; issuer_key: string };
 
+/** An issuer's signature over a sealed mint mark. */
+export type SignedMark = { asset: string; issuer_key: string; signature: string };
+
+export type SignMarkRequest = { seed: string; asset: string; sealed: string };
+
 export type SignMintRequest = {
   seed: string;
   descriptor: { name: string; symbol: string; decimals: number; issuer: string };
@@ -47,6 +54,7 @@ type WasmGlue = {
   WasmWallet: new (phrase: string) => WasmWallet;
   issuer_commitment: (seed: string) => string;
   sign_mint: (request: string) => string;
+  sign_mark?: (request: string) => string;
   vault_key?: VaultGlue["vault_key"];
   vault_seal?: VaultGlue["vault_seal"];
   vault_open?: VaultGlue["vault_open"];
@@ -167,6 +175,29 @@ export async function signMint(
     mint: text(answer.mint, "mint.mint"),
     asset: text(answer.asset, "mint.asset"),
     issuer_key: text(answer.issuer_key, "mint.issuer_key"),
+  };
+}
+
+/**
+ * Signs a sealed mint mark with the issuer seed in the page. Null means the
+ * wasm bundle predates the helper (rebuild with `pnpm wasm`).
+ */
+export async function signMark(
+  request: SignMarkRequest,
+  url = "/wasm/drypt_wasm.js",
+): Promise<SignedMark | null> {
+  const loaded = await loadGlue(url);
+  if (!loaded?.sign_mark) return null;
+  const answer = object(JSON.parse(loaded.sign_mark(JSON.stringify(request))), "mark");
+  if ("error" in answer) {
+    exact(answer, "mark", ["error"]);
+    throw new Error(text(answer.error, "mark error"));
+  }
+  exact(answer, "mark", ["asset", "issuer_key", "signature"]);
+  return {
+    asset: text(answer.asset, "mark.asset"),
+    issuer_key: text(answer.issuer_key, "mark.issuer_key"),
+    signature: text(answer.signature, "mark.signature"),
   };
 }
 

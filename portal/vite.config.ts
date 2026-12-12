@@ -20,6 +20,7 @@ export default defineConfig(({ mode }) => {
         "/vault": node,
         "/amm": node,
         "/asset": node,
+        "/directory": node,
         "/health": node,
       },
     },

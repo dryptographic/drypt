@@ -29,8 +29,8 @@ export function mountHome(root: HTMLElement): () => void {
   root.append(
     screenHead(
       "Home",
-      "Post-quantum money, held by you",
-      "drypt is a private monetary substrate: a note is cash sealed to your keys, and the node settles it without ever learning who owns it.",
+      "Your money, held by you",
+      "drypt is private digital cash. Every payment is a sealed note only you can open, and the network settles it without learning who you are.",
     ),
     hero,
     el(
@@ -46,18 +46,19 @@ export function mountHome(root: HTMLElement): () => void {
         "p",
         { class: "card-note" },
         notes.length === 0
-          ? "No notes held yet. Import a sealed note in the Wallet."
+          ? "Nothing here yet. Unlock your wallet to receive, mint or import money."
           : `${plural(notes.length, "sealed note")} held · amounts open in the Wallet, where your keys live.`,
       ),
-      el("a", { class: "button ghost", href: "#/wallet" }, "Open Wallet"),
+      el("a", { class: "button ghost", href: "#/wallet" }, "See your money"),
     ),
     nodeSlot,
     el(
       "nav",
       { class: "home-actions", "aria-label": "Where to go next" },
-      action("#/wallet", "Wallet", "Hold and spend notes", "Unlock with your recovery phrase, import notes, and send."),
-      action("#/assets", "Assets", "Issuers and registries", "Register an asset, mint it, and read the registry."),
-      action("#/trade", "Trade", "Pools and swaps", "Add liquidity, swap, and quote against the exchange."),
+      action("#/wallet", "Wallet", "Your money", "Hold, send and receive it - and claim an @handle so people can find you."),
+      action("#/assets", "Create", "Make a coin", "Name it, choose who can mint it, and get a scannable mark."),
+      action("#/market", "Market", "Find and trade coins", "Search every minted coin, see its market, swap or open one."),
+      action("#/vault", "Stable", "Borrow DRIP", "Mint the dollar unit against collateral - a loan you can repay."),
     ),
     el(
       "section",
@@ -101,7 +102,7 @@ function nodeView(status: Status): HTMLElement {
       el(
         "div",
         {},
-        el("p", { class: "eyebrow" }, "Node"),
+        el("p", { class: "eyebrow" }, "Network"),
         el("p", { class: "hero-number" }, String(status.height)),
       ),
       el("span", { class: "chip ok" }, "online"),
@@ -109,11 +110,12 @@ function nodeView(status: Status): HTMLElement {
     el(
       "dl",
       { class: "stats" },
-      el("div", { class: "pair" }, el("dt", {}, "protocol"), el("dd", {}, status.protocol)),
-      el("div", { class: "pair" }, el("dt", {}, "version"), el("dd", {}, status.version)),
-      el("div", { class: "pair" }, el("dt", {}, "notes"), el("dd", {}, String(status.notes))),
+      el("div", { class: "pair" }, el("dt", {}, "network"), el("dd", {}, status.protocol)),
+      el("div", { class: "pair" }, el("dt", {}, "app version"), el("dd", {}, status.version)),
+      el("div", { class: "pair" }, el("dt", {}, "blocks so far"), el("dd", {}, String(status.height))),
+      el("div", { class: "pair" }, el("dt", {}, "sealed notes"), el("dd", {}, String(status.notes))),
     ),
-    el("a", { class: "button ghost", href: "#/cloud" }, "Open Network"),
+    el("a", { class: "button ghost", href: "#/cloud" }, "Browse the chain"),
   );
 }
 

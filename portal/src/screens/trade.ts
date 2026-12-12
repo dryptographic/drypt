@@ -1,7 +1,21 @@
 import { formatWad, parseWad, shortHex } from "../format";
-import { amm, asset, type AmmAction, type AmmState } from "../rpc";
-import type { AmmPoolView, AmmQuote, AssetView } from "../sandbox";
-import { arm, el, glossaryNote, message, nodeProblem, problem, screenHead, spinner } from "../ui";
+import { amm, asset, type AmmAction, type AmmState, type AssetView, type HandleEntry } from "../rpc";
+import type { AmmPoolView, AmmQuote } from "../sandbox";
+import { handleSearch } from "../handle-search.ts";
+import { assetLink, inAppLink, mintMarkSvg, openMark } from "../mint-mark.ts";
+import {
+  arm,
+  copyControl,
+  el,
+  glossaryNote,
+  message,
+  nodeProblem,
+  problem,
+  screenHead,
+  spinner,
+} from "../ui.ts";
+
+const NATIVE = "00".repeat(32);
 
 /** Canonical pair order: the smaller id first, matching the pool key. */
 function canonical(a: string, b: string): { a: string; b: string } {
@@ -38,19 +52,49 @@ function percent(wad: string): string {
   return `${(Number(wad) / 1e16).toFixed(2)}%`;
 }
 
+/** PNG bytes to a data URL for an <img>. */
+function imageUrl(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return `data:image/png;base64,${btoa(binary)}`;
+}
+
+/** The asset a market query names, so a mint mark can deep-link here. */
+function requestedAsset(): string | null {
+  const query = location.hash.split("?")[1] ?? "";
+  const id = new URLSearchParams(query).get("asset");
+  return id && /^[0-9a-f]{64}$/i.test(id) ? id.toLowerCase() : null;
+}
+
 export function mountTrade(root: HTMLElement): () => void {
   let registry: AssetView[] = [];
   let pools: AmmPoolView[] = [];
   let quote: AmmQuote | null = null;
   let quoteError: string | null = null;
+  let selected: string | null = requestedAsset();
+  let foundHandle: HandleEntry | null = null;
   let busy = false;
   /** Bumped whenever a newer request supersedes an in-flight quote. */
   let generation = 0;
   let debounce: number | undefined;
+  const marks = new Map<string, string>();
 
+  const registrySlot = el("div", { class: "slot", "aria-live": "polite" });
+  const registryCount = el("h2", {}, "Minted registry");
+  const registryGrid = el("div", { class: "market-grid" });
+  const detailSlot = el("div", { class: "slot" });
+  const handleSlot = el("div", { class: "slot" });
   const poolSlot = el("div", { class: "slot", "aria-live": "polite" });
   const quoteSlot = el("div", { class: "slot", "aria-live": "polite" });
   const feedback = el("p", { class: "feedback", "aria-live": "polite" });
+
+  const searchInput = el("input", {
+    name: "search",
+    type: "search",
+    placeholder: "Search by name, ticker or id",
+    autocomplete: "off",
+    "aria-label": "Search the market",
+  });
 
   const assetA = el("select", { name: "asset-a", "aria-label": "First asset" });
   const assetB = el("select", { name: "asset-b", "aria-label": "Second asset" });
@@ -94,8 +138,12 @@ export function mountTrade(root: HTMLElement): () => void {
   const resetButton = el("button", { class: "button danger", type: "button" }, "Reset pool");
   const buttons = [swapButton, addButton, removeButton, resetButton];
 
+  function entryOf(id: string): AssetView | null {
+    return registry.find((entry) => entry.id === id) ?? null;
+  }
+
   function symbolOf(id: string): string {
-    return registry.find((entry) => entry.id === id)?.symbol ?? shortHex(id);
+    return entryOf(id)?.symbol ?? shortHex(id);
   }
 
   function currentPair(): { a: string; b: string } | null {
@@ -109,6 +157,21 @@ export function mountTrade(root: HTMLElement): () => void {
     return pools.find((entry) => entry.pair.a === pair.a && entry.pair.b === pair.b) ?? null;
   }
 
+  /** Native units per one unit of `id`, through its direct pool with DRYPT. */
+  function priceInNative(id: string): string | null {
+    if (id === NATIVE) return (10n ** 18n).toString();
+    const pool = pools.find(
+      (entry) =>
+        (entry.pair.a === id && entry.pair.b === NATIVE) ||
+        (entry.pair.a === NATIVE && entry.pair.b === id),
+    );
+    if (!pool) return null;
+    const assetReserve = pool.pair.a === id ? BigInt(pool.pool.a) : BigInt(pool.pool.b);
+    const nativeReserve = pool.pair.a === id ? BigInt(pool.pool.b) : BigInt(pool.pool.a);
+    if (assetReserve === 0n) return null;
+    return ((nativeReserve * 10n ** 18n) / assetReserve).toString();
+  }
+
   function refuse(text: string): void {
     feedback.textContent = text;
     feedback.dataset.tone = "error";
@@ -118,14 +181,16 @@ export function mountTrade(root: HTMLElement): () => void {
     for (const select of [assetA, assetB]) {
       const previous = select.value;
       select.replaceChildren(
-        ...registry.map((entry) =>
-          el("option", { value: entry.id }, `${entry.symbol} · ${entry.name}`),
-        ),
+        ...registry.map((entry) => el("option", { value: entry.id }, `${entry.symbol} · ${entry.name}`)),
       );
       if (registry.some((entry) => entry.id === previous)) select.value = previous;
     }
     if (assetA.value === assetB.value && registry.length > 1) {
       assetB.value = registry.find((entry) => entry.id !== assetA.value)?.id ?? assetB.value;
+    }
+    if (selected && registry.some((entry) => entry.id === selected)) {
+      assetA.value = selected;
+      assetB.value = NATIVE === selected ? registry.find((entry) => entry.id !== selected)?.id ?? assetB.value : NATIVE;
     }
   }
 
@@ -141,20 +206,156 @@ export function mountTrade(root: HTMLElement): () => void {
     if (previous === "a" || previous === "b") from.value = previous;
   }
 
+  function renderRegistry(): void {
+    if (registry.length === 0) {
+      registrySlot.replaceChildren(spinner("Reading the minted registry…"));
+      return;
+    }
+    const query = searchInput.value.trim().toLowerCase();
+    const matching = registry.filter(
+      (entry) =>
+        !query ||
+        entry.name.toLowerCase().includes(query) ||
+        entry.symbol.toLowerCase().includes(query) ||
+        entry.id.includes(query),
+    );
+    const cards = matching.map((entry) => {
+      const price = priceInNative(entry.id);
+      const card = el(
+        "button",
+        { class: `market-card${selected === entry.id ? " selected" : ""}`, type: "button" },
+        el("span", { class: "market-card-head" }, el("span", { class: "asset-symbol" }, entry.symbol)),
+        el("span", { class: "asset-name" }, entry.name),
+        el("span", { class: "market-card-id" }, shortHex(entry.id)),
+        el(
+          "span",
+          { class: "market-card-stats" },
+          el("span", {}, entry.id === NATIVE ? "native unit" : `minted ${entry.minted}`),
+          el("span", { class: "market-price" }, price === null ? "no market" : `${shortWad(price)} DRYPT`),
+        ),
+      );
+      const markSlot = el("span", { class: "market-card-mark" });
+      const cached = marks.get(entry.id);
+      if (cached) markSlot.append(el("img", { src: cached, alt: "" }));
+      else if (entry.mark) markSlot.append(el("span", { class: "pulse", "aria-hidden": "true" }));
+      else markSlot.append(el("span", { class: "mark-letter", "aria-hidden": "true" }, entry.symbol.slice(0, 1)));
+      card.prepend(markSlot);
+      card.addEventListener("click", () => {
+        selected = entry.id;
+        renderRegistry();
+        renderDetail();
+        if (registry.some((entry) => entry.id === NATIVE) && entry.id !== NATIVE) {
+          assetA.value = entry.id;
+          assetB.value = NATIVE;
+          fillFrom();
+          renderPool();
+          scheduleQuote();
+        }
+      });
+      return card;
+    });
+    registryCount.textContent = `Minted registry · ${registry.length}`;
+    registryGrid.replaceChildren(
+      ...(matching.length === 0
+        ? [el("div", { class: "empty" }, "No coin matches that search.")]
+        : cards),
+    );
+    if (!registrySlot.contains(searchInput)) {
+      registrySlot.replaceChildren(
+        el(
+          "section",
+          { class: "card market-card-list-card" },
+          el(
+            "header",
+            { class: "market-head" },
+            el(
+              "div",
+              {},
+              registryCount,
+              el("p", { class: "card-note" }, "Every coin this node knows. Search, inspect, then trade."),
+            ),
+            searchInput,
+          ),
+          registryGrid,
+        ),
+      );
+    }
+  }
+
+  function renderDetail(): void {
+    const entry = selected ? entryOf(selected) : null;
+    if (!entry) {
+      detailSlot.replaceChildren();
+      return;
+    }
+    const stats = el("dl", { class: "stats" });
+    const price = priceInNative(entry.id);
+    for (const [label, value] of [
+      ["asset id", shortHex(entry.id)],
+      ["minted", entry.minted],
+      ["issuer", entry.issuer ? shortHex(entry.issuer) : "none"],
+      ["market price", price === null ? "no pool with DRYPT" : `${formatWad(price)} DRYPT`],
+      ["pools", String(pools.filter((pool) => pool.pair.a === entry.id || pool.pair.b === entry.id).length)],
+    ]) {
+      stats.append(el("div", { class: "pair" }, el("dt", {}, label), el("dd", {}, value)));
+    }
+    const markSlot = el("div", { class: "detail-mark" });
+    if (entry.mark) {
+      const cached = marks.get(entry.id);
+      if (cached) {
+        markSlot.append(
+          el("div", { class: "mint-mark small" }, mintMarkSvg({ link: assetLink(entry.id), logo: cached })),
+        );
+      } else {
+        markSlot.append(spinner("Opening the mark…"));
+      }
+    } else {
+      markSlot.append(el("div", { class: "empty" }, "No official mark."));
+    }
+    detailSlot.replaceChildren(
+      el(
+        "article",
+        { class: "card market-detail" },
+        el(
+          "header",
+          { class: "pool-head" },
+          el(
+            "div",
+            {},
+            el("p", { class: "eyebrow" }, "Asset"),
+            el("h2", {}, `${entry.symbol} · ${entry.name}`),
+          ),
+          el("span", { class: "chip ok" }, entry.id === NATIVE ? "native" : entry.issuer ? "issued" : "display"),
+        ),
+        el(
+          "div",
+          { class: "detail-body" },
+          markSlot,
+          el(
+            "div",
+            {},
+            stats,
+            el(
+              "div",
+              { class: "actions" },
+              copyControl(assetLink(entry.id), "Copy the asset link"),
+              copyControl(inAppLink(entry.id), "Copy the in-app link"),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   function renderPool(): void {
     const pair = currentPair();
     if (!pair) {
       const copy =
         registry.length < 2
-          ? "Register another asset on the Assets screen to open a pool."
-          : "Pick two different assets to read or open a pool.";
+          ? "There is only one coin so far. Mint another on the Create screen to open a market."
+          : "Pick two different coins to read or open a market.";
       poolSlot.replaceChildren(
-        el(
-          "section",
-          { class: "card pool-card" },
-          el("h2", {}, "Pool"),
-          el("p", { class: "card-note" }, copy),
-        ),
+        el("section", { class: "card pool-card" }, el("h2", {}, "Market"), el("p", { class: "card-note" }, copy)),
       );
       amountALabel.textContent = "Amount A";
       amountBLabel.textContent = "Amount B";
@@ -179,9 +380,13 @@ export function mountTrade(root: HTMLElement): () => void {
               el("p", { class: "eyebrow" }, `${symbolOf(pair.a)} / ${symbolOf(pair.b)}`),
               el("p", { class: "hero-number" }, "–"),
             ),
-            el("span", { class: "chip idle" }, "no pool"),
+            el("span", { class: "chip idle" }, "no market"),
           ),
-          el("p", { class: "card-note" }, "No pool for this pair yet. Adding liquidity opens it."),
+          el(
+            "p",
+            { class: "card-note" },
+            "No pool for this pair yet. Add liquidity below and you become its first provider - the price is set by the geometric mean of both deposits.",
+          ),
         ),
       );
       return;
@@ -274,11 +479,7 @@ export function mountTrade(root: HTMLElement): () => void {
       stats,
       bps === null
         ? el("p", { class: "feedback", "data-tone": "error" }, "Slippage is a percent from 0 to 100.")
-        : el(
-            "p",
-            { class: "card-note" },
-            `Slippage ${(bps / 100).toFixed(2)}% · the node enforces the floor.`,
-          ),
+        : el("p", { class: "card-note" }, `Slippage ${(bps / 100).toFixed(2)}% · the node enforces the floor.`),
     );
   }
 
@@ -333,13 +534,14 @@ export function mountTrade(root: HTMLElement): () => void {
       quoteError = state.error;
       renderPool();
       renderQuote();
+      renderRegistry();
+      renderDetail();
       if (state.error) {
         refuse(state.error);
       } else {
         feedback.textContent = state.event ?? "";
         if (state.event) feedback.dataset.tone = "ok";
         else delete feedback.dataset.tone;
-        // The pool moved; keep the preview honest against the new reserves.
         scheduleQuote();
       }
     } catch (error) {
@@ -360,6 +562,7 @@ export function mountTrade(root: HTMLElement): () => void {
   from.addEventListener("change", scheduleQuote);
   amountIn.addEventListener("input", scheduleQuote);
   slippage.addEventListener("input", renderQuote);
+  searchInput.addEventListener("input", renderRegistry);
 
   swapButton.addEventListener("click", () => {
     const pair = currentPair();
@@ -428,45 +631,98 @@ export function mountTrade(root: HTMLElement): () => void {
     "erase the pool",
   );
 
+  /** Decrypts every mark once and refreshes the cards that show it. */
+  async function loadMarks(): Promise<void> {
+    let changed = false;
+    for (const entry of registry) {
+      if (!entry.mark || marks.has(entry.id)) continue;
+      const bytes = await openMark(entry.id, entry.mark.sealed);
+      if (bytes) {
+        marks.set(entry.id, imageUrl(bytes));
+        changed = true;
+      }
+    }
+    if (changed) {
+      renderRegistry();
+      renderDetail();
+    }
+  }
+
   async function load(): Promise<void> {
-    poolSlot.replaceChildren(spinner("Reading the pools…"));
+    registrySlot.replaceChildren(spinner("Reading the minted registry…"));
     try {
       const [state, registryState] = await Promise.all([
         amm({ action: "status" }),
-        asset({ action: "status" }).catch(() => null),
+        asset({ action: "status" }),
       ]);
-      registry = registryState?.assets ?? [];
+      registry = registryState.assets;
       fillAssets();
       fillFrom();
       pools = state.pools;
       if (state.error) feedback.textContent = state.error;
+      renderRegistry();
+      renderDetail();
       renderPool();
       renderQuote();
       scheduleQuote();
+      void loadMarks();
     } catch (error) {
-      poolSlot.replaceChildren(problem("Pools unreachable", nodeProblem(error), () => void load()));
+      registrySlot.replaceChildren(
+        problem("Market unreachable", nodeProblem(error), () => void load()),
+      );
     }
+  }
+
+  const search = handleSearch((entry) => {
+    foundHandle = entry;
+    renderHandle();
+  });
+
+  function renderHandle(): void {
+    if (!foundHandle) {
+      handleSlot.replaceChildren();
+      return;
+    }
+    const entry = foundHandle;
+    handleSlot.replaceChildren(
+      el(
+        "div",
+        { class: "notice notice-ok" },
+        el("strong", {}, `@${entry.handle}`),
+        el("span", {}, "Their receiving address. Paste it into the Wallet's Send form."),
+        el(
+          "div",
+          { class: "note-row" },
+          el("code", { title: entry.address.view_pk }, `view ${shortHex(entry.address.view_pk)}`),
+          copyControl(entry.address.view_pk, "Copy the view key"),
+        ),
+        el(
+          "div",
+          { class: "note-row" },
+          el("code", { title: entry.address.spend_pk }, `spend ${shortHex(entry.address.spend_pk)}`),
+          copyControl(entry.address.spend_pk, "Copy the spend key"),
+        ),
+      ),
+    );
   }
 
   root.append(
     screenHead(
-      "Trade",
-      "Pools, ownerless",
+      "Market",
+      "The drypt market",
       glossaryNote(
-        "One constant-product pool per asset pair: 0.3% to liquidity providers, exact 256-bit math, and a slippage floor every swap must respect.",
-        ["pool", "asset"],
+        "Every minted coin, what its market says it is worth, and an ownerless pool to swap in. Prices are exact 256-bit math, and every swap carries a slippage floor.",
+        ["pool", "asset", "issuer"],
       ),
     ),
-    poolSlot,
+    el("section", { class: "card form" }, el("h2", {}, "Find someone"), search, handleSlot),
+    registrySlot,
+    detailSlot,
     el(
       "section",
       { class: "card form" },
       el("h2", {}, "Pair"),
-      el(
-        "p",
-        { class: "card-note" },
-        "Pools are keyed by the canonical pair, so either order names the same reserves.",
-      ),
+      el("p", { class: "card-note" }, "Pools are keyed by the canonical pair, so either order names the same reserves."),
       el(
         "div",
         { class: "form-row" },
@@ -474,6 +730,7 @@ export function mountTrade(root: HTMLElement): () => void {
         el("label", { class: "field" }, el("span", {}, "Asset B"), assetB),
       ),
     ),
+    poolSlot,
     el(
       "section",
       { class: "card form" },
@@ -492,6 +749,11 @@ export function mountTrade(root: HTMLElement): () => void {
       "section",
       { class: "card form" },
       el("h2", {}, "Liquidity"),
+      el(
+        "p",
+        { class: "card-note" },
+        "A pair with no market opens when the first provider deposits both sides. Later deposits keep the price and mint shares.",
+      ),
       el(
         "div",
         { class: "form-row" },

@@ -11,7 +11,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { decodeAmmState, decodeAssetState, decodeVaultState } from "../src/sandbox.ts";
+import {
+  decodeAmmState,
+  decodeAssetState,
+  decodeDirectoryState,
+  decodeVaultState,
+} from "../src/sandbox.ts";
 
 const vaultState = {
   vault: { collateral: "200000000000000000000", debt: "100000000000000000000" },
@@ -112,7 +117,15 @@ test("vault decoder rejects anything off-shape", () => {
 
 const assetState = {
   assets: [
-    { id: "00".repeat(32), name: "Drypt", symbol: "DRYPT", decimals: 0, minted: "0", issuer: null },
+    {
+      id: "00".repeat(32),
+      name: "Drypt",
+      symbol: "DRYPT",
+      decimals: 0,
+      minted: "0",
+      issuer: null,
+      mark: null,
+    },
     {
       id: "ab".repeat(32),
       name: "Solar",
@@ -120,6 +133,7 @@ const assetState = {
       decimals: 6,
       minted: "1000",
       issuer: "cd".repeat(32),
+      mark: { sealed: "00ff", issuer_key: "cd".repeat(32) },
     },
   ],
   minted: {
@@ -152,6 +166,9 @@ test("asset decoder rejects anything off-shape", () => {
     ["assets that are not an array", { ...assetState, assets: assetState.assets[0] }],
     ["an asset without a symbol", { ...assetState, assets: [{ ...assetState.assets[0], symbol: undefined }] }],
     ["an asset with an extra field", { ...assetState, assets: [{ ...assetState.assets[0], supply: "1" }] }],
+    ["a mark that is not an object", { ...assetState, assets: [{ ...assetState.assets[0], mark: "00" }] }],
+    ["a mark with a missing field", { ...assetState, assets: [{ ...assetState.assets[0], mark: { sealed: "00" } }] }],
+    ["a mark with an extra field", { ...assetState, assets: [{ ...assetState.assets[0], mark: { sealed: "00", issuer_key: "11", signature: "22" } }] }],
     ["fractional decimals", { ...assetState, assets: [{ ...assetState.assets[0], decimals: 1.5 }] }],
     ["negative decimals", { ...assetState, assets: [{ ...assetState.assets[0], decimals: -1 }] }],
     ["a minted amount that is not canonical", { ...assetState, minted: { ...note, amount: "01" } }],
@@ -184,5 +201,44 @@ test("pool decoder rejects anything off-shape", () => {
   ];
   for (const [name, value] of cases) {
     assert.throws(() => decodeAmmState(value), Error, name);
+  }
+});
+
+const handleEntry = {
+  handle: "alice",
+  address: { view_pk: "aa".repeat(32), spend_pk: "bb".repeat(32) },
+  verifying_key: "cc".repeat(32),
+};
+
+const directoryState = {
+  handles: [handleEntry],
+  entry: handleEntry,
+  event: "@alice found",
+  error: null,
+};
+
+test("directory state decodes exactly the handler's shape", () => {
+  assert.deepEqual(decodeDirectoryState(directoryState), directoryState);
+  assert.deepEqual(
+    decodeDirectoryState({ handles: [], entry: null, event: null, error: null }),
+    { handles: [], entry: null, event: null, error: null },
+  );
+});
+
+test("directory decoder rejects anything off-shape", () => {
+  const cases: [string, unknown][] = [
+    ["null", null],
+    ["an empty object", {}],
+    ["a missing field", { ...directoryState, entry: undefined }],
+    ["an extra field", { ...directoryState, surprise: 1 }],
+    ["handles that are not an array", { ...directoryState, handles: handleEntry }],
+    ["an entry without an address", { ...directoryState, entry: { ...handleEntry, address: undefined } }],
+    ["an address with one key", { ...directoryState, entry: { ...handleEntry, address: { view_pk: "aa" } } }],
+    ["an address key that is not a string", { ...directoryState, entry: { ...handleEntry, address: { view_pk: 1, spend_pk: "bb" } } }],
+    ["a handle with an extra field", { ...directoryState, entry: { ...handleEntry, owner: "x" } }],
+    ["an error that is not a string", { ...directoryState, error: { message: "x" } }],
+  ];
+  for (const [name, value] of cases) {
+    assert.throws(() => decodeDirectoryState(value), Error, name);
   }
 });

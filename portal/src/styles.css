@@ -1621,3 +1621,335 @@ summary:focus-visible {
 .trust .card-note {
   margin-bottom: 4px;
 }
+
+/* ---- Guided surfaces: steps, choices, marks, the market ---- */
+
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.82rem;
+  letter-spacing: 0.02em;
+}
+
+.step-number {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--hairline);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+}
+
+.step.current {
+  color: var(--text);
+}
+
+.step.current .step-number {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.step.done .step-number {
+  border-color: var(--accent-bright);
+  background: var(--accent-bright);
+  color: #0a0e1c;
+}
+
+.choice {
+  display: grid;
+  gap: 10px;
+}
+
+.choice-option {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px 16px;
+  border: 1px solid var(--hairline);
+  background: rgba(13, 16, 32, 0.35);
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.choice-option:hover {
+  border-color: rgba(155, 170, 209, 0.4);
+}
+
+.choice-option:has(input:checked) {
+  border-color: var(--accent);
+  background: rgba(101, 129, 184, 0.12);
+}
+
+.choice-option input {
+  margin-top: 3px;
+}
+
+.choice-option span {
+  display: grid;
+  gap: 4px;
+}
+
+.mark-picker {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.mark-preview {
+  width: 86px;
+  height: 86px;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--hairline);
+  background: rgba(13, 16, 32, 0.5);
+  overflow: hidden;
+}
+
+.mark-preview img,
+.mark-large {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  image-rendering: auto;
+}
+
+.mark-preview .empty {
+  padding: 8px;
+  text-align: center;
+  font-size: 0.68rem;
+}
+
+.mark-large {
+  width: 120px;
+  height: 120px;
+  border: 1px solid var(--hairline);
+}
+
+.mark-card {
+  display: grid;
+  gap: 16px;
+  justify-items: start;
+}
+
+.mint-mark {
+  width: min(280px, 100%);
+  aspect-ratio: 1;
+  padding: 10px;
+  background: #f7f5fb;
+  border: 1px solid var(--hairline);
+}
+
+.mint-mark.small {
+  width: min(190px, 100%);
+  padding: 6px;
+}
+
+.mint-mark svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.mark-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.mark-meta code {
+  overflow-wrap: anywhere;
+}
+
+.portfolio-card .hero-number {
+  margin: 2px 0 0;
+}
+
+.holding-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.holding-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0.7rem 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.holding-row:first-child {
+  border-top: 0;
+}
+
+.holding-amount {
+  font-family: var(--font-display);
+  font-size: 1.3rem;
+  letter-spacing: -0.01em;
+}
+
+.handle-search {
+  display: grid;
+  gap: 10px;
+}
+
+/* The find action hugs its label; it is not a second field. */
+.handle-search .form-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+}
+
+.mark-letter {
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  color: var(--accent-bright);
+}
+
+.market-head {
+  display: flex;
+  gap: 16px;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.market-head h2 {
+  margin: 0;
+}
+
+.market-head input {
+  min-width: min(280px, 100%);
+}
+
+.market-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.market-card {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 10px;
+  align-items: center;
+  padding: 14px;
+  text-align: left;
+  border: 1px solid var(--hairline);
+  background: rgba(13, 16, 32, 0.4);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 140ms ease, transform 140ms ease, background 140ms ease;
+}
+
+.market-card:hover {
+  border-color: rgba(155, 170, 209, 0.45);
+  background: rgba(20, 26, 48, 0.6);
+  transform: translateY(-1px);
+}
+
+.market-card.selected {
+  border-color: var(--accent);
+  background: rgba(101, 129, 184, 0.14);
+}
+
+.market-card-mark {
+  grid-row: span 4;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--hairline);
+  overflow: hidden;
+}
+
+.market-card-mark img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.market-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.market-card-id {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+
+.market-card-stats {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.market-price {
+  color: var(--accent-bright);
+  font-family: var(--font-mono);
+}
+
+.market-detail {
+  display: grid;
+  gap: 14px;
+}
+
+.detail-body {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 22px;
+  align-items: start;
+}
+
+.detail-mark {
+  min-width: 120px;
+}
+
+.controlled-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.controlled-row:first-child {
+  border-top: 0;
+}
+
+.controlled-row input {
+  width: 100px;
+}
+
+@media (max-width: 640px) {
+  .detail-body {
+    grid-template-columns: 1fr;
+  }
+
+  .market-grid {
+    grid-template-columns: 1fr;
+  }
+}

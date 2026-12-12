@@ -37,9 +37,9 @@ export function mountVault(root: HTMLElement): () => void {
   const actions = el("div", { class: "actions" });
 
   const controls: Control[] = [
-    { label: "Open vault", group: "vault", build: () => ({ action: "open" }) },
+    { label: "Open a vault", group: "vault", build: () => ({ action: "open" }) },
     {
-      label: "Deposit",
+      label: "Add collateral",
       group: "vault",
       build: (rawAmount) => {
         const parsed = amountPayload(rawAmount);
@@ -47,7 +47,7 @@ export function mountVault(root: HTMLElement): () => void {
       },
     },
     {
-      label: "Mint DRIP",
+      label: "Borrow DRIP",
       group: "vault",
       kind: "primary",
       build: (rawAmount, rawPrice) => {
@@ -59,7 +59,7 @@ export function mountVault(root: HTMLElement): () => void {
       },
     },
     {
-      label: "Redeem",
+      label: "Repay DRIP",
       group: "vault",
       build: (rawAmount, rawPrice) => {
         const parsedAmount = amountPayload(rawAmount);
@@ -70,7 +70,7 @@ export function mountVault(root: HTMLElement): () => void {
       },
     },
     {
-      label: "Pool deposit",
+      label: "Earn: deposit DRIP",
       group: "pool",
       build: (rawAmount) => {
         const parsed = amountPayload(rawAmount);
@@ -78,7 +78,7 @@ export function mountVault(root: HTMLElement): () => void {
       },
     },
     {
-      label: "Pool withdraw",
+      label: "Withdraw pool share",
       group: "pool",
       build: (rawAmount) => {
         const parsed = amountPayload(rawAmount);
@@ -87,7 +87,7 @@ export function mountVault(root: HTMLElement): () => void {
     },
     { label: "Claim collateral", group: "pool", build: () => ({ action: "claim" }) },
     {
-      label: "Liquidate",
+      label: "Liquidate an unsafe vault",
       group: "risk",
       confirm: "confirm liquidation",
       build: (_rawAmount, rawPrice) => {
@@ -96,7 +96,7 @@ export function mountVault(root: HTMLElement): () => void {
       },
     },
     {
-      label: "Reset",
+      label: "Reset the sandbox",
       group: "risk",
       kind: "danger",
       confirm: "erase the sandbox",
@@ -112,9 +112,9 @@ export function mountVault(root: HTMLElement): () => void {
     risk: el("div", { class: "actions" }),
   };
   actions.append(
-    group("Vault", rows.vault),
-    group("Stability pool", rows.pool),
-    group("Irreversible", rows.risk),
+    group("Your vault", rows.vault),
+    group("Stability pool · earn", rows.pool),
+    group("Risky · ask twice", rows.risk),
   );
 
   const buttons = controls.map((control) => {
@@ -176,10 +176,10 @@ export function mountVault(root: HTMLElement): () => void {
 
   root.append(
     screenHead(
-      "Vault",
-      "The stable unit",
+      "Stable",
+      "Borrow the stable unit",
       glossaryNote(
-        "DRIP is minted against collateral, liquidated below 120%, redeemable at the peg.",
+        "DRIP is a dollar-pegged unit you borrow against collateral - a loan against a deposit. Keep it healthy: below 120% it can be liquidated, and you can always repay it to get your collateral back.",
         ["stable unit", "vault"],
       ),
     ),
@@ -187,17 +187,17 @@ export function mountVault(root: HTMLElement): () => void {
     el(
       "section",
       { class: "card form" },
-      el("h2", {}, "Sandbox"),
+      el("h2", {}, "Try the engine"),
       el(
         "p",
         { class: "card-note" },
-        "One vault, a stability pool and a price. Every action runs the real engine on the node.",
+        "A live sandbox: every button runs the real stable-unit engine on your node. No real money moves.",
       ),
       el(
         "div",
         { class: "form-row" },
         el("label", { class: "field" }, el("span", {}, "Amount"), amount),
-        el("label", { class: "field" }, el("span", {}, "Price (USD)"), price),
+        el("label", { class: "field" }, el("span", {}, "DRIP price (USD)"), price),
       ),
       actions,
       feedback,
@@ -234,14 +234,14 @@ function stateView(state: VaultState): HTMLElement {
 
   const stats = el("dl", { class: "stats" });
   const pairs: Array<[string, string]> = [
-    ["collateral", state.vault ? formatWad(state.vault.collateral) : "0"],
-    ["debt", state.vault ? formatWad(state.vault.debt) : "0"],
+    ["your collateral", state.vault ? formatWad(state.vault.collateral) : "0"],
+    ["you owe", state.vault ? formatWad(state.vault.debt) : "0"],
     ["pool DRIP", formatWad(state.pool.stable)],
     ["pool collateral", formatWad(state.pool.collateral)],
     ["your pool DRIP", state.pool_share ? formatWad(state.pool_share.stable) : "0"],
     ["your pool collateral", state.pool_share ? formatWad(state.pool_share.collateral) : "0"],
-    ["total debt", formatWad(state.total_debt)],
-    ["price", `$${formatWad(state.price)}`],
+    ["total DRIP owed", formatWad(state.total_debt)],
+    ["DRIP price", `$${formatWad(state.price)}`],
   ];
   for (const [name, value] of pairs) {
     stats.append(el("div", { class: "pair" }, el("dt", {}, name), el("dd", {}, value)));
@@ -262,7 +262,7 @@ function stateView(state: VaultState): HTMLElement {
       el("span", { class: `chip ${tone}` }, label),
     ),
     gauge,
-    el("p", { class: "gauge-legend" }, `liquidation ${LIQUIDATION_RATIO}% · minimum ${MIN_RATIO}%`),
+    el("p", { class: "gauge-legend" }, `liquidated below ${LIQUIDATION_RATIO}% · ${MIN_RATIO}% is the safe minimum`),
     stats,
   );
 }

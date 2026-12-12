@@ -98,6 +98,25 @@ export function arm(
   return disarm;
 }
 
+/** A small button that copies `value`, reporting briefly in place. */
+export function copyControl(value: string, label = "Copy"): HTMLButtonElement {
+  const button = el("button", { class: "copy", type: "button", "aria-label": label }, "copy");
+  button.addEventListener("click", () => {
+    navigator.clipboard
+      .writeText(value)
+      .then(() => {
+        button.textContent = "copied";
+        window.setTimeout(() => {
+          button.textContent = "copy";
+        }, 1_200);
+      })
+      .catch(() => {
+        button.textContent = "n/a";
+      });
+  });
+  return button;
+}
+
 export function spinner(label: string): HTMLElement {
   return el(
     "div",
@@ -129,6 +148,18 @@ export function nodeProblem(error: unknown): string {
   const detail = message(error);
   const endpoint = endpointOf(error);
   const where = endpoint ? ` Dialed ${endpoint}.` : "";
+  // A contract mismatch is not an outage: an older node answers, but not
+  // in this app's language. Say so instead of sending the user to a retry
+  // that cannot help.
+  const mismatch = /unknown variant|expected exactly the fields|answered 404|Malformed .* state/i.test(
+    detail,
+  );
+  if (mismatch) {
+    const fix = isDesktop()
+      ? " Quit the old node process, then use the node chip's Retry - the app ships its own current node."
+      : " Restart it with this build's `drypt serve`, then retry.";
+    return `${detail}${where} This node does not speak this app's contract: it is probably an older drypt build.${fix}`;
+  }
   const action = isDesktop()
     ? " Use the node chip in the header to retry, or open its log."
     : " Start it with `drypt serve`, then retry.";

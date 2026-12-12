@@ -9,12 +9,12 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: "drypt",
     definition:
-      "A post-quantum monetary substrate: a ledger of commitments, a private note format, an asset registry, pools, and a stable unit, all served by one local node.",
+      "Private digital cash for the post-quantum era: one local node serves a ledger of sealed notes, a coin registry, trading pools and a stable unit.",
   },
   {
     term: "note",
     definition:
-      "The unit of money. A note is a ciphertext sealed to a recipient's view and spend keys; the sealed note is the funds, and only its holder can open it.",
+      "The unit of money. A note is a locked parcel addressed to your two keys; the sealed note is the funds, and only its holder can open it.",
   },
   {
     term: "commitment",
@@ -29,12 +29,22 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: "asset",
     definition:
-      "A registry entry with a 32-byte id anyone can recompute, a symbol, decimals, and optionally an issuer. The native unit is the first entry.",
+      "A coin in the registry: a 32-byte id anyone can recompute, a name, a ticker, decimals, and optionally an issuer. The native unit is the first entry.",
+  },
+  {
+    term: "handle",
+    definition:
+      "An @name for a receiving address, claimed with a signature from your wallet and unique on this node. Search it on the Market page to find someone.",
+  },
+  {
+    term: "mint mark",
+    definition:
+      "A coin's official logo, sealed to its asset id and signed by its issuer, shown inside a scannable QR that opens the coin's link.",
   },
   {
     term: "issuer",
     definition:
-      "The ML-DSA-65 key allowed to mint an asset. The node knows only the commitment of its verifying key, and the seed stays with whoever holds the asset.",
+      "The ML-DSA-65 signing key allowed to mint a coin and publish its mark. The node knows only a hash of the public key; the secret seed stays with whoever created the coin.",
   },
   {
     term: "pool",
@@ -44,7 +54,7 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: "vault",
     definition:
-      "The stable unit's engine: collateral is deposited, DRIP is minted against it, and the vault is liquidatable below 120% and redeemable at the peg.",
+      "A loan position: collateral is deposited, DRIP is borrowed against it, and the position is liquidatable below 120% and repayable at any time.",
   },
   {
     term: "stable unit",
