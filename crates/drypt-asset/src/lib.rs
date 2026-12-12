@@ -37,6 +37,8 @@ pub const DOMAIN_ASSET_ID: &[u8] = b"drypt/asset/id/v0";
 pub const DOMAIN_ISSUER: &[u8] = b"drypt/asset/issuer/v0";
 /// Domain for the bytes an issuer signs.
 pub const DOMAIN_MINT: &[u8] = b"drypt/asset/mint/v0";
+/// Domain for an issuer's signature over a sealed mint mark.
+pub const DOMAIN_MARK: &[u8] = b"drypt/asset/mark/v0";
 
 /// Longest accepted display name.
 pub const MAX_NAME: usize = 48;
@@ -125,6 +127,18 @@ fn hex32(node: &[u8; 32]) -> String {
 /// revealed once per mint, where it can be checked against the commitment.
 pub fn issuer_key(verifying_key: &[u8]) -> IssuerKey {
     hash_parts(DOMAIN_ISSUER, &[verifying_key])
+}
+
+/// The exact bytes an issuer signs to publish a sealed mark for `asset`.
+///
+/// The sealed image is committed by its hash, so the signature covers the
+/// bytes without carrying them twice.
+pub fn mark_message(asset: &AssetId, sealed: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(DOMAIN_MARK.len() + 32 + 32);
+    out.extend_from_slice(DOMAIN_MARK);
+    out.extend_from_slice(asset);
+    out.extend_from_slice(&hash_parts(b"drypt/asset/mark/sealed/v0", &[sealed]));
+    out
 }
 
 /// What an asset is called. The id is derived from exactly these fields.

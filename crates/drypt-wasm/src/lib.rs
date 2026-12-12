@@ -14,10 +14,11 @@ use chacha20poly1305::{
     ChaCha20Poly1305, Nonce,
     aead::{Aead, KeyInit},
 };
-use drypt_asset::{Descriptor, Mint, issuer_key};
-use drypt_crypto::{DSA_SEED_LEN, NotePlaintext, dsa_verifying_key};
+use drypt_asset::{Descriptor, Mint, issuer_key, mark_message};
+use drypt_crypto::{DSA_SEED_LEN, NotePlaintext, dsa_sign, dsa_verifying_key};
 use drypt_node::Node;
 use drypt_note::{Address, Envelope, Node as NoteNode};
+use drypt_rpc::{handle_claim_message, normalize_handle};
 use drypt_wallet::Wallet;
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
@@ -117,6 +118,47 @@ impl DryptWallet {
                 "commitment": hex::encode(spend.commitment),
                 "nullifier": hex::encode(spend.nullifier),
             }
+        })
+        .to_string())
+    }
+
+    /// Signs an @handle claim for this wallet's address.
+    ///
+    /// Request: `{"handle":"@name"}`. Answer: `{"handle":"name",
+    /// "address":{"view_pk":hex,"spend_pk":hex},"verifying_key":hex,
+    /// "signature":hex}` or `{"error":message}`. The phrase never leaves the
+    /// page; only the public claim is returned.
+    pub fn handle_claim(&self, request: &str) -> String {
+        match self.handle_claim_inner(request) {
+            Ok(answer) => answer,
+            Err(error) => json!({ "error": error }).to_string(),
+        }
+    }
+
+    fn handle_claim_inner(&self, request: &str) -> Result<String, String> {
+        let request: Value =
+            serde_json::from_str(request).map_err(|error| error.to_string())?;
+        let raw = request["handle"]
+            .as_str()
+            .ok_or_else(|| "handle is required".to_owned())?;
+        let handle = normalize_handle(raw).ok_or_else(|| {
+            "a handle is 3-20 characters: a letter first, then letters, digits or _".to_owned()
+        })?;
+        let wallet = self.wallet()?;
+        let address = wallet.address();
+        let (verifying_key, signature) = wallet.sign_handle(&handle_claim_message(
+            &handle,
+            &address.view_pk,
+            &address.spend_pk,
+        ));
+        Ok(json!({
+            "handle": handle,
+            "address": {
+                "view_pk": hex::encode(address.view_pk),
+                "spend_pk": hex::encode(address.spend_pk),
+            },
+            "verifying_key": hex::encode(verifying_key),
+            "signature": hex::encode(signature),
         })
         .to_string())
     }
@@ -319,6 +361,39 @@ fn vault_open_inner(key: &str, nonce: &str, ciphertext: &str) -> Result<String, 
     String::from_utf8(opened).map_err(|_| "the document is not UTF-8".to_owned())
 }
 
+/// The issuer's signature over a sealed mint mark.
+///
+/// Request: `{"seed":hex,"asset":hex,"sealed":hex}`. The seed is the
+/// issuer's secret and stays in the page; the node receives only the sealed
+/// image, the verifying key and this signature. Answer: `{"asset":hex,
+/// "issuer_key":hex,"signature":hex}` or `{"error":message}`.
+pub fn sign_mark(request: &str) -> String {
+    match sign_mark_inner(request) {
+        Ok(answer) => answer,
+        Err(error) => json!({ "error": error }).to_string(),
+    }
+}
+
+fn sign_mark_inner(request: &str) -> Result<String, String> {
+    let request: Value = serde_json::from_str(request).map_err(|error| error.to_string())?;
+    let seed: [u8; DSA_SEED_LEN] = bytes(&request["seed"], "seed")?
+        .as_slice()
+        .try_into()
+        .map_err(|_| "seed must be 32 bytes".to_owned())?;
+    let asset = node(&request["asset"], "asset")?;
+    let sealed = bytes(&request["sealed"], "sealed")?;
+    if sealed.is_empty() {
+        return Err("sealed is empty".to_owned());
+    }
+    let signature = dsa_sign(&seed, &mark_message(&asset, &sealed));
+    Ok(json!({
+        "asset": hex::encode(asset),
+        "issuer_key": hex::encode(dsa_verifying_key(&seed)),
+        "signature": hex::encode(signature),
+    })
+    .to_string())
+}
+
 fn issuer_commitment_inner(seed: &str) -> Result<String, String> {
     let bytes = hex::decode(seed).map_err(|_| "seed is not hex".to_owned())?;
     let seed: [u8; DSA_SEED_LEN] = bytes
@@ -397,6 +472,12 @@ mod wasm {
         super::sign_mint(request)
     }
 
+    /// The issuer's signature over a sealed mint mark, built in the page.
+    #[wasm_bindgen]
+    pub fn sign_mark(request: &str) -> String {
+        super::sign_mark(request)
+    }
+
     /// Derives a vault key from a passphrase (Argon2id) in the page.
     #[wasm_bindgen]
     pub fn vault_key(passphrase: &str, salt: &str, m: u32, t: u32, p: u32) -> String {
@@ -461,6 +542,11 @@ mod wasm {
 
         pub fn seal_note(&self, request: &str) -> String {
             self.inner.seal_note(request)
+        }
+
+        /// Signs an @handle claim for this wallet's address.
+        pub fn handle_claim(&self, request: &str) -> String {
+            self.inner.handle_claim(request)
         }
 
         /// Drops the keys: every later call refuses until a new wallet is
@@ -708,5 +794,64 @@ mod tests {
         assert!(address.get("error").is_some(), "{address}");
         let opened: Value = serde_json::from_str(&wallet.open_note("{}")).expect("answer");
         assert_eq!(opened["error"], "the wallet is locked");
+    }
+
+    #[test]
+    fn a_handle_claim_is_signed_for_the_wallet_address() {
+        let wallet = DryptWallet::new("handle test");
+        let answer: Value =
+            serde_json::from_str(&wallet.handle_claim(r#"{"handle":"@Alice"}"#)).expect("answer");
+        assert!(answer.get("error").is_none(), "{answer}");
+        assert_eq!(answer["handle"], "alice");
+        let address: Value = serde_json::from_str(&wallet.address()).expect("address");
+        assert_eq!(answer["address"], address);
+
+        let view = hex::decode(address["view_pk"].as_str().expect("view")).expect("hex");
+        let spend = hex::decode(address["spend_pk"].as_str().expect("spend")).expect("hex");
+        let message = handle_claim_message("alice", &view, &spend);
+        let verifying_key = hex::decode(answer["verifying_key"].as_str().expect("key")).expect("hex");
+        let signature = hex::decode(answer["signature"].as_str().expect("sig")).expect("hex");
+        assert!(drypt_crypto::dsa_verify(&verifying_key, &message, &signature));
+
+        // The signature covers the name, not just the address.
+        let renamed = handle_claim_message("bob", &view, &spend);
+        assert!(!drypt_crypto::dsa_verify(&verifying_key, &renamed, &signature));
+
+        for bad in [r#"{}"#, r#"{"handle":"a"}"#, r#"{"handle":"a b"}"#] {
+            let answer: Value = serde_json::from_str(&wallet.handle_claim(bad)).expect("answer");
+            assert!(answer.get("error").is_some(), "{bad} -> {answer}");
+        }
+    }
+
+    #[test]
+    fn a_mark_is_signed_by_the_issuer() {
+        let seed = [5u8; DSA_SEED_LEN];
+        let asset = [7u8; 32];
+        let sealed = hex::encode([9u8; 40]);
+        let request = json!({
+            "seed": hex::encode(seed),
+            "asset": hex::encode(asset),
+            "sealed": sealed,
+        })
+        .to_string();
+        let answer: Value = serde_json::from_str(&sign_mark(&request)).expect("answer");
+        assert!(answer.get("error").is_none(), "{answer}");
+        assert_eq!(answer["issuer_key"], hex::encode(dsa_verifying_key(&seed)));
+        assert!(drypt_crypto::dsa_verify(
+            &dsa_verifying_key(&seed),
+            &mark_message(&asset, &hex::decode(&sealed).expect("hex")),
+            &hex::decode(answer["signature"].as_str().expect("signature")).expect("hex"),
+        ));
+
+        // A different asset is a different message.
+        assert!(!drypt_crypto::dsa_verify(
+            &dsa_verifying_key(&seed),
+            &mark_message(&[8u8; 32], &hex::decode(&sealed).expect("hex")),
+            &hex::decode(answer["signature"].as_str().expect("signature")).expect("hex"),
+        ));
+        let empty: Value =
+            serde_json::from_str(&sign_mark(&json!({"seed": hex::encode(seed), "asset": hex::encode(asset), "sealed": ""}).to_string()))
+                .expect("answer");
+        assert!(empty.get("error").is_some(), "{empty}");
     }
 }

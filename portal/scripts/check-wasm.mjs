@@ -139,6 +139,30 @@ if (typeof wrongMint.error !== "string") {
   fail("a mint signed by another key was not refused:", wrongMint);
 }
 
+// A handle claim is signed for this wallet's receiving address, in the page.
+const claim = JSON.parse(wallet.handle_claim(JSON.stringify({ handle: "@Wasm_Check" })));
+if (
+  claim.handle !== "wasm_check" ||
+  claim.address?.view_pk !== address.view_pk ||
+  !/^[0-9a-f]+$/.test(claim.signature ?? "")
+) {
+  fail("the handle claim was not signed for the wallet:", claim);
+}
+const badClaim = JSON.parse(wallet.handle_claim(JSON.stringify({ handle: "a" })));
+if (typeof badClaim.error !== "string") {
+  fail("a malformed handle was not refused:", badClaim);
+}
+
+// A mint mark is signed over the asset id and the sealed image.
+const mark = JSON.parse(
+  glue.sign_mark(
+    JSON.stringify({ seed: "03".repeat(32), asset, sealed: "00ff" }),
+  ),
+);
+if (mark.asset !== asset || mark.issuer_key !== issuer.verifying_key || !/^[0-9a-f]+$/.test(mark.signature ?? "")) {
+  fail("the mark was not signed for the issuer:", mark);
+}
+
 console.log(
-  `wasm ok: ${status.status.protocol}, spent 1 note into height ${after.status.height}, ${after.status.notes} note, issuer ${issuer.issuer.slice(0, 12)}, signed a mint`,
+  `wasm ok: ${status.status.protocol}, spent 1 note into height ${after.status.height}, ${after.status.notes} note, issuer ${issuer.issuer.slice(0, 12)}, signed a mint, claimed @${claim.handle}, signed a mark`,
 );

@@ -11,6 +11,59 @@ use serde::{Deserialize, Serialize};
 /// Wire protocol identifier.
 pub const PROTOCOL_VERSION: &str = "drypt/0";
 
+/// Shortest accepted @handle, without the leading `@`.
+pub const MIN_HANDLE: usize = 3;
+/// Longest accepted @handle, without the leading `@`.
+pub const MAX_HANDLE: usize = 20;
+
+/// Domain for the bytes a handle claim signs.
+pub const DOMAIN_HANDLE_CLAIM: &[u8] = b"drypt/directory/handle/v0";
+
+/// Canonical form of a handle: trimmed, one leading `@` dropped, lowercase.
+///
+/// Returns `None` unless it is 3-20 characters, starts with a letter and is
+/// otherwise ASCII letters, digits or `_`. The node and the wallet both call
+/// this, so a signature always covers the same spelling.
+pub fn normalize_handle(raw: &str) -> Option<String> {
+    let handle = raw.trim().trim_start_matches('@').to_ascii_lowercase();
+    let mut chars = handle.chars();
+    let first = chars.next()?;
+    if !first.is_ascii_lowercase() || !(MIN_HANDLE..=MAX_HANDLE).contains(&handle.len()) {
+        return None;
+    }
+    if !chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
+        return None;
+    }
+    Some(handle)
+}
+
+/// The exact bytes a @handle claim signs.
+///
+/// `handle` must already be normalized; the length prefix keeps the encoding
+/// unambiguous even though the address keys are variable length.
+pub fn handle_claim_message(handle: &str, view_pk: &[u8], spend_pk: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(DOMAIN_HANDLE_CLAIM.len() + 2 + handle.len() + 8 + view_pk.len() + spend_pk.len());
+    out.extend_from_slice(DOMAIN_HANDLE_CLAIM);
+    out.extend_from_slice(&(handle.len() as u16).to_le_bytes());
+    out.extend_from_slice(handle.as_bytes());
+    out.extend_from_slice(&(view_pk.len() as u32).to_le_bytes());
+    out.extend_from_slice(view_pk);
+    out.extend_from_slice(&(spend_pk.len() as u32).to_le_bytes());
+    out.extend_from_slice(spend_pk);
+    out
+}
+
+/// Capability level of the HTTP surface.
+///
+/// The protocol version names the shape of the JSON contract; the API level
+/// names which routes and sandbox actions exist. A desktop shell compares it
+/// with the level it was built against before reusing a node it did not start,
+/// so an orphan from an older build is never silently trusted.
+///
+/// 1: status/note/block/blocks/nullifier/assets/asset/draft/submit, /vault, /amm, /asset
+/// 2: /directory and the asset mark action
+pub const API_LEVEL: u32 = 2;
+
 /// A request from a client to a drypt node.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "method", content = "params", rename_all = "snake_case")]
@@ -306,5 +359,29 @@ mod tests {
     fn unknown_method_is_a_parse_error() {
         let raw = serde_json::json!({ "method": "teleport" }).to_string();
         assert!(decode_request(&raw).is_err());
+    }
+
+    #[test]
+    fn handles_normalize_to_one_spelling() {
+        for (raw, want) in [
+            ("alice", "alice"),
+            ("@Alice", "alice"),
+            ("  @ALICE_9 ", "alice_9"),
+            ("a_1", "a_1"),
+        ] {
+            assert_eq!(normalize_handle(raw).as_deref(), Some(want), "{raw}");
+        }
+        for bad in ["", "@", "ab", "1alice", "al ice", "alice!", &"a".repeat(MAX_HANDLE + 1)] {
+            assert_eq!(normalize_handle(bad), None, "{bad:?}");
+        }
+        assert!(normalize_handle(&format!("a{}", "b".repeat(MAX_HANDLE - 1))).is_some());
+    }
+
+    #[test]
+    fn a_handle_claim_message_is_unambiguous() {
+        let a = handle_claim_message("ab", b"view", b"spend");
+        let b = handle_claim_message("a", b"bview", b"spend");
+        assert_ne!(a, b, "the length prefix keeps the fields apart");
+        assert_eq!(a, handle_claim_message("ab", b"view", b"spend"));
     }
 }

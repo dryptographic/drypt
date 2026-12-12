@@ -11,8 +11,8 @@
 #![forbid(unsafe_code)]
 
 use drypt_crypto::{
-    Blake3Hasher, MlKem768Kem, NotePlaintext, OpenError, SealError, SealedNote, hash_parts,
-    kem_keypair, open, scan, seal,
+    Blake3Hasher, MlKem768Kem, NotePlaintext, OpenError, SealError, SealedNote, dsa_sign,
+    dsa_verifying_key, hash_parts, kem_keypair, open, scan, seal,
 };
 use drypt_note::{Address, KemError, Node, Note, NoteKeys};
 use zeroize::Zeroizing;
@@ -78,6 +78,16 @@ impl Wallet {
     ) -> Result<(SealedNote, Note), SealError> {
         let (sealed, keys) = seal(&MlKem768Kem, &Blake3Hasher, recipient, counter, plaintext)?;
         Ok((sealed, plaintext.to_note(&keys, &Blake3Hasher)))
+    }
+
+    /// Signs a @handle claim for this wallet's address.
+    ///
+    /// The signing key is derived from the spend seed, so one recovery phrase
+    /// is one handle identity and the node can verify a claim without ever
+    /// seeing the phrase. Returns `(verifying_key, signature)`.
+    pub fn sign_handle(&self, message: &[u8]) -> (Vec<u8>, Vec<u8>) {
+        let seed = hash_parts(b"drypt/wallet/handle/v0", &[&self.spend_seed[..]]);
+        (dsa_verifying_key(&seed), dsa_sign(&seed, message))
     }
 
     /// Opens a sealed note and derives what spending it reveals: the note's

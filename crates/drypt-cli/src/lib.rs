@@ -9,6 +9,7 @@
 //! surface lives here so the sandbox handlers - which parse untrusted JSON -
 //! are reachable from an integration test and can be fuzzed.
 
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -20,7 +21,9 @@ use drypt_agent::{
     Agent, Capability, Keychain, MemoryKeychain, Outcome, ProviderConfig, Tool, redact,
 };
 use drypt_amm::{Amm, Pair, Pools, Quote, Side, min_out as amm_min_out};
-use drypt_asset::{AssetId, Descriptor, Mint, NATIVE_ASSET, Registry as AssetRegistry, issuer_key};
+use drypt_asset::{
+    AssetId, Descriptor, Mint, NATIVE_ASSET, Registry as AssetRegistry, issuer_key, mark_message,
+};
 use drypt_connectors::{Claim, Registry, challenge, thaypley};
 use drypt_consensus::{Beacon, beacon_commitment};
 use drypt_crypto::{
@@ -30,7 +33,9 @@ use drypt_crypto::{
 use drypt_ledger::{Ledger, Mmr, verify as verify_inclusion};
 use drypt_node::Node as RpcNode;
 use drypt_note::{Address, Kem};
-use drypt_rpc::{PROTOCOL_VERSION, Request, Response};
+use drypt_rpc::{
+    API_LEVEL, PROTOCOL_VERSION, Request, Response, handle_claim_message, normalize_handle,
+};
 use drypt_stable::{Params, StableEngine, WAD, mul_div, mul_wad};
 
 const RULE: usize = 68;
@@ -555,6 +560,28 @@ const MAX_BODY: usize = 1024 * 1024;
 /// How long a silent client may hold a connection.
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Largest sealed mint mark the asset sandbox accepts, in bytes.
+const MAX_MARK_BYTES: usize = 64 * 1024;
+/// Largest @handle directory this devnet node keeps.
+const MAX_HANDLES: usize = 4096;
+
+/// An issuer-signed mark for one asset: the sealed image plus the verifying
+/// key that can be checked against the descriptor's issuer commitment.
+#[derive(Clone, Debug)]
+struct Mark {
+    sealed: String,
+    issuer_key: String,
+}
+
+/// One signed @handle claim: who the handle names, and the key that signed it.
+#[derive(Clone, Debug)]
+struct HandleEntry {
+    handle: String,
+    view_pk: Vec<u8>,
+    spend_pk: Vec<u8>,
+    verifying_key: Vec<u8>,
+}
+
 /// Everything the HTTP surface shares between connections.
 pub struct ServeState {
     node: RpcNode,
@@ -565,6 +592,10 @@ pub struct ServeState {
     token: Option<String>,
     /// The sandbox journal, when the server runs on a data directory.
     journal: Option<Journal>,
+    /// Issuer-signed mint marks, by asset id.
+    marks: BTreeMap<AssetId, Mark>,
+    /// The signed @handle directory, keyed by its canonical handle.
+    handles: BTreeMap<String, HandleEntry>,
 }
 
 /// The journal file inside a node data directory.
@@ -698,7 +729,7 @@ fn record_if_mutating(state: &mut ServeState, route: &str, body: &str) -> Result
     let read_only = serde_json::from_str::<serde_json::Value>(body)
         .ok()
         .and_then(|request| request["action"].as_str().map(str::to_owned))
-        .is_some_and(|action| action == "status");
+        .is_some_and(|action| action == "status" || action == "lookup");
     if read_only {
         return Ok(());
     }
@@ -1108,6 +1139,7 @@ fn swap_pool(
 /// Renders the asset registry as the Assets screen's JSON state.
 fn asset_state(
     registry: &AssetRegistry,
+    marks: &BTreeMap<AssetId, Mark>,
     minted: Option<serde_json::Value>,
     event: Option<String>,
     error: Option<String>,
@@ -1122,6 +1154,10 @@ fn asset_state(
                 "decimals": asset.descriptor.decimals,
                 "minted": asset.minted.to_string(),
                 "issuer": asset.descriptor.issuer.map(hex::encode),
+                "mark": marks.get(&asset.id).map(|mark| serde_json::json!({
+                    "sealed": mark.sealed,
+                    "issuer_key": mark.issuer_key,
+                })),
             })
         })
         .collect();
@@ -1142,7 +1178,15 @@ fn asset_state(
 pub fn handle_asset(state: &mut ServeState, body: &str, replay: bool) -> String {
     let request: serde_json::Value = match serde_json::from_str(body) {
         Ok(request) => request,
-        Err(error) => return asset_state(state.node.assets(), None, None, Some(error.to_string())),
+        Err(error) => {
+            return asset_state(
+                state.node.assets(),
+                &state.marks,
+                None,
+                None,
+                Some(error.to_string()),
+            );
+        }
     };
     let action = request["action"].as_str().unwrap_or_default();
     // Registry actions are deterministic, so they are journaled before they
@@ -1152,7 +1196,7 @@ pub fn handle_asset(state: &mut ServeState, body: &str, replay: bool) -> String 
     // claim a note that does not exist.
     if !replay && action != "mint" {
         if let Err(error) = record_if_mutating(state, "asset", body) {
-            return asset_state(state.node.assets(), None, None, Some(error));
+            return asset_state(state.node.assets(), &state.marks, None, None, Some(error));
         }
     }
     let mut minted = None;
@@ -1162,16 +1206,212 @@ pub fn handle_asset(state: &mut ServeState, body: &str, replay: bool) -> String 
             // Sandbox registrations and the native faucet total go; anything
             // the chain has issued stays, because a block cannot be unwritten.
             state.node.reset_assets();
+            // A mark is sandbox metadata, not chain state: keep only the ones
+            // whose asset survived the reset.
+            let live: Vec<AssetId> = state.node.assets().list().map(|asset| asset.id).collect();
+            state.marks.retain(|id, _| live.contains(id));
             Ok("registry reset to chain state".into())
         }
         "register" => register_asset(state, &request),
+        "mark" => set_mark(state, &request),
         "mint" => mint_asset(state, &request, body, replay, &mut minted),
         other => Err(format!("unknown action {other:?}")),
     };
     match outcome {
-        Ok(event) => asset_state(state.node.assets(), minted, Some(event), None),
-        Err(error) => asset_state(state.node.assets(), minted, None, Some(error)),
+        Ok(event) => asset_state(state.node.assets(), &state.marks, minted, Some(event), None),
+        Err(error) => asset_state(state.node.assets(), &state.marks, minted, None, Some(error)),
     }
+}
+
+/// Publishes an issuer-signed, sealed mark for one issued asset.
+///
+/// The image is sealed by the client (keyed by the asset id), so the node
+/// stores ciphertext. The issuer's ML-DSA key signs the asset id and the hash
+/// of that ciphertext; the verifying key travels with the record and must
+/// hash to the descriptor's issuer commitment.
+fn set_mark(state: &mut ServeState, request: &serde_json::Value) -> Result<String, String> {
+    let asset = asset_field(request, "asset")?;
+    let (symbol, expected) = state
+        .node
+        .assets()
+        .get(&asset)
+        .map(|entry| (entry.descriptor.symbol.clone(), entry.descriptor.issuer))
+        .ok_or_else(|| format!("asset {} is not registered", hex::encode(asset)))?;
+    let expected = expected.ok_or("only an issued asset can carry an official mark")?;
+    let sealed = request["sealed"].as_str().ok_or("sealed is required")?;
+    let sealed_bytes = hex::decode(sealed).map_err(|_| "sealed is not hex")?;
+    if sealed_bytes.is_empty() {
+        return Err("sealed is empty".into());
+    }
+    if sealed_bytes.len() > MAX_MARK_BYTES {
+        return Err(format!("sealed is larger than {MAX_MARK_BYTES} bytes"));
+    }
+    let raw_key = request["issuer_key"].as_str().ok_or("issuer_key is required")?;
+    let verifying_key = hex::decode(raw_key).map_err(|_| "issuer_key is not hex")?;
+    if issuer_key(&verifying_key) != expected {
+        return Err("issuer_key is not the issuer of this asset".into());
+    }
+    let signature = request["signature"].as_str().ok_or("signature is required")?;
+    let signature = hex::decode(signature).map_err(|_| "signature is not hex")?;
+    if !dsa_verify(
+        &verifying_key,
+        &mark_message(&asset, &sealed_bytes),
+        &signature,
+    ) {
+        return Err("the mark is not signed by the issuer".into());
+    }
+    state.marks.insert(
+        asset,
+        Mark {
+            sealed: sealed.to_owned(),
+            issuer_key: raw_key.to_owned(),
+        },
+    );
+    Ok(format!("mint mark sealed for {symbol}"))
+}
+
+/// Renders the @handle directory as the Trade screen's JSON state.
+fn directory_state(
+    handles: &BTreeMap<String, HandleEntry>,
+    entry: Option<&HandleEntry>,
+    event: Option<String>,
+    error: Option<String>,
+) -> String {
+    let list: Vec<serde_json::Value> = handles.values().map(handle_json).collect();
+    serde_json::json!({
+        "handles": list,
+        "entry": entry.map(handle_json),
+        "event": event.filter(|event| !event.is_empty()),
+        "error": error,
+    })
+    .to_string()
+}
+
+fn handle_json(entry: &HandleEntry) -> serde_json::Value {
+    serde_json::json!({
+        "handle": entry.handle,
+        "address": {
+            "view_pk": hex::encode(&entry.view_pk),
+            "spend_pk": hex::encode(&entry.spend_pk),
+        },
+        "verifying_key": hex::encode(&entry.verifying_key),
+    })
+}
+
+/// Applies one directory action and returns the full directory state.
+///
+/// Registration is a signed claim, so a handle cannot be taken by someone
+/// else's key and an address cannot be swapped under a claimed name. The
+/// directory is node state, not chain state: it is journaled beside the
+/// sandbox engines and rebuilt on restart, with no consensus change.
+pub fn handle_directory(state: &mut ServeState, body: &str, replay: bool) -> String {
+    let request: serde_json::Value = match serde_json::from_str(body) {
+        Ok(request) => request,
+        Err(error) => {
+            return directory_state(&state.handles, None, None, Some(error.to_string()));
+        }
+    };
+    let action = request["action"].as_str().unwrap_or_default();
+    if !replay {
+        if let Err(error) = record_if_mutating(state, "directory", body) {
+            return directory_state(&state.handles, None, None, Some(error));
+        }
+    }
+    let mut entry = None;
+    let outcome: Result<String, String> = match action {
+        "status" => Ok(String::new()),
+        "lookup" => lookup_handle(state, &request, &mut entry),
+        "register" => register_handle(state, &request, &mut entry),
+        "reset" => {
+            state.handles.clear();
+            Ok("directory reset".into())
+        }
+        other => Err(format!("unknown action {other:?}")),
+    };
+    match outcome {
+        Ok(event) => directory_state(&state.handles, entry.as_ref(), Some(event), None),
+        Err(error) => directory_state(&state.handles, entry.as_ref(), None, Some(error)),
+    }
+}
+
+/// The longest key or signature the directory will even attempt to verify.
+const MAX_CLAIM_FIELD: usize = 8 * 1024;
+
+fn register_handle(
+    state: &mut ServeState,
+    request: &serde_json::Value,
+    entry: &mut Option<HandleEntry>,
+) -> Result<String, String> {
+    let raw = request["handle"].as_str().ok_or("handle is required")?;
+    let handle = normalize_handle(raw).ok_or(
+        "a handle is 3-20 characters: a letter first, then letters, digits or _",
+    )?;
+    let view_pk = hex::decode(request["address"]["view_pk"].as_str().unwrap_or_default())
+        .map_err(|_| "address.view_pk is not hex")?;
+    let spend_pk = hex::decode(request["address"]["spend_pk"].as_str().unwrap_or_default())
+        .map_err(|_| "address.spend_pk is not hex")?;
+    let key_len = MlKem768Kem.public_key_len();
+    if view_pk.len() != key_len || spend_pk.len() != key_len {
+        return Err(format!("address keys must be {key_len} bytes each"));
+    }
+    let verifying_key = hex::decode(
+        request["verifying_key"]
+            .as_str()
+            .ok_or("verifying_key is required")?,
+    )
+    .map_err(|_| "verifying_key is not hex")?;
+    let signature = hex::decode(
+        request["signature"]
+            .as_str()
+            .ok_or("signature is required")?,
+    )
+    .map_err(|_| "signature is not hex")?;
+    if verifying_key.is_empty()
+        || signature.is_empty()
+        || verifying_key.len() > MAX_CLAIM_FIELD
+        || signature.len() > MAX_CLAIM_FIELD
+    {
+        return Err("verifying_key and signature must be non-empty and bounded".into());
+    }
+    if !dsa_verify(
+        &verifying_key,
+        &handle_claim_message(&handle, &view_pk, &spend_pk),
+        &signature,
+    ) {
+        return Err("the handle claim is not signed by its key".into());
+    }
+    if let Some(existing) = state.handles.get(&handle) {
+        if existing.verifying_key != verifying_key {
+            return Err(format!("@{handle} is already claimed by another key"));
+        }
+    } else if state.handles.len() >= MAX_HANDLES {
+        return Err(format!("the directory is full ({MAX_HANDLES} handles)"));
+    }
+    let claimed = HandleEntry {
+        handle: handle.clone(),
+        view_pk,
+        spend_pk,
+        verifying_key,
+    };
+    state.handles.insert(handle.clone(), claimed.clone());
+    *entry = Some(claimed);
+    Ok(format!("@{handle} is yours"))
+}
+
+fn lookup_handle(
+    state: &ServeState,
+    request: &serde_json::Value,
+    entry: &mut Option<HandleEntry>,
+) -> Result<String, String> {
+    let raw = request["handle"].as_str().ok_or("handle is required")?;
+    let handle = normalize_handle(raw).ok_or(
+        "a handle is 3-20 characters: a letter first, then letters, digits or _",
+    )?;
+    *entry = state.handles.get(&handle).cloned();
+    Ok(match entry {
+        Some(found) => format!("@{} found", found.handle),
+        None => format!("no one has claimed @{handle}"),
+    })
 }
 
 fn register_asset(state: &mut ServeState, request: &serde_json::Value) -> Result<String, String> {
@@ -1484,6 +1724,7 @@ fn run_serve(addr: &str, data_dir: Option<PathBuf>, peers: Vec<String>) -> Resul
     println!("  POST /vault   the stable unit sandbox");
     println!("  POST /amm     the ownerless pool sandbox");
     println!("  POST /asset   the fungible asset sandbox");
+    println!("  POST /directory  the signed @handle directory");
     println!("  GET  /health  liveness and protocol version");
     if let Some(dir) = &data_dir {
         println!("  data          {} (chain and sandboxes survive restarts)", dir.display());
@@ -1534,6 +1775,8 @@ fn serve_state(data_dir: Option<&Path>, token: Option<String>) -> Result<ServeSt
         price: WAD,
         token,
         journal,
+        marks: BTreeMap::new(),
+        handles: BTreeMap::new(),
     };
     for (route, body) in &actions {
         match route.as_str() {
@@ -1545,6 +1788,9 @@ fn serve_state(data_dir: Option<&Path>, token: Option<String>) -> Result<ServeSt
             }
             "asset" => {
                 handle_asset(&mut state, body, true);
+            }
+            "directory" => {
+                handle_directory(&mut state, body, true);
             }
             other => return Err(format!("sandbox journal has unknown route {other:?}")),
         }
@@ -1658,7 +1904,11 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
 
     let protected = matches!(
         (method.as_str(), path.as_str()),
-        ("POST", "/rpc") | ("POST", "/vault") | ("POST", "/amm") | ("POST", "/asset")
+        ("POST", "/rpc")
+            | ("POST", "/vault")
+            | ("POST", "/amm")
+            | ("POST", "/asset")
+            | ("POST", "/directory")
     );
     if protected {
         let authorized = {
@@ -1701,7 +1951,9 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
             cors.as_deref(),
             "200 OK",
             "application/json",
-            &format!("{{\"status\":\"ok\",\"protocol\":\"{PROTOCOL_VERSION}\"}}"),
+            &format!(
+                "{{\"status\":\"ok\",\"protocol\":\"{PROTOCOL_VERSION}\",\"api\":{API_LEVEL}}}"
+            ),
         ),
         ("POST", "/rpc") => {
             let response = {
@@ -1752,6 +2004,19 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
             let response = {
                 let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
                 handle_asset(&mut state, &body, false)
+            };
+            respond(
+                reader.get_mut(),
+                cors.as_deref(),
+                "200 OK",
+                "application/json",
+                &response,
+            )
+        }
+        ("POST", "/directory") => {
+            let response = {
+                let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
+                handle_directory(&mut state, &body, false)
             };
             respond(
                 reader.get_mut(),
@@ -2035,6 +2300,8 @@ mod tests {
                 price: WAD,
                 token: token.map(str::to_owned),
                 journal: None,
+                marks: BTreeMap::new(),
+                handles: BTreeMap::new(),
             },
             request,
         )
@@ -2108,6 +2375,8 @@ mod tests {
             price: WAD,
             token: None,
             journal: None,
+            marks: BTreeMap::new(),
+            handles: BTreeMap::new(),
         };
         let raw = hex::encode(
             Ledger::new(Blake3Hasher)
@@ -2155,6 +2424,8 @@ mod tests {
                 price: WAD,
                 token: None,
                 journal: None,
+                marks: BTreeMap::new(),
+                handles: BTreeMap::new(),
             }));
             // One pass makes exactly two requests: status, then block 1.
             for _ in 0..2 {
@@ -2170,6 +2441,8 @@ mod tests {
             price: WAD,
             token: None,
             journal: None,
+            marks: BTreeMap::new(),
+            handles: BTreeMap::new(),
         });
         let synced = sync_once(&format!("http://{addr}"), &follower).expect("sync");
         peer.join().expect("peer");
@@ -2417,6 +2690,8 @@ mod tests {
             price: WAD,
             token: None,
             journal: None,
+            marks: BTreeMap::new(),
+            handles: BTreeMap::new(),
         };
         let opened = handle_vault(&mut state, r#"{"action":"open"}"#);
         assert!(opened.contains("opened vault 1"), "{opened}");
@@ -2472,6 +2747,8 @@ mod tests {
             price: WAD,
             token: None,
             journal: None,
+            marks: BTreeMap::new(),
+            handles: BTreeMap::new(),
         };
         let native = hex::encode(NATIVE_ASSET);
         let solr = hex::encode([1u8; 32]);
@@ -2626,6 +2903,8 @@ mod tests {
             price: WAD,
             token: None,
             journal: None,
+            marks: BTreeMap::new(),
+            handles: BTreeMap::new(),
         };
         let registered = handle_asset(
             &mut state,
@@ -2664,6 +2943,8 @@ mod tests {
             price: WAD,
             token: None,
             journal: None,
+            marks: BTreeMap::new(),
+            handles: BTreeMap::new(),
         };
         let answer = handle_asset(&mut replayed, &body, true);
         assert!(answer.contains("replayed mint"), "{answer}");
@@ -2786,6 +3067,127 @@ mod tests {
             Response::Status(status) => assert_eq!(status.height, 1),
             other => panic!("unexpected status {other:?}"),
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn handle_claims_are_signed_and_unique() {
+        let mut state = ServeState::in_memory().expect("state");
+        let seed = [5u8; 32];
+        let view = kem_keypair(&[7u8; 64]);
+        let spend = kem_keypair(&[9u8; 64]);
+        let claim = |handle: &str, seed: &[u8; 32], view: &[u8], spend: &[u8]| {
+            let normalized = normalize_handle(handle).expect("valid handle");
+            serde_json::json!({
+                "action": "register",
+                "handle": handle,
+                "address": {
+                    "view_pk": hex::encode(view),
+                    "spend_pk": hex::encode(spend),
+                },
+                "verifying_key": hex::encode(dsa_verifying_key(seed)),
+                "signature": hex::encode(dsa_sign(
+                    seed,
+                    &handle_claim_message(&normalized, view, spend),
+                )),
+            })
+            .to_string()
+        };
+
+        let registered = handle_directory(&mut state, &claim("@Alice", &seed, &view.public_key, &spend.public_key), false);
+        assert!(registered.contains("\"handle\":\"alice\""), "{registered}");
+        assert!(registered.contains("@alice is yours"), "{registered}");
+
+        // The same key may refresh its address under the same name.
+        let again = handle_directory(&mut state, &claim("alice", &seed, &view.public_key, &spend.public_key), false);
+        assert!(again.contains("@alice is yours"), "{again}");
+
+        // Another key cannot take a claimed handle, even with a valid signature.
+        let other_view = kem_keypair(&[11u8; 64]);
+        let stolen = handle_directory(&mut state, &claim("alice", &[6u8; 32], &other_view.public_key, &spend.public_key), false);
+        assert!(stolen.contains("already claimed by another key"), "{stolen}");
+
+        // A signature over a different address does not authorize this one.
+        let mut tampered: serde_json::Value =
+            serde_json::from_str(&claim("bob", &seed, &view.public_key, &spend.public_key)).expect("json");
+        tampered["address"]["spend_pk"] = serde_json::json!(hex::encode(&other_view.public_key));
+        let refused = handle_directory(&mut state, &tampered.to_string(), false);
+        assert!(refused.contains("not signed by its key"), "{refused}");
+
+        let found = handle_directory(&mut state, r#"{"action":"lookup","handle":"@ALICE"}"#, false);
+        assert!(found.contains(&hex::encode(&view.public_key)), "{found}");
+        assert!(found.contains("\"entry\":{"), "{found}");
+
+        let missing = handle_directory(&mut state, r#"{"action":"lookup","handle":"nobody"}"#, false);
+        assert!(missing.contains("\"entry\":null"), "{missing}");
+        assert!(missing.contains("no one has claimed @nobody"), "{missing}");
+    }
+
+    #[test]
+    fn a_mint_mark_is_issuer_signed_and_survives_a_restart() {
+        let dir = std::env::temp_dir().join(format!("drypt-mark-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let seed = [3u8; 32];
+        let issuer = issuer_key(&dsa_verifying_key(&seed));
+        let mut state = serve_state(Some(&dir), None).expect("open");
+        handle_asset(
+            &mut state,
+            &serde_json::json!({
+                "action": "register",
+                "name": "Solar",
+                "symbol": "SOLR",
+                "decimals": 6,
+                "issuer": hex::encode(issuer),
+            })
+            .to_string(),
+            false,
+        );
+        let id = state
+            .node
+            .assets()
+            .list()
+            .find(|asset| asset.descriptor.symbol == "SOLR")
+            .expect("registered")
+            .id;
+        let sealed = hex::encode([7u8; 32]);
+        let mark = |seed: &[u8; 32]| {
+            serde_json::json!({
+                "action": "mark",
+                "asset": hex::encode(id),
+                "sealed": sealed,
+                "issuer_key": hex::encode(dsa_verifying_key(seed)),
+                "signature": hex::encode(dsa_sign(
+                    seed,
+                    &mark_message(&id, &hex::decode(&sealed).expect("hex")),
+                )),
+            })
+            .to_string()
+        };
+
+        let wrong = handle_asset(&mut state, &mark(&[9u8; 32]), false);
+        assert!(wrong.contains("not the issuer"), "{wrong}");
+        let sealed_ok = handle_asset(&mut state, &mark(&seed), false);
+        assert!(sealed_ok.contains("mint mark sealed for SOLR"), "{sealed_ok}");
+        assert!(sealed_ok.contains(&sealed), "{sealed_ok}");
+
+        // The mark is journaled metadata, so a restart rebuilds it.
+        let mut reopened = serve_state(Some(&dir), None).expect("reopen");
+        assert!(reopened.marks.contains_key(&id));
+        let rendered = handle_asset(&mut reopened, r#"{"action":"status"}"#, false);
+        assert!(rendered.contains(&sealed), "{rendered}");
+
+        // Only an issued asset can carry an official mark.
+        let native = handle_asset(
+            &mut reopened,
+            &serde_json::json!({
+                "action": "mark", "asset": hex::encode(NATIVE_ASSET),
+                "sealed": sealed, "issuer_key": hex::encode(dsa_verifying_key(&seed)),
+                "signature": hex::encode([0u8; 16]),
+            })
+            .to_string(),
+            false,
+        );
+        assert!(native.contains("only an issued asset"), "{native}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
