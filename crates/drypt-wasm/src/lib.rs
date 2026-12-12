@@ -9,12 +9,18 @@
 
 #![forbid(unsafe_code)]
 
+use argon2::{Algorithm, Argon2, Params, Version};
+use chacha20poly1305::{
+    ChaCha20Poly1305, Nonce,
+    aead::{Aead, KeyInit},
+};
 use drypt_asset::{Descriptor, Mint, issuer_key};
 use drypt_crypto::{DSA_SEED_LEN, NotePlaintext, dsa_verifying_key};
 use drypt_node::Node;
 use drypt_note::{Address, Envelope, Node as NoteNode};
 use drypt_wallet::Wallet;
 use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
 /// A node handle suitable for embedding in a webview.
 #[derive(Debug)]
@@ -40,21 +46,42 @@ impl DryptNode {
 }
 
 /// A wallet handle: keys derived from a phrase, never leaving this process.
+///
+/// It can be locked: the keys are dropped and every call refuses until a new
+/// wallet is built from the phrase.
 pub struct DryptWallet {
-    wallet: Wallet,
+    wallet: Option<Wallet>,
 }
 
 impl DryptWallet {
     /// Expands `phrase` into the wallet's view and spend keys.
     pub fn new(phrase: &str) -> Self {
         Self {
-            wallet: Wallet::from_phrase(phrase),
+            wallet: Some(Wallet::from_phrase(phrase)),
         }
+    }
+
+    /// Drops the keys. Every later call refuses until a new wallet is built.
+    pub fn lock(&mut self) {
+        self.wallet = None;
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.wallet.is_none()
+    }
+
+    fn wallet(&self) -> Result<&Wallet, String> {
+        self.wallet
+            .as_ref()
+            .ok_or_else(|| "the wallet is locked".to_owned())
     }
 
     /// The public address, as `{"view_pk":hex,"spend_pk":hex}`.
     pub fn address(&self) -> String {
-        let address = self.wallet.address();
+        let Ok(wallet) = self.wallet() else {
+            return json!({ "error": "the wallet is locked" }).to_string();
+        };
+        let address = wallet.address();
         json!({
             "view_pk": hex::encode(address.view_pk),
             "spend_pk": hex::encode(address.spend_pk),
@@ -77,12 +104,10 @@ impl DryptWallet {
     }
 
     fn open_note_inner(&self, request: &str) -> Result<String, String> {
+        let wallet = self.wallet()?;
         let request: Value = serde_json::from_str(request).map_err(|error| error.to_string())?;
         let sealed = sealed_note(&request)?;
-        let spend = self
-            .wallet
-            .spend(&sealed)
-            .map_err(|error| error.to_string())?;
+        let spend = wallet.spend(&sealed).map_err(|error| error.to_string())?;
         Ok(json!({
             "note": {
                 "amount": spend.note.amount.to_string(),
@@ -128,7 +153,7 @@ impl DryptWallet {
             asset: node(&request["asset"], "asset")?,
         };
         let (sealed, note) = self
-            .wallet
+            .wallet()?
             .seal_output(&address, counter, &plaintext)
             .map_err(|error| error.to_string())?;
         Ok(json!({
@@ -212,6 +237,88 @@ fn sign_mint_inner(request: &str) -> Result<String, String> {
     .to_string())
 }
 
+/// Length of a vault key and of the ChaCha20-Poly1305 nonce.
+pub const VAULT_KEY_LEN: usize = 32;
+pub const VAULT_NONCE_LEN: usize = 12;
+
+/// Derives the 32-byte vault key from a passphrase with Argon2id.
+///
+/// `m` is memory in KiB, `t` passes, `p` lanes; `salt` is hex (at least 8
+/// bytes). Answer: `{"key":hex}` or `{"error":message}`.
+pub fn vault_key(passphrase: &str, salt: &str, m: u32, t: u32, p: u32) -> String {
+    match vault_key_inner(passphrase, salt, m, t, p) {
+        Ok(key) => json!({ "key": hex::encode(key.as_slice()) }).to_string(),
+        Err(error) => json!({ "error": error }).to_string(),
+    }
+}
+
+fn vault_key_inner(
+    passphrase: &str,
+    salt: &str,
+    m: u32,
+    t: u32,
+    p: u32,
+) -> Result<Zeroizing<[u8; VAULT_KEY_LEN]>, String> {
+    if passphrase.is_empty() {
+        return Err("passphrase must not be empty".to_owned());
+    }
+    let salt = hex::decode(salt).map_err(|_| "salt is not hex".to_owned())?;
+    if salt.len() < 8 {
+        return Err("salt must be at least 8 bytes".to_owned());
+    }
+    let params = Params::new(m, t, p, Some(VAULT_KEY_LEN)).map_err(|error| error.to_string())?;
+    let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+    let mut key = Zeroizing::new([0u8; VAULT_KEY_LEN]);
+    argon
+        .hash_password_into(passphrase.as_bytes(), &salt, key.as_mut())
+        .map_err(|error| error.to_string())?;
+    Ok(key)
+}
+
+fn vault_cipher(key: &str) -> Result<ChaCha20Poly1305, String> {
+    let key = hex::decode(key).map_err(|_| "key is not hex".to_owned())?;
+    ChaCha20Poly1305::new_from_slice(&key)
+        .map_err(|_| format!("key must be {VAULT_KEY_LEN} bytes"))
+}
+
+fn vault_nonce(nonce: &str) -> Result<Nonce, String> {
+    let nonce = hex::decode(nonce).map_err(|_| "nonce is not hex".to_owned())?;
+    if nonce.len() != VAULT_NONCE_LEN {
+        return Err(format!("nonce must be {VAULT_NONCE_LEN} bytes"));
+    }
+    Ok(*Nonce::from_slice(&nonce))
+}
+
+/// Seals `plaintext` with ChaCha20-Poly1305. Answer: `{"sealed":hex}`.
+pub fn vault_seal(key: &str, nonce: &str, plaintext: &str) -> String {
+    match vault_cipher(key).and_then(|cipher| {
+        cipher
+            .encrypt(&vault_nonce(nonce)?, plaintext.as_bytes())
+            .map_err(|_| "sealing failed".to_owned())
+    }) {
+        Ok(sealed) => json!({ "sealed": hex::encode(sealed) }).to_string(),
+        Err(error) => json!({ "error": error }).to_string(),
+    }
+}
+
+/// Opens a sealed document. Answer: `{"opened":text}` or `{"error":message}`.
+pub fn vault_open(key: &str, nonce: &str, ciphertext: &str) -> String {
+    match vault_open_inner(key, nonce, ciphertext) {
+        Ok(opened) => json!({ "opened": opened }).to_string(),
+        Err(error) => json!({ "error": error }).to_string(),
+    }
+}
+
+fn vault_open_inner(key: &str, nonce: &str, ciphertext: &str) -> Result<String, String> {
+    let cipher = vault_cipher(key)?;
+    let nonce = vault_nonce(nonce)?;
+    let ciphertext = hex::decode(ciphertext).map_err(|_| "ciphertext is not hex".to_owned())?;
+    let opened = cipher
+        .decrypt(&nonce, ciphertext.as_slice())
+        .map_err(|_| "the key does not open this document".to_owned())?;
+    String::from_utf8(opened).map_err(|_| "the document is not UTF-8".to_owned())
+}
+
 fn issuer_commitment_inner(seed: &str) -> Result<String, String> {
     let bytes = hex::decode(seed).map_err(|_| "seed is not hex".to_owned())?;
     let seed: [u8; DSA_SEED_LEN] = bytes
@@ -290,6 +397,24 @@ mod wasm {
         super::sign_mint(request)
     }
 
+    /// Derives a vault key from a passphrase (Argon2id) in the page.
+    #[wasm_bindgen]
+    pub fn vault_key(passphrase: &str, salt: &str, m: u32, t: u32, p: u32) -> String {
+        super::vault_key(passphrase, salt, m, t, p)
+    }
+
+    /// Seals a document with a vault key (ChaCha20-Poly1305).
+    #[wasm_bindgen]
+    pub fn vault_seal(key: &str, nonce: &str, plaintext: &str) -> String {
+        super::vault_seal(key, nonce, plaintext)
+    }
+
+    /// Opens a sealed document with a vault key.
+    #[wasm_bindgen]
+    pub fn vault_open(key: &str, nonce: &str, ciphertext: &str) -> String {
+        super::vault_open(key, nonce, ciphertext)
+    }
+
     /// The object the portal and the Tauri webview instantiate.
     #[wasm_bindgen]
     pub struct WasmNode {
@@ -336,6 +461,12 @@ mod wasm {
 
         pub fn seal_note(&self, request: &str) -> String {
             self.inner.seal_note(request)
+        }
+
+        /// Drops the keys: every later call refuses until a new wallet is
+        /// built from the phrase.
+        pub fn lock(&mut self) {
+            self.inner.lock();
         }
     }
 }
@@ -513,5 +644,69 @@ mod tests {
             let answer: Value = serde_json::from_str(&wallet.seal_note(request)).expect("answer");
             assert!(answer.get("error").is_some(), "{request} -> {answer}");
         }
+    }
+
+    #[test]
+    fn the_vault_seals_and_reopens_a_document() {
+        let key: Value =
+            serde_json::from_str(&vault_key("correct horse", "0011223344556677", 8192, 1, 1))
+                .expect("key");
+        let key = key["key"].as_str().expect("hex key");
+        assert_eq!(key.len(), VAULT_KEY_LEN * 2);
+
+        let nonce = "000102030405060708090a0b";
+        let document = r#"{"notes":[],"tracked":[]}"#;
+        let sealed: Value = serde_json::from_str(&vault_seal(key, nonce, document)).expect("seal");
+        assert!(sealed.get("error").is_none(), "{sealed}");
+        let opened: Value =
+            serde_json::from_str(&vault_open(key, nonce, sealed["sealed"].as_str().unwrap()))
+                .expect("open");
+        assert_eq!(opened["opened"], document);
+    }
+
+    #[test]
+    fn a_wrong_key_or_nonce_does_not_open() {
+        let key = |phrase: &str| -> String {
+            let answer: Value =
+                serde_json::from_str(&vault_key(phrase, "0011223344556677", 8192, 1, 1))
+                    .expect("key");
+            answer["key"].as_str().expect("hex key").to_owned()
+        };
+        let good = key("good");
+        let nonce = "000102030405060708090a0b";
+        let sealed: Value = serde_json::from_str(&vault_seal(&good, nonce, "secret")).expect("seal");
+        let sealed = sealed["sealed"].as_str().expect("hex");
+
+        let wrong_key: Value =
+            serde_json::from_str(&vault_open(&key("bad"), nonce, sealed)).expect("open");
+        assert!(wrong_key.get("error").is_some(), "{wrong_key}");
+
+        let wrong_nonce: Value =
+            serde_json::from_str(&vault_open(&good, "0b0a09080706050403020100", sealed))
+                .expect("open");
+        assert!(wrong_nonce.get("error").is_some(), "{wrong_nonce}");
+    }
+
+    #[test]
+    fn the_vault_refuses_bad_inputs() {
+        let key: Value =
+            serde_json::from_str(&vault_key("", "0011223344556677", 8192, 1, 1)).expect("key");
+        assert!(key.get("error").is_some(), "{key}");
+        let key: Value = serde_json::from_str(&vault_key("x", "00", 8192, 1, 1)).expect("key");
+        assert!(key.get("error").is_some(), "{key}");
+        let sealed: Value = serde_json::from_str(&vault_seal("zz", "00", "x")).expect("seal");
+        assert!(sealed.get("error").is_some(), "{sealed}");
+    }
+
+    #[test]
+    fn a_locked_wallet_is_unusable() {
+        let mut wallet = DryptWallet::new("lock test");
+        assert!(!wallet.is_locked());
+        wallet.lock();
+        assert!(wallet.is_locked());
+        let address: Value = serde_json::from_str(&wallet.address()).expect("address");
+        assert!(address.get("error").is_some(), "{address}");
+        let opened: Value = serde_json::from_str(&wallet.open_note("{}")).expect("answer");
+        assert_eq!(opened["error"], "the wallet is locked");
     }
 }

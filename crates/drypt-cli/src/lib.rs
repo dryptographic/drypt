@@ -705,6 +705,23 @@ fn record_if_mutating(state: &mut ServeState, route: &str, body: &str) -> Result
     state.record(route, body)
 }
 
+/// Origins the local node answers to a browser: the Vite dev server and the
+/// Tauri webview. Anything else is never echoed and its preflight is refused.
+fn allowed_origin(origin: Option<&str>) -> Option<&str> {
+    const ALLOWED: [&str; 5] = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "tauri://localhost",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+    ];
+    let origin = origin?;
+    ALLOWED
+        .iter()
+        .find(|allowed| allowed.eq_ignore_ascii_case(origin))
+        .copied()
+}
+
 /// The token from an `Authorization: Bearer <token>` header.
 fn bearer(header: &str) -> Option<&str> {
     let (scheme, token) = header.split_once(' ')?;
@@ -1566,6 +1583,7 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
     if head_bytes == MAX_HEAD && !request_line.ends_with('\n') {
         return respond(
             reader.get_mut(),
+            None,
             "431 Request Header Fields Too Large",
             "text/plain",
             "request head too large",
@@ -1577,11 +1595,13 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
 
     let mut content_length = 0usize;
     let mut authorization: Option<String> = None;
+    let mut origin: Option<String> = None;
     loop {
         let remaining = MAX_HEAD - head_bytes.min(MAX_HEAD);
         if remaining == 0 {
             return respond(
                 reader.get_mut(),
+                None,
                 "431 Request Header Fields Too Large",
                 "text/plain",
                 "request head too large",
@@ -1596,6 +1616,7 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
         if read == remaining && !line.ends_with('\n') {
             return respond(
                 reader.get_mut(),
+                None,
                 "431 Request Header Fields Too Large",
                 "text/plain",
                 "request head too large",
@@ -1604,6 +1625,9 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
         if let Some((name, value)) = line.split_once(':') {
             if name.eq_ignore_ascii_case("authorization") {
                 authorization = Some(value.trim().to_owned());
+            }
+            if name.eq_ignore_ascii_case("origin") {
+                origin = Some(value.trim().to_owned());
             }
             if name.eq_ignore_ascii_case("content-length") {
                 content_length = value
@@ -1616,6 +1640,7 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
     if content_length > MAX_BODY {
         return respond(
             reader.get_mut(),
+            None,
             "413 Payload Too Large",
             "text/plain",
             "request body too large",
@@ -1626,6 +1651,10 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
         .read_exact(&mut body)
         .map_err(|error| error.to_string())?;
     let body = String::from_utf8(body).map_err(|_| "request body is not utf-8".to_owned())?;
+
+    // Only the portal's own origins are echoed; a foreign origin gets no CORS
+    // grant, and its preflight is refused below.
+    let cors = allowed_origin(origin.as_deref()).map(str::to_owned);
 
     let protected = matches!(
         (method.as_str(), path.as_str()),
@@ -1639,6 +1668,7 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
         if !authorized {
             return respond(
                 reader.get_mut(),
+                cors.as_deref(),
                 "401 Unauthorized",
                 "text/plain",
                 "unauthorized",
@@ -1647,9 +1677,28 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
     }
 
     match (method.as_str(), path.as_str()) {
-        ("OPTIONS", _) => respond(reader.get_mut(), "204 No Content", "text/plain", ""),
+        ("OPTIONS", _) => {
+            if origin.is_some() && cors.is_none() {
+                respond(
+                    reader.get_mut(),
+                    None,
+                    "403 Forbidden",
+                    "text/plain",
+                    "origin not allowed",
+                )
+            } else {
+                respond(
+                    reader.get_mut(),
+                    cors.as_deref(),
+                    "204 No Content",
+                    "text/plain",
+                    "",
+                )
+            }
+        }
         ("GET", "/health") => respond(
             reader.get_mut(),
+            cors.as_deref(),
             "200 OK",
             "application/json",
             &format!("{{\"status\":\"ok\",\"protocol\":\"{PROTOCOL_VERSION}\"}}"),
@@ -1659,7 +1708,13 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
                 let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
                 state.node.handle_json(&body)
             };
-            respond(reader.get_mut(), "200 OK", "application/json", &response)
+            respond(
+                reader.get_mut(),
+                cors.as_deref(),
+                "200 OK",
+                "application/json",
+                &response,
+            )
         }
         ("POST", "/vault") => {
             let response = {
@@ -1669,7 +1724,13 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
                     Err(error) => vault_state(&state.engine, state.price, None, Some(error)),
                 }
             };
-            respond(reader.get_mut(), "200 OK", "application/json", &response)
+            respond(
+                reader.get_mut(),
+                cors.as_deref(),
+                "200 OK",
+                "application/json",
+                &response,
+            )
         }
         ("POST", "/amm") => {
             let response = {
@@ -1679,28 +1740,53 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
                     Err(error) => amm_state(&state.amm, None, None, Some(error)),
                 }
             };
-            respond(reader.get_mut(), "200 OK", "application/json", &response)
+            respond(
+                reader.get_mut(),
+                cors.as_deref(),
+                "200 OK",
+                "application/json",
+                &response,
+            )
         }
         ("POST", "/asset") => {
             let response = {
                 let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
                 handle_asset(&mut state, &body, false)
             };
-            respond(reader.get_mut(), "200 OK", "application/json", &response)
+            respond(
+                reader.get_mut(),
+                cors.as_deref(),
+                "200 OK",
+                "application/json",
+                &response,
+            )
         }
-        _ => respond(reader.get_mut(), "404 Not Found", "text/plain", "not found"),
+        _ => respond(
+            reader.get_mut(),
+            cors.as_deref(),
+            "404 Not Found",
+            "text/plain",
+            "not found",
+        ),
     }
 }
 
-/// Writes one response with permissive CORS, then closes.
+/// Writes one response, echoing an allowed origin (never `*`), then closes.
 fn respond(
     stream: &mut TcpStream,
+    origin: Option<&str>,
     status: &str,
     content_type: &str,
     body: &str,
 ) -> Result<(), String> {
+    let cors = match origin {
+        Some(origin) => format!(
+            "Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\nAccess-Control-Allow-Headers: content-type, authorization\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+        ),
+        None => "Vary: Origin\r\n".to_owned(),
+    };
     let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: content-type, authorization\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{cors}Connection: close\r\n\r\n",
         body.len()
     );
     stream
@@ -2199,10 +2285,9 @@ mod tests {
         ));
         assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
         assert!(response.contains("\"protocol\":\"drypt/0\""), "{response}");
-        assert!(
-            response.contains("Access-Control-Allow-Origin: *"),
-            "{response}"
-        );
+        // No Origin header (a CLI client): no CORS grant is needed or sent.
+        assert!(!response.contains("Access-Control-Allow-Origin"), "{response}");
+        assert!(response.contains("Vary: Origin"), "{response}");
     }
 
     #[test]
@@ -2232,6 +2317,46 @@ mod tests {
         assert!(health.contains("drypt/0"), "{health}");
         let missing = round_trip("GET /nope HTTP/1.1\r\nHost: drypt\r\n\r\n");
         assert!(missing.starts_with("HTTP/1.1 404 Not Found"), "{missing}");
+    }
+
+    #[test]
+    fn cors_echoes_only_the_portal_origins() {
+        for origin in [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "tauri://localhost",
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+        ] {
+            let request = format!("GET /health HTTP/1.1\r\nHost: drypt\r\nOrigin: {origin}\r\n\r\n");
+            let response = round_trip(&request);
+            assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+            assert!(
+                response.contains(&format!("Access-Control-Allow-Origin: {origin}")),
+                "{origin}: {response}"
+            );
+            assert!(response.contains("Vary: Origin"), "{response}");
+        }
+
+        // A foreign origin is never echoed...
+        let foreign = round_trip(
+            "GET /health HTTP/1.1\r\nHost: drypt\r\nOrigin: https://evil.example\r\n\r\n",
+        );
+        assert!(!foreign.contains("Access-Control-Allow-Origin"), "{foreign}");
+
+        // ...and its preflight is refused outright.
+        let preflight = round_trip(
+            "OPTIONS /rpc HTTP/1.1\r\nHost: drypt\r\nOrigin: https://evil.example\r\nAccess-Control-Request-Method: POST\r\n\r\n",
+        );
+        assert!(
+            preflight.starts_with("HTTP/1.1 403 Forbidden"),
+            "{preflight}"
+        );
+
+        // Clients without an Origin (curl, the shell's health probe) work.
+        let curl = round_trip("GET /health HTTP/1.1\r\nHost: drypt\r\n\r\n");
+        assert!(curl.starts_with("HTTP/1.1 200 OK"), "{curl}");
+        assert!(!curl.contains("Access-Control-Allow-Origin"), "{curl}");
     }
 
     #[test]

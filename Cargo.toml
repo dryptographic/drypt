@@ -51,6 +51,7 @@ drypt-node = { path = "crates/drypt-node" }
 drypt-rpc = { path = "crates/drypt-rpc" }
 drypt-stable = { path = "crates/drypt-stable" }
 
+argon2 = "0.5"
 blake3 = "1.8"
 chacha20poly1305 = "0.10"
 getrandom = { version = "0.4", features = ["sys_rng"] }
