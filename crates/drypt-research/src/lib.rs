@@ -9,6 +9,7 @@
 //! - [`merkle`]: BLAKE3 Merkle commitments.
 //! - [`fri`]: a FRI low-degree proof over those commitments.
 //! - [`range`]: a range proof plus amount conservation over committed amounts.
+//! - [`noninclusion`]: a sorted-set non-inclusion proof for unspentness (I3).
 
 #![forbid(unsafe_code)]
 
@@ -16,4 +17,5 @@ pub mod fft;
 pub mod field;
 pub mod fri;
 pub mod merkle;
+pub mod noninclusion;
 pub mod range;
