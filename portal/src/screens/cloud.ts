@@ -10,9 +10,10 @@ import {
   type BlockWindow,
   type Status,
 } from "../rpc";
-import { el, message, problem, screenHead, spinner } from "../ui";
+import { el, glossaryNote, message, nodeProblem, problem, screenHead, spinner } from "../ui";
 
 const REFRESH_MS = 5_000;
+const REFRESH_BACKOFF_MAX_MS = 30_000;
 /** How many blocks the chain card shows at once. */
 const CHAIN_WINDOW = 10;
 
@@ -45,36 +46,97 @@ export function mountCloud(root: HTMLElement): () => void {
     feedback,
   );
 
+  // The refresh is a self-scheduling timeout, not an interval: a slow or
+  // failing node backs off instead of piling requests up, and the last good
+  // read stays on screen. Nothing is repainted unless its content changed.
+  let timer: number | null = null;
+  let delay = REFRESH_MS;
+  let busy = false;
+  let disposed = false;
+  let announced = false;
+  let statusKey = "";
+  let chainKey = "";
+
+  function schedule(wait: number): void {
+    if (disposed) return;
+    timer = window.setTimeout(() => {
+      timer = null;
+      if (document.hidden) {
+        // No reads while hidden; keep the cadence so the screen is fresh the
+        // moment it is visible again.
+        schedule(delay);
+        return;
+      }
+      void load();
+    }, wait);
+  }
+
   async function load(): Promise<void> {
-    statusSlot.replaceChildren(spinner("Reading chain status…"));
+    if (busy || disposed) return;
+    busy = true;
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
+    if (!statusSlot.childElementCount) {
+      statusSlot.replaceChildren(spinner("Reading chain status…"));
+    }
     try {
       const status = await fetchStatus();
-      statusSlot.replaceChildren(statusView(status));
+      const key = `${status.height}:${status.notes}:${status.tip}:${status.notes_root}:${status.nullifier_root}`;
+      if (key !== statusKey) {
+        statusSlot.replaceChildren(statusView(status));
+        statusKey = key;
+      }
       await loadChain(status.height);
+      delay = REFRESH_MS;
     } catch (error) {
-      statusSlot.replaceChildren(problem("Node unreachable", message(error), () => void load()));
-      chainSlot.replaceChildren();
+      // A stale height is more useful than a spinner: keep the last good
+      // read and only fill an empty slot with the problem.
+      if (!statusKey) {
+        statusSlot.replaceChildren(problem("Node unreachable", nodeProblem(error), () => void load()));
+      }
+      delay = Math.min(delay * 2, REFRESH_BACKOFF_MAX_MS);
+    } finally {
+      busy = false;
     }
+    if (!announced) {
+      // The first paint is the only one worth announcing; later refreshes
+      // would re-read the whole screen every few seconds.
+      announced = true;
+      statusSlot.setAttribute("aria-live", "off");
+      chainSlot.setAttribute("aria-live", "off");
+    }
+    schedule(delay);
   }
 
   async function loadChain(tip: number): Promise<void> {
     if (tip === 0) {
-      chainSlot.replaceChildren(
-        el(
-          "article",
-          { class: "card" },
-          el("h2", {}, "Chain"),
-          el("p", { class: "empty" }, "No blocks yet: the chain is at genesis."),
-        ),
-      );
+      if (chainKey !== "genesis") {
+        chainKey = "genesis";
+        chainSlot.replaceChildren(
+          el(
+            "article",
+            { class: "card" },
+            el("h2", {}, "Chain"),
+            el("p", { class: "empty" }, "No blocks yet: the chain is at genesis."),
+          ),
+        );
+      }
       return;
     }
     const from = Math.max(1, tip - CHAIN_WINDOW + 1);
-    chainSlot.replaceChildren(spinner("Reading blocks…"));
     try {
-      chainSlot.replaceChildren(chainView(await fetchBlocks(from, CHAIN_WINDOW)));
+      const chain = await fetchBlocks(from, CHAIN_WINDOW);
+      const key = chain.blocks.map((head) => head.id).join(",");
+      if (key !== chainKey) {
+        chainKey = key;
+        chainSlot.replaceChildren(chainView(chain));
+      }
     } catch (error) {
-      chainSlot.replaceChildren(problem("Blocks unavailable", message(error), () => void load()));
+      if (!chainKey) {
+        chainSlot.replaceChildren(problem("Blocks unavailable", nodeProblem(error), () => void load()));
+      }
     }
   }
 
@@ -227,6 +289,7 @@ export function mountCloud(root: HTMLElement): () => void {
         feedback.textContent = `Accepted · block ${shortHex(id)}`;
         feedback.dataset.tone = "ok";
         block.value = "";
+        window.dispatchEvent(new Event("drypt:block"));
         void load();
       })
       .catch((error: unknown) => {
@@ -239,7 +302,14 @@ export function mountCloud(root: HTMLElement): () => void {
   });
 
   root.append(
-    screenHead("Cloud", "The node, live", "Chain state and block submission over the drypt-rpc contract."),
+    screenHead(
+      "Network",
+      "The node, live",
+      glossaryNote("Chain state and block submission over the drypt-rpc contract.", [
+        "commitment",
+        "nullifier",
+      ]),
+    ),
     el("div", { class: "card-actions" }, refresh),
     statusSlot,
     chainSlot,
@@ -249,10 +319,13 @@ export function mountCloud(root: HTMLElement): () => void {
   );
 
   void load();
-  const timer = window.setInterval(() => {
-    if (!document.hidden) void load();
-  }, REFRESH_MS);
-  return () => window.clearInterval(timer);
+  return () => {
+    disposed = true;
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
+  };
 }
 
 function plural(count: number, noun: string): string {

@@ -1,5 +1,8 @@
 /** Minimal DOM helpers shared by the screens. */
 
+import { isDesktop } from "./desktop.ts";
+import { define } from "./glossary.ts";
+
 type Child = Node | string;
 
 export function el<K extends keyof HTMLElementTagNameMap>(
@@ -16,14 +19,42 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-export function screenHead(eyebrow: string, title: string, lede: string): HTMLElement {
+export function screenHead(eyebrow: string, title: string, lede: string | HTMLElement): HTMLElement {
   return el(
     "header",
     { class: "head" },
     el("p", { class: "eyebrow" }, eyebrow),
     el("h1", {}, title),
-    el("p", { class: "lede" }, lede),
+    typeof lede === "string" ? el("p", { class: "lede" }, lede) : lede,
   );
+}
+
+let noteCount = 0;
+
+/**
+ * A screen lede that opens: the one sentence stays, and the definitions come
+ * from the glossary so the same word means the same thing on every screen.
+ */
+export function glossaryNote(summary: string, terms: string[]): HTMLElement {
+  noteCount += 1;
+  const id = `what-${noteCount}`;
+  const panel = el("div", { class: "what-panel", id, hidden: "" });
+  for (const term of terms) {
+    const definition = define(term);
+    if (definition) panel.append(el("p", {}, el("strong", {}, term), definition));
+  }
+  const toggle = el(
+    "button",
+    { class: "what-toggle", type: "button", "aria-expanded": "false", "aria-controls": id },
+    "What is this?",
+  );
+  toggle.addEventListener("click", () => {
+    const open = toggle.getAttribute("aria-expanded") === "true";
+    toggle.setAttribute("aria-expanded", String(!open));
+    toggle.textContent = open ? "What is this?" : "Close";
+    panel.hidden = open;
+  });
+  return el("div", { class: "what" }, el("p", { class: "lede" }, summary, " ", toggle), panel);
 }
 
 export function message(error: unknown): string {
@@ -37,6 +68,34 @@ export function spinner(label: string): HTMLElement {
     el("span", { class: "pulse", "aria-hidden": "true" }),
     label,
   );
+}
+
+/**
+ * The node an error dialed, when the transport tagged it. Read structurally so
+ * this helper stays free of the transport module.
+ */
+function endpointOf(error: unknown): string | null {
+  if (typeof error === "object" && error !== null && "endpoint" in error) {
+    const value = (error as { endpoint: unknown }).endpoint;
+    if (typeof value === "string" && value.length > 0) return value;
+  }
+  return null;
+}
+
+/**
+ * The one line a pane shows when the node cannot be read: what happened,
+ * which node it dialed, and the single action that can fix it. The advice
+ * differs by shell - inside the desktop app the node is the shell's own
+ * sidecar, so "run drypt serve" would send the user to the wrong place.
+ */
+export function nodeProblem(error: unknown): string {
+  const detail = message(error);
+  const endpoint = endpointOf(error);
+  const where = endpoint ? ` Dialed ${endpoint}.` : "";
+  const action = isDesktop()
+    ? " Use the node chip in the header to retry, or open its log."
+    : " Start it with `drypt serve`, then retry.";
+  return `${detail}${where}${action}`;
 }
 
 export function problem(title: string, detail: string, retry?: () => void): HTMLElement {

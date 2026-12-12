@@ -1,4 +1,5 @@
 import { defineConfig, loadEnv } from "vite";
+import pkg from "./package.json";
 
 /*
  * In development the portal is same-origin with the Rust node: Vite forwards
@@ -11,6 +12,7 @@ import { defineConfig, loadEnv } from "vite";
 export default defineConfig(({ mode }) => {
   const node = loadEnv(mode, ".", "DRYPT_").DRYPT_NODE ?? "http://127.0.0.1:8787";
   return {
+    define: { __APP_VERSION__: JSON.stringify(pkg.version) },
     server: {
       port: 5173,
       proxy: {

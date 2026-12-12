@@ -1,7 +1,7 @@
 import { formatWad, parseWad, shortHex } from "../format";
 import { amm, asset, type AmmAction, type AmmState } from "../rpc";
 import type { AmmPoolView, AmmQuote, AssetView } from "../sandbox";
-import { el, message, problem, screenHead, spinner } from "../ui";
+import { el, glossaryNote, message, nodeProblem, problem, screenHead, spinner } from "../ui";
 
 /** Canonical pair order: the smaller id first, matching the pool key. */
 function canonical(a: string, b: string): { a: string; b: string } {
@@ -416,7 +416,7 @@ export function mountTrade(root: HTMLElement): () => void {
       renderQuote();
       scheduleQuote();
     } catch (error) {
-      poolSlot.replaceChildren(problem("Pools unreachable", message(error), () => void load()));
+      poolSlot.replaceChildren(problem("Pools unreachable", nodeProblem(error), () => void load()));
     }
   }
 
@@ -424,7 +424,10 @@ export function mountTrade(root: HTMLElement): () => void {
     screenHead(
       "Trade",
       "Pools, ownerless",
-      "One constant-product pool per asset pair: 0.3% to liquidity providers, exact 256-bit math, and a slippage floor every swap must respect.",
+      glossaryNote(
+        "One constant-product pool per asset pair: 0.3% to liquidity providers, exact 256-bit math, and a slippage floor every swap must respect.",
+        ["pool", "asset"],
+      ),
     ),
     poolSlot,
     el(

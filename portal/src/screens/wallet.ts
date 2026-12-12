@@ -18,6 +18,7 @@ import {
   type SealedNote,
   type StoredNote,
 } from "../notes.ts";
+import { custodyValue, setCustodyValue } from "../custody.ts";
 import { draftBlock, fetchNote, submitBlock, type NoteView } from "../rpc";
 import { el, message, problem, screenHead, spinner } from "../ui";
 import { loadWasmWallet, type WasmWallet } from "../wasm";
@@ -49,9 +50,12 @@ export function mountWallet(root: HTMLElement): () => void {
   const list = el("ul", { class: "notes" });
   let tracked = readTracked();
   const requestTokens = new Map<string, number>();
+  /** Teardown for listeners the wallet cards register. */
+  const cleanups: Array<() => void> = [];
 
   function persist(): void {
-    localStorage.setItem(STORE_KEY, JSON.stringify(tracked));
+    const raw = JSON.stringify(tracked);
+    if (!setCustodyValue("tracked", raw)) localStorage.setItem(STORE_KEY, raw);
   }
 
   function track(commitment: string): void {
@@ -148,7 +152,7 @@ export function mountWallet(root: HTMLElement): () => void {
       form,
       result,
     ),
-    ...walletCards(track),
+    ...walletCards(track, cleanups),
     el(
       "section",
       { class: "card" },
@@ -159,7 +163,9 @@ export function mountWallet(root: HTMLElement): () => void {
   );
 
   renderTracked();
-  return () => undefined;
+  return () => {
+    for (const cleanup of cleanups) cleanup();
+  };
 }
 
 /**
@@ -170,7 +176,7 @@ export function mountWallet(root: HTMLElement): () => void {
  * game: the sender hands over JSON, the recipient imports it, and every spend
  * stores its change output back into the same store.
  */
-function walletCards(track: (commitment: string) => void): HTMLElement[] {
+function walletCards(track: (commitment: string) => void, cleanups: Array<() => void>): HTMLElement[] {
   const phrase = el("input", {
     name: "phrase",
     type: "password",
@@ -219,6 +225,22 @@ function walletCards(track: (commitment: string) => void): HTMLElement[] {
   const opened = new Map<string, NoteState>();
   /** Bumped on every unlock so an in-flight open cannot cross wallets. */
   let generation = 0;
+
+  // Locking drops the wallet and everything decrypted with it. The listener
+  // is removed with the screen, so a detached wallet cannot be re-rendered.
+  const onLock = (): void => {
+    wallet?.lock?.();
+    wallet = null;
+    own = null;
+    opened.clear();
+    generation += 1;
+    addressSlot.replaceChildren();
+    keyFeedback.textContent = "Locked.";
+    delete keyFeedback.dataset.tone;
+    render();
+  };
+  window.addEventListener("drypt:lock", onLock);
+  cleanups.push(() => window.removeEventListener("drypt:lock", onLock));
 
   function persist(): string | null {
     try {
@@ -758,7 +780,9 @@ function noteView(
 
 function readTracked(): string[] {
   try {
-    const raw: unknown = JSON.parse(localStorage.getItem(STORE_KEY) ?? "[]");
+    const raw: unknown = JSON.parse(
+      custodyValue("tracked") ?? localStorage.getItem(STORE_KEY) ?? "[]",
+    );
     if (!Array.isArray(raw)) return [];
     return raw.filter((entry): entry is string => typeof entry === "string" && COMMITMENT.test(entry));
   } catch {

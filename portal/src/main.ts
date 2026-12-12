@@ -1,13 +1,20 @@
 import "./styles.css";
-import { desktopSettings } from "./desktop";
+import { desktopSettings, isDesktop, nodeToken } from "./desktop";
 import { mountTitlebar } from "./titlebar";
-import { setEndpoint, setTransport } from "./rpc";
+import { setAuthToken, setEndpoint, setTransport } from "./rpc";
 import { loadWasmNode } from "./wasm";
 import { mountAssets } from "./screens/assets";
 import { mountCloud } from "./screens/cloud";
+import { mountHome } from "./screens/home";
 import { mountTrade } from "./screens/trade";
 import { mountVault } from "./screens/vault";
 import { mountWallet } from "./screens/wallet";
+import { mountNodeStatus } from "./node-status";
+import { dropletMark } from "./mark";
+import { mountHelp } from "./help";
+import { mountOnboarding, needsOnboarding } from "./onboarding";
+import { mountVaultGate } from "./vault-gate";
+import { createIdleLock, IDLE_MS, lockNow } from "./lock";
 import { el } from "./ui";
 
 type Screen = {
@@ -17,19 +24,60 @@ type Screen = {
 };
 
 const screens: Screen[] = [
+  { id: "home", label: "Home", mount: mountHome },
   { id: "wallet", label: "Wallet", mount: mountWallet },
   { id: "assets", label: "Assets", mount: mountAssets },
   { id: "vault", label: "Vault", mount: mountVault },
   { id: "trade", label: "Trade", mount: mountTrade },
-  { id: "cloud", label: "Cloud", mount: mountCloud },
+  { id: "cloud", label: "Network", mount: mountCloud },
 ];
 
 const app = document.querySelector<HTMLDivElement>("#app");
 if (!app) throw new Error("#app is missing from index.html");
 const root: HTMLDivElement = app;
-// Drop the static boot fallback from index.html; from here the app renders.
-root.replaceChildren();
-mountTitlebar();
+
+let booted = false;
+
+/** Last-resort surface: the webview must never sit white and silent. */
+function bootFailure(error: unknown): void {
+  const detail = error instanceof Error ? error.message : String(error);
+  root.replaceChildren(
+    el(
+      "div",
+      { class: "shell" },
+      el(
+        "header",
+        { class: "bar" },
+        el(
+          "span",
+          { class: "brand" },
+          el("span", { class: "mark", "aria-hidden": "true" }, dropletMark()),
+          "drypt",
+        ),
+      ),
+      el(
+        "main",
+        { class: "screen" },
+        el(
+          "div",
+          { class: "notice notice-error", role: "alert" },
+          el("strong", {}, "The portal did not boot"),
+          el("span", {}, detail),
+          el("span", {}, "Open devtools (⌥⌘I) for the full stack."),
+        ),
+      ),
+    ),
+  );
+}
+
+// Registered before the first DOM mutation: a synchronous failure while
+// mounting must paint the failure surface, never leave an empty document.
+window.addEventListener("error", (event) => {
+  if (!booted) bootFailure(event.error ?? event.message);
+});
+window.addEventListener("unhandledrejection", (event) => {
+  if (!booted) bootFailure(event.reason);
+});
 
 const tabs = el("nav", { class: "tabs", "aria-label": "Screens" });
 const tabLinks = new Map<string, HTMLAnchorElement>();
@@ -40,33 +88,57 @@ for (const screen of screens) {
 }
 
 const screenRoot = el("main", { id: "screen", class: "screen" });
+const nodeHost = el("div", { class: "node-host" });
+const helpHost = el("div", { class: "help-host" });
+const lockButton = el(
+  "button",
+  { class: "help-summary lock-button", type: "button", "aria-label": "Lock the vault", title: "Lock" },
+  "lock",
+);
+lockButton.addEventListener("click", lockNow);
 
-app.append(
+const shell = el(
+  "div",
+  { class: "shell" },
   el(
-    "div",
-    { class: "shell" },
+    "header",
+    { class: "bar" },
     el(
-      "header",
-      { class: "bar" },
-      el(
-        "a",
-        { class: "brand", href: "#/cloud" },
-        el("span", { class: "mark", "aria-hidden": "true" }),
-        "drypt",
-      ),
-      tabs,
-      el("span", { class: "badge" }, "drypt/0"),
+      "a",
+      { class: "brand", href: "#/home" },
+      el("span", { class: "mark", "aria-hidden": "true" }, dropletMark()),
+      "drypt",
     ),
-    screenRoot,
-    el("footer", { class: "foot" }, "post-quantum monetary substrate · local node"),
+    tabs,
+    nodeHost,
+    helpHost,
+    lockButton,
+    el("span", { class: "badge" }, "drypt/0"),
+  ),
+  screenRoot,
+  el(
+    "footer",
+    { class: "foot" },
+    `post-quantum monetary substrate · local node · v${__APP_VERSION__} · unaudited devnet`,
   ),
 );
+
+// The static fallback from index.html stays until the shell is ready, so a
+// failure in between leaves a readable surface instead of a blank document.
+try {
+  root.replaceChildren();
+  mountTitlebar();
+  app.append(shell);
+  mountHelp(helpHost, { onReplay: showTour });
+} catch (error) {
+  bootFailure(error);
+}
 
 let cleanup: (() => void) | null = null;
 
 function active(): string {
   const id = location.hash.replace(/^#\/?/, "");
-  return screens.some((screen) => screen.id === id) ? id : "cloud";
+  return screens.some((screen) => screen.id === id) ? id : "home";
 }
 
 function render(): void {
@@ -95,38 +167,34 @@ function render(): void {
   }
 }
 
-/** Last-resort surface: the webview must never sit white and silent. */
-function bootFailure(error: unknown): void {
-  const detail = error instanceof Error ? error.message : String(error);
-  root.replaceChildren(
-    el(
-      "div",
-      { class: "shell" },
-      el(
-        "header",
-        { class: "bar" },
-        el("span", { class: "brand" }, el("span", { class: "mark", "aria-hidden": "true" }), "drypt"),
-      ),
-      el(
-        "main",
-        { class: "screen" },
-        el(
-          "div",
-          { class: "notice notice-error", role: "alert" },
-          el("strong", {}, "The portal did not boot"),
-          el("span", {}, detail),
-          el("span", {}, "Open devtools (⌥⌘I) for the full stack."),
-        ),
-      ),
-    ),
-  );
-}
-
-let booted = false;
-
 window.addEventListener("hashchange", () => {
   if (booted) render();
 });
+
+/** Opens the first-run tour over the shell; Help replays it on demand. */
+function showTour(): void {
+  const overlay = mountOnboarding({
+    onClose: (destination) => {
+      overlay.remove();
+      if (destination) location.hash = `#/${destination}`;
+    },
+  });
+  document.body.append(overlay);
+}
+
+/** Locks the vault after five idle minutes, and whenever the window hides. */
+function armAutoLock(): void {
+  const idle = createIdleLock(IDLE_MS, lockNow);
+  for (const type of ["pointerdown", "keydown", "wheel", "touchstart"] as const) {
+    window.addEventListener(type, idle.touch, { passive: true });
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && isDesktop()) {
+      idle.stop();
+      lockNow();
+    }
+  });
+}
 
 /**
  * In the desktop shell the stored node endpoint replaces the build default.
@@ -134,6 +202,14 @@ window.addEventListener("hashchange", () => {
  * wasm bundle is missing the portal falls back to HTTP rather than failing.
  */
 async function boot(): Promise<void> {
+  // The desktop sidecar is spawned with a per-launch bearer token; send it
+  // before the first request, or every node call would be a 401.
+  try {
+    const token = await nodeToken();
+    if (token) setAuthToken(token);
+  } catch (error) {
+    console.error("drypt: node token", error);
+  }
   try {
     const settings = await desktopSettings();
     if (settings) setEndpoint(settings.node_endpoint);
@@ -147,16 +223,14 @@ async function boot(): Promise<void> {
   } catch (error) {
     console.error("drypt: boot", error);
   }
+  // Nothing renders before the vault unlocks: every screen reads custody.
+  await mountVaultGate();
+  mountNodeStatus(nodeHost);
   booted = true;
   render();
+  if (needsOnboarding()) showTour();
+  armAutoLock();
   window.dispatchEvent(new Event("drypt:booted"));
 }
-
-window.addEventListener("error", (event) => {
-  if (!booted) bootFailure(event.error ?? event.message);
-});
-window.addEventListener("unhandledrejection", (event) => {
-  if (!booted) bootFailure(event.reason);
-});
 
 void boot().catch(bootFailure);

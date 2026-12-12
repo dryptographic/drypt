@@ -8,9 +8,10 @@ import {
   type AssetState,
   type MintedNote,
 } from "../rpc";
+import { custodyValue, setCustodyValue } from "../custody.ts";
 import { addNote, loadNotes, saveNotes } from "../notes.ts";
 import { addressOf, openedNote, randomCounter, randomHex, sealedOutput } from "../sealing.ts";
-import { el, message, problem, screenHead, spinner } from "../ui";
+import { el, glossaryNote, message, nodeProblem, problem, screenHead, spinner } from "../ui";
 import { issuerCommitment, loadWasmWallet, signMint, type WasmWallet } from "../wasm";
 
 const STORE_KEY = "drypt.minted";
@@ -22,7 +23,9 @@ type IssuerStore = Record<string, string>;
 
 function readIssuers(): IssuerStore {
   try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(ISSUER_KEY) ?? "{}");
+    const parsed: unknown = JSON.parse(
+      custodyValue("issuers") ?? localStorage.getItem(ISSUER_KEY) ?? "{}",
+    );
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
     const out: IssuerStore = {};
     for (const [issuer, seed] of Object.entries(parsed)) {
@@ -37,7 +40,8 @@ function readIssuers(): IssuerStore {
 }
 
 function saveIssuer(issuer: string, seed: string): void {
-  localStorage.setItem(ISSUER_KEY, JSON.stringify({ ...readIssuers(), [issuer]: seed }));
+  const raw = JSON.stringify({ ...readIssuers(), [issuer]: seed });
+  if (!setCustodyValue("issuers", raw)) localStorage.setItem(ISSUER_KEY, raw);
 }
 
 /** A fresh 32-byte signing seed, generated in the page. */
@@ -109,7 +113,8 @@ export function mountAssets(root: HTMLElement): () => void {
   let tracked = readTracked();
 
   function persist(): void {
-    localStorage.setItem(STORE_KEY, JSON.stringify(tracked));
+    const raw = JSON.stringify(tracked);
+    if (!setCustodyValue("minted", raw)) localStorage.setItem(STORE_KEY, raw);
   }
 
   function track(note: MintedNote, symbol: string): void {
@@ -432,7 +437,7 @@ export function mountAssets(root: HTMLElement): () => void {
     try {
       applyRegistry(await fetchAssets());
     } catch (error) {
-      registrySlot.replaceChildren(problem("Registry unreachable", message(error), () => void load()));
+      registrySlot.replaceChildren(problem("Registry unreachable", nodeProblem(error), () => void load()));
     }
   }
 
@@ -440,7 +445,10 @@ export function mountAssets(root: HTMLElement): () => void {
     screenHead(
       "Assets",
       "The minted ecosystem",
-      "Every asset is an id anyone can recompute. Notes carry that id sealed, so ownership stays private.",
+      glossaryNote(
+        "Every asset is an id anyone can recompute. Notes carry that id sealed, so ownership stays private.",
+        ["asset", "issuer", "note"],
+      ),
     ),
     registrySlot,
     el(
@@ -570,7 +578,9 @@ function openMinted(wallet: WasmWallet, note: MintedNote): { amount: string; com
 /** Local metadata only: a malformed entry is dropped, never half-read. */
 function readTracked(): TrackedMint[] {
   try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(STORE_KEY) ?? "[]");
+    const parsed: unknown = JSON.parse(
+      custodyValue("minted") ?? localStorage.getItem(STORE_KEY) ?? "[]",
+    );
     if (!Array.isArray(parsed)) return [];
     return parsed.flatMap((entry) => {
       if (typeof entry !== "object" || entry === null) return [];

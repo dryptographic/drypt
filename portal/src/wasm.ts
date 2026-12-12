@@ -16,6 +16,15 @@ export type WasmWallet = {
   address: () => string;
   open_note: (request: string) => string;
   seal_note: (request: string) => string;
+  /** Present once the bundle is rebuilt: drops the keys. */
+  lock?: () => void;
+};
+
+/** The vault primitives: Argon2id key derivation and ChaCha20-Poly1305. */
+export type VaultGlue = {
+  vault_key: (passphrase: string, salt: string, m: number, t: number, p: number) => string;
+  vault_seal: (key: string, nonce: string, plaintext: string) => string;
+  vault_open: (key: string, nonce: string, ciphertext: string) => string;
 };
 
 export type IssuerCommitment = { issuer: string; verifying_key: string };
@@ -38,6 +47,9 @@ type WasmGlue = {
   WasmWallet: new (phrase: string) => WasmWallet;
   issuer_commitment: (seed: string) => string;
   sign_mint: (request: string) => string;
+  vault_key?: VaultGlue["vault_key"];
+  vault_seal?: VaultGlue["vault_seal"];
+  vault_open?: VaultGlue["vault_open"];
 };
 
 let glue: WasmGlue | null = null;
@@ -151,6 +163,20 @@ export async function signMint(
     mint: text(answer.mint, "mint.mint"),
     asset: text(answer.asset, "mint.asset"),
     issuer_key: text(answer.issuer_key, "mint.issuer_key"),
+  };
+}
+
+/**
+ * The vault primitives, or null when the bundle predates them (rebuild with
+ * `pnpm wasm`). The vault needs all three or none.
+ */
+export async function loadVaultGlue(url = "/wasm/drypt_wasm.js"): Promise<VaultGlue | null> {
+  const loaded = await loadGlue(url);
+  if (!loaded?.vault_key || !loaded.vault_seal || !loaded.vault_open) return null;
+  return {
+    vault_key: loaded.vault_key,
+    vault_seal: loaded.vault_seal,
+    vault_open: loaded.vault_open,
   };
 }
 

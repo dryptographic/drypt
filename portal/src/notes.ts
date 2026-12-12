@@ -3,7 +3,8 @@
  *
  * The ledger only ever sees a commitment, so the sealed note *is* the funds -
  * lose the ciphertext and the money is unrecoverable. Notes are small JSON
- * objects, so they live in localStorage until the user spends them.
+ * objects, so they live in browser custody (encrypted once the vault is
+ * unlocked) until the user spends them.
  *
  * Nothing here can spend a note: opening one needs the wallet's keys, which
  * never leave `WasmWallet`. This module only parses, stores and lists
@@ -11,6 +12,7 @@
  * lost note.
  */
 
+import { custodyValue, setCustodyValue } from "./custody.ts";
 import { count, exact, malformed, object, text } from "./json.ts";
 
 /** A note as it travels between wallets: two KEM ciphertexts and a payload. */
@@ -73,7 +75,7 @@ export function parseSealedNote(raw: string): SealedNote {
 export function loadNotes(storage: NoteStorage = localStorage): StoredNote[] {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(storage.getItem(STORE_KEY) ?? "[]");
+    parsed = JSON.parse(custodyValue("notes") ?? storage.getItem(STORE_KEY) ?? "[]");
   } catch {
     return [];
   }
@@ -95,7 +97,8 @@ export function loadNotes(storage: NoteStorage = localStorage): StoredNote[] {
 
 /** Persists the whole list. Throws (e.g. quota) so the screen can say so. */
 export function saveNotes(notes: StoredNote[], storage: NoteStorage = localStorage): void {
-  storage.setItem(STORE_KEY, JSON.stringify(notes));
+  const raw = JSON.stringify(notes);
+  if (!setCustodyValue("notes", raw)) storage.setItem(STORE_KEY, raw);
 }
 
 /**

@@ -57,6 +57,77 @@ export async function setNodeEndpoint(endpoint: string): Promise<DesktopSettings
   return outcome.ok ? outcome.value : null;
 }
 
+export type NodeStatus = {
+  endpoint: string;
+  running: boolean;
+  starting: boolean;
+  error: string | null;
+};
+
+/** The shell's node lifecycle, or `null` outside the desktop app. */
+export async function nodeStatus(): Promise<NodeStatus | null> {
+  const outcome = await invokeCommand<NodeStatus>("node_status");
+  return outcome.ok ? outcome.value : null;
+}
+
+/**
+ * The bearer token this launch gave the sidecar, or null when the node was
+ * already running (or is remote).
+ */
+export async function nodeToken(): Promise<string | null> {
+  const outcome = await invokeCommand<string | null>("node_token");
+  return outcome.ok ? outcome.value : null;
+}
+
+/** The sidecar's recent output, newest last (desktop only). */
+export async function nodeLog(lines = 40): Promise<string[]> {
+  const outcome = await invokeCommand<string[]>("node_log", { lines });
+  return outcome.ok ? outcome.value : [];
+}
+
+/** Re-attempts sidecar startup; returns whether the request was accepted. */
+export async function nodeStart(): Promise<boolean> {
+  return (await invokeCommand<null>("node_start")).ok;
+}
+
+export type VaultStatus = { initialized: boolean; unlocked: boolean };
+
+/** The desktop vault's state, or `null` outside the desktop app. */
+export async function vaultStatus(): Promise<VaultStatus | null> {
+  const outcome = await invokeCommand<VaultStatus>("vault_status");
+  return outcome.ok ? outcome.value : null;
+}
+
+/** Creates the master key on first run and unlocks it. */
+export async function vaultInit(): Promise<VaultStatus | null> {
+  const outcome = await invokeCommand<VaultStatus>("vault_init");
+  return outcome.ok ? outcome.value : null;
+}
+
+/** Reads the keychain master key into this session. */
+export async function vaultUnlock(): Promise<VaultStatus | null> {
+  const outcome = await invokeCommand<VaultStatus>("vault_unlock");
+  return outcome.ok ? outcome.value : null;
+}
+
+/** Drops the session key; the keychain copy stays. */
+export async function vaultLock(): Promise<VaultStatus | null> {
+  const outcome = await invokeCommand<VaultStatus>("vault_lock");
+  return outcome.ok ? outcome.value : null;
+}
+
+/** Seals a document with the master key (desktop only); null on failure. */
+export async function vaultSeal(plaintext: string): Promise<string | null> {
+  const outcome = await invokeCommand<string>("vault_seal", { plaintext });
+  return outcome.ok ? outcome.value : null;
+}
+
+/** Opens a document sealed by `vaultSeal`; null when the key does not fit. */
+export async function vaultOpen(sealed: string): Promise<string | null> {
+  const outcome = await invokeCommand<string>("vault_open", { sealed });
+  return outcome.ok ? outcome.value : null;
+}
+
 /** A secret from the OS keychain, or `null` when absent (or on the web). */
 export async function getSecret(name: string): Promise<string | null> {
   const outcome = await invokeCommand<string | null>("secret_get", { name });

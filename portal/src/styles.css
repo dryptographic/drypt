@@ -92,11 +92,12 @@ body::before {
   text-decoration: none;
 }
 
+/* The droplet SVG carries the shape; this is only its size and color. */
 .mark {
+  display: inline-flex;
   width: 22px;
   height: 22px;
-  border-radius: 0;
-  background: var(--aqua);
+  color: var(--aqua);
 }
 
 .tabs {
@@ -198,6 +199,50 @@ h1 {
   font-size: 1rem;
   line-height: 1.5;
   max-width: 56ch;
+}
+
+/* An expandable lede: one sentence, then the glossary behind a toggle. */
+.what {
+  display: grid;
+  gap: 10px;
+}
+
+.what-toggle {
+  appearance: none;
+  border: 0;
+  border-bottom: 1px dotted rgba(159, 216, 210, 0.4);
+  background: none;
+  padding: 0 0 1px;
+  color: var(--aqua);
+  font: inherit;
+  font-size: 0.82rem;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.what-toggle:hover {
+  color: var(--aqua-bright);
+  border-bottom-style: solid;
+}
+
+.what-panel {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-left: 1px solid var(--hairline);
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.55;
+}
+
+.what-panel p {
+  margin: 0;
+}
+
+.what-panel strong {
+  margin-right: 6px;
+  color: var(--text);
+  font-weight: 650;
 }
 
 .card {
@@ -337,9 +382,11 @@ h1 {
 
 .button {
   appearance: none;
+  display: inline-block;
   border: 1px solid transparent;
   border-radius: 0;
   padding: 10px 18px;
+  text-decoration: none;
   font: inherit;
   font-weight: 600;
   letter-spacing: 0.01em;
@@ -732,7 +779,7 @@ a:focus-visible {
   font-family: var(--font-mono);
   font-size: 0.7rem;
   letter-spacing: 0.1em;
-  text-transform: uppercase;
+  text-transform: lowercase;
   color: var(--muted);
   user-select: none;
   -webkit-user-select: none;
@@ -923,4 +970,586 @@ a:focus-visible {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Header node chip: the one place the node's state is always visible. */
+.node-status {
+  position: relative;
+}
+
+.node-status summary {
+  display: inline-flex;
+  list-style: none;
+  cursor: pointer;
+}
+
+.node-status summary::-webkit-details-marker {
+  display: none;
+}
+
+.node-chip::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+}
+
+.node-chip[data-phase="connecting"]::before {
+  animation: pulse 1.6s ease-out infinite;
+}
+
+.node-panel {
+  position: absolute;
+  top: calc(100% + 12px);
+  right: 0;
+  z-index: 30;
+  width: min(420px, 86vw);
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--hairline);
+  background: rgba(4, 20, 26, 0.97);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+}
+
+.node-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+}
+
+.node-label {
+  margin: 0;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.node-endpoint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+}
+
+.node-protocol {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.node-error {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 143, 122, 0.35);
+  background: rgba(255, 143, 122, 0.07);
+  color: var(--danger);
+  font-size: 0.82rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.node-log-wrap {
+  display: grid;
+  gap: 6px;
+}
+
+.node-log {
+  margin: 0;
+  max-height: 180px;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  background: rgba(0, 0, 0, 0.35);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  line-height: 1.5;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Help menu: one quiet glyph in the header, the glossary one level down. */
+.help-host {
+  display: inline-flex;
+}
+
+.help-menu {
+  position: relative;
+}
+
+.help-summary {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--hairline);
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+  list-style: none;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+
+.help-summary::-webkit-details-marker {
+  display: none;
+}
+
+.help-summary:hover {
+  color: var(--text);
+  border-color: rgba(159, 216, 210, 0.4);
+  background: rgba(159, 216, 210, 0.06);
+}
+
+.help-panel {
+  position: absolute;
+  top: calc(100% + 12px);
+  right: 0;
+  z-index: 30;
+  width: 220px;
+  display: grid;
+  padding: 6px;
+  border: 1px solid var(--hairline);
+  background: rgba(4, 20, 26, 0.97);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+}
+
+.help-entry {
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: 10px 12px;
+  text-align: left;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+
+.help-entry:hover {
+  background: rgba(159, 216, 210, 0.08);
+}
+
+/* First-run tour and glossary: full-screen modals over the shell. */
+.onboarding,
+.glossary {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: clamp(16px, 4vw, 40px);
+  background: rgba(2, 10, 14, 0.82);
+  backdrop-filter: blur(10px);
+}
+
+.onboarding:focus,
+.glossary:focus {
+  outline: none;
+}
+
+.onboarding-panel,
+.glossary-panel {
+  width: min(760px, 100%);
+  max-height: min(86dvh, 760px);
+  overflow: auto;
+  display: grid;
+  gap: clamp(18px, 3vw, 28px);
+  padding: clamp(20px, 4vw, 36px);
+  border: 1px solid var(--hairline);
+  background: linear-gradient(160deg, rgba(10, 36, 44, 0.96), rgba(3, 18, 26, 0.98));
+  box-shadow: 0 40px 120px rgba(0, 0, 0, 0.6);
+}
+
+.onboarding-head,
+.onboarding-foot,
+.glossary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.onboarding-skip {
+  appearance: none;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.onboarding-skip:hover {
+  color: var(--text);
+}
+
+.onboarding-body {
+  display: grid;
+  grid-template-columns: minmax(0, 140px) minmax(0, 1fr);
+  gap: clamp(18px, 4vw, 36px);
+  align-items: start;
+}
+
+.onboarding-art {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border: 1px solid var(--hairline);
+  color: var(--aqua);
+  background: radial-gradient(circle at 50% 40%, rgba(95, 227, 207, 0.12), transparent 70%);
+}
+
+.onboarding-copy {
+  display: grid;
+  gap: 14px;
+}
+
+.onboarding-copy h1 {
+  font-size: clamp(1.6rem, 3.6vw, 2.4rem);
+}
+
+.onboarding-copy h1:focus-visible {
+  outline: none;
+}
+
+.onboarding-points {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+
+.onboarding-points li {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.onboarding-points li::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  margin-top: 0.55em;
+  background: var(--aqua);
+}
+
+.onboarding-dots {
+  display: flex;
+  gap: 6px;
+}
+
+.dot {
+  width: 18px;
+  height: 2px;
+  background: rgba(159, 216, 210, 0.25);
+  transition: background 160ms ease;
+}
+
+.dot-active {
+  background: var(--aqua);
+}
+
+.onboarding-paths {
+  display: grid;
+  gap: 8px;
+}
+
+.onboarding-path {
+  display: grid;
+  gap: 2px;
+  padding: 12px 14px;
+  text-align: left;
+  border: 1px solid var(--hairline);
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.onboarding-path:hover,
+.onboarding-path:focus-visible {
+  border-color: rgba(159, 216, 210, 0.45);
+  background: rgba(159, 216, 210, 0.06);
+}
+
+.onboarding-path span {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.glossary-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 1.6rem;
+}
+
+.glossary-list {
+  margin: 0;
+  display: grid;
+}
+
+.glossary-list dt {
+  padding-top: 14px;
+  border-top: 1px solid var(--hairline);
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--aqua);
+}
+
+.glossary-list dt:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.glossary-list dd {
+  margin: 6px 0 10px;
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.55;
+}
+
+@media (max-width: 640px) {
+  .onboarding-body {
+    grid-template-columns: 1fr;
+  }
+  .onboarding-art {
+    max-width: 110px;
+  }
+}
+
+/* The vault gate: the app does not render until custody is unlocked. */
+.gate {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: clamp(16px, 4vw, 40px);
+  background:
+    radial-gradient(900px 600px at 50% 0%, rgba(28, 143, 148, 0.28), transparent 60%),
+    rgba(2, 10, 14, 0.94);
+  backdrop-filter: blur(12px);
+}
+
+.gate-panel {
+  width: min(440px, 100%);
+  display: grid;
+  justify-items: start;
+  gap: 16px;
+  padding: clamp(22px, 4vw, 34px);
+  border: 1px solid var(--hairline);
+  background: linear-gradient(160deg, rgba(10, 36, 44, 0.96), rgba(3, 18, 26, 0.98));
+  box-shadow: 0 40px 120px rgba(0, 0, 0, 0.6);
+}
+
+.gate-panel h1 {
+  font-size: clamp(1.7rem, 4vw, 2.4rem);
+}
+
+.gate-panel h1:focus-visible {
+  outline: none;
+}
+
+.gate-art {
+  color: var(--aqua);
+}
+
+.gate-form {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+}
+
+.gate-form .button {
+  justify-self: start;
+}
+
+.lock-button {
+  width: auto;
+  padding: 0 10px;
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* The droplet: a calm caustic mark that opens into the network. */
+.home-hero {
+  display: grid;
+  place-items: center;
+  padding: clamp(18px, 4vw, 30px);
+  overflow: hidden;
+}
+
+.home-node {
+  display: grid;
+  gap: 20px;
+}
+
+.home-action {
+  display: block;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--hairline);
+  text-decoration: none;
+  transition: border-color 140ms ease;
+}
+
+.home-action:last-child {
+  border-bottom: 0;
+}
+
+.home-action h2 {
+  margin: 2px 0 4px;
+}
+
+.home-action .card-note {
+  margin: 0;
+}
+
+.home-action:hover {
+  border-color: rgba(159, 216, 210, 0.4);
+}
+
+.home-action:hover h2 {
+  color: var(--aqua);
+}
+
+.droplet {
+  display: grid;
+  gap: 18px;
+  width: 100%;
+}
+
+.droplet-mark {
+  appearance: none;
+  justify-self: center;
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+  padding: 18px;
+  border: 0;
+  background: none;
+  color: var(--aqua);
+  cursor: pointer;
+}
+
+.droplet-caustic {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 128px;
+  height: 128px;
+  isolation: isolate;
+}
+
+.droplet-caustic::before {
+  content: "";
+  position: absolute;
+  inset: -18%;
+  z-index: -1;
+  border-radius: 50%;
+  background:
+    conic-gradient(from 210deg, transparent 0deg, rgba(95, 227, 207, 0.22) 60deg, transparent 140deg),
+    radial-gradient(circle at 42% 38%, rgba(127, 212, 255, 0.3), transparent 62%);
+  filter: blur(12px);
+  animation: caustic 14s ease-in-out infinite alternate;
+}
+
+@keyframes caustic {
+  from {
+    transform: rotate(-8deg) scale(0.94);
+    opacity: 0.75;
+  }
+  to {
+    transform: rotate(10deg) scale(1.06);
+    opacity: 1;
+  }
+}
+
+.droplet-hint {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  transition: color 140ms ease;
+}
+
+.droplet-mark:hover .droplet-hint {
+  color: var(--text);
+}
+
+.droplet-stage {
+  display: grid;
+  gap: 12px;
+  padding-top: 6px;
+  border-top: 1px solid var(--hairline);
+  animation: rise 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.droplet-canvas {
+  display: block;
+  width: 100%;
+}
+
+.droplet-still {
+  display: grid;
+  place-items: center;
+}
+
+.droplet-svg {
+  width: 100%;
+  max-width: 420px;
+}
+
+.droplet-summary {
+  margin: 0;
+  max-width: 62ch;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.55;
+}
+
+.droplet-static {
+  justify-items: center;
+}
+
+.droplet-static .droplet-caustic {
+  width: 110px;
+  height: 110px;
+}
+
+/* The trust surface: what is true about this build, said plainly. */
+.trust {
+  border-color: rgba(242, 200, 121, 0.3);
+  background: rgba(242, 200, 121, 0.04);
+}
+
+.trust h2 {
+  margin: 0 0 6px;
+  font-size: 1.02rem;
+  font-weight: 650;
+}
+
+.trust .card-note {
+  margin-bottom: 4px;
 }

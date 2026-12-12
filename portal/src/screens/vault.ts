@@ -1,6 +1,6 @@
 import { formatPercent, formatWad, parseWad } from "../format";
 import { vault, type VaultAction, type VaultState } from "../rpc";
-import { el, message, problem, screenHead, spinner } from "../ui";
+import { el, glossaryNote, message, nodeProblem, problem, screenHead, spinner } from "../ui";
 
 /** drypt-stable defaults (Params::default), as percentages. */
 const MIN_RATIO = 150;
@@ -133,7 +133,7 @@ export function mountVault(root: HTMLElement): () => void {
     try {
       stateSlot.replaceChildren(stateView(await vault({ action: "status" })));
     } catch (error) {
-      stateSlot.replaceChildren(problem("Engine unreachable", message(error), () => void load()));
+      stateSlot.replaceChildren(problem("Engine unreachable", nodeProblem(error), () => void load()));
     }
   }
 
@@ -141,7 +141,10 @@ export function mountVault(root: HTMLElement): () => void {
     screenHead(
       "Vault",
       "The stable unit",
-      "DRIP is minted against collateral, liquidated below 120%, redeemable at the peg.",
+      glossaryNote(
+        "DRIP is minted against collateral, liquidated below 120%, redeemable at the peg.",
+        ["stable unit", "vault"],
+      ),
     ),
     stateSlot,
     el(

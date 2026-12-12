@@ -1,0 +1,179 @@
+/**
+ * The header's node chip: one glance at whether the node answers, and a
+ * popover with the endpoint it dialed, the last error, Retry, and - in the
+ * desktop shell - the sidecar's log tail.
+ *
+ * Like the Cloud screen it refreshes on a self-scheduling timeout and only
+ * touches the DOM when a value actually changed, so a dead node does not
+ * flicker the header every few seconds.
+ */
+
+import { isDesktop, nodeLog, nodeStart, nodeStatus } from "./desktop";
+import { fetchHealth, fetchStatus, NodeError, nodeEndpoint } from "./rpc";
+import { el, message } from "./ui";
+
+const POLL_MS = 10_000;
+const OFFLINE_POLL_MS = 5_000;
+const LOG_LINES = 60;
+
+type Phase = "connecting" | "online" | "offline";
+
+type View = {
+  phase: Phase;
+  height: number | null;
+  endpoint: string;
+  protocol: string;
+  error: string | null;
+};
+
+export function mountNodeStatus(host: HTMLElement): () => void {
+  const chip = el("span", { class: "chip idle node-chip" }, "connecting");
+  const endpointLine = el("code", { class: "node-endpoint" }, "…");
+  const protocolLine = el("span", { class: "node-protocol" });
+  const errorLine = el("p", { class: "node-error" });
+  errorLine.hidden = true;
+  const retry = el("button", { class: "button ghost", type: "button" }, "Retry");
+  const logBlock = el("pre", { class: "node-log", "aria-label": "Node log" });
+  const logWrap = el(
+    "div",
+    { class: "node-log-wrap" },
+    el("p", { class: "node-label" }, "Node log"),
+    logBlock,
+  );
+  logWrap.hidden = true;
+
+  const panel = el(
+    "div",
+    { class: "node-panel" },
+    el(
+      "div",
+      { class: "node-row" },
+      el("span", { class: "node-label" }, "Endpoint"),
+      endpointLine,
+    ),
+    el("div", { class: "node-row" }, el("span", { class: "node-label" }, "Protocol"), protocolLine),
+    errorLine,
+    el("div", { class: "actions" }, retry),
+    logWrap,
+  );
+
+  const details = el(
+    "details",
+    { class: "node-status" },
+    el("summary", { "aria-label": "Node status" }, chip),
+    panel,
+  );
+  host.append(details);
+
+  let view: View = { phase: "connecting", height: null, endpoint: "", protocol: "", error: null };
+  let timer: number | null = null;
+  let busy = false;
+  let disposed = false;
+
+  function schedule(wait: number): void {
+    if (disposed) return;
+    timer = window.setTimeout(() => {
+      timer = null;
+      if (document.hidden) {
+        schedule(wait);
+        return;
+      }
+      void refresh();
+    }, wait);
+  }
+
+  function paint(next: View): void {
+    view = next;
+    const label =
+      next.phase === "online"
+        ? next.height === null
+          ? "online"
+          : `online · height ${next.height}`
+        : next.phase;
+    if (chip.textContent !== label) chip.textContent = label;
+    if (chip.dataset.phase !== next.phase) {
+      chip.dataset.phase = next.phase;
+      chip.className = `chip node-chip ${
+        next.phase === "online" ? "ok" : next.phase === "offline" ? "danger" : "idle"
+      }`;
+    }
+    const endpoint = next.endpoint || "the dev proxy";
+    if (endpointLine.textContent !== endpoint) endpointLine.textContent = endpoint;
+    const protocol = next.protocol || "not advertised";
+    if (protocolLine.textContent !== protocol) protocolLine.textContent = protocol;
+    const error = next.error ?? "";
+    if (errorLine.textContent !== error) errorLine.textContent = error;
+    errorLine.hidden = error.length === 0;
+    if (details.open) void refreshLog();
+  }
+
+  async function refresh(): Promise<void> {
+    if (busy || disposed) return;
+    busy = true;
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
+    const shell = isDesktop() ? await nodeStatus() : null;
+    try {
+      const health = await fetchHealth();
+      let height: number | null = null;
+      try {
+        height = (await fetchStatus()).height;
+      } catch {
+        // /health answered; a missing height is a degraded read, not offline.
+      }
+      paint({
+        phase: "online",
+        height,
+        endpoint: shell?.endpoint ?? nodeEndpoint(),
+        protocol: health.protocol,
+        error: null,
+      });
+    } catch (error) {
+      paint({
+        phase: shell?.starting ? "connecting" : "offline",
+        height: null,
+        endpoint: shell?.endpoint ?? (error instanceof NodeError ? error.endpoint : nodeEndpoint()),
+        protocol: "",
+        error: shell?.error ?? message(error),
+      });
+    } finally {
+      busy = false;
+    }
+    schedule(view.phase === "online" ? POLL_MS : OFFLINE_POLL_MS);
+  }
+
+  async function refreshLog(): Promise<void> {
+    if (!isDesktop()) return;
+    logWrap.hidden = false;
+    const lines = await nodeLog(LOG_LINES);
+    const text = lines.length > 0 ? lines.join("\n") : "The node has not written anything yet.";
+    if (logBlock.textContent !== text) {
+      logBlock.textContent = text;
+      logBlock.scrollTop = logBlock.scrollHeight;
+    }
+  }
+
+  retry.addEventListener("click", () => {
+    retry.disabled = true;
+    void (async () => {
+      if (isDesktop()) await nodeStart();
+      await refresh();
+      retry.disabled = false;
+    })();
+  });
+
+  details.addEventListener("toggle", () => {
+    if (details.open) void refreshLog();
+  });
+
+  void refresh();
+  return () => {
+    disposed = true;
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
+  };
+}

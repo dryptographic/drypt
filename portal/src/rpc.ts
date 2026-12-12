@@ -77,6 +77,11 @@ export function setEndpoint(base: string): void {
   endpoint = base.replace(/\/+$/, "");
 }
 
+/** The node base URL in use; empty when requests go through the Vite proxy. */
+export function nodeEndpoint(): string {
+  return endpoint;
+}
+
 /**
  * Sets the token sent as `Authorization: Bearer` on every POST. The web build
  * reads `VITE_DRYPT_TOKEN`; the desktop shell can call this with a secret it
@@ -86,10 +91,27 @@ export function setAuthToken(token: string): void {
   authToken = token.trim();
 }
 
+function authHeaders(): Record<string, string> {
+  return authToken ? { authorization: `Bearer ${authToken}` } : {};
+}
+
 function headers(): Record<string, string> {
-  const values: Record<string, string> = { "content-type": "application/json" };
-  if (authToken) values.authorization = `Bearer ${authToken}`;
-  return values;
+  return { "content-type": "application/json", ...authHeaders() };
+}
+
+/**
+ * A transport failure that knows which node it dialed, so every screen can
+ * name the endpoint instead of guessing. In dev, where requests go through
+ * the Vite proxy, `endpoint` says so instead of being blank.
+ */
+export class NodeError extends Error {
+  readonly endpoint: string;
+
+  constructor(endpoint: string, detail: string) {
+    super(detail);
+    this.name = "NodeError";
+    this.endpoint = endpoint || "the dev proxy";
+  }
 }
 
 async function post(path: string, body: unknown): Promise<unknown> {
@@ -111,18 +133,48 @@ async function post(path: string, body: unknown): Promise<unknown> {
       body: JSON.stringify(body),
     });
   } catch {
-    throw new Error("Node unreachable — start it with `drypt serve`.");
+    throw new NodeError(endpoint, "Node unreachable.");
   }
-  if (!response.ok) throw new Error(`Node answered ${response.status}.`);
+  if (!response.ok) throw new NodeError(endpoint, `Node answered ${response.status}.`);
   try {
     return (await response.json()) as unknown;
   } catch {
-    throw new Error("Node sent a malformed response.");
+    throw new NodeError(endpoint, "Node sent a malformed response.");
   }
 }
 
 function failed(envelope: { error: RpcError }): Error {
   return new Error(envelope.error.message);
+}
+
+/** Liveness (`GET /health`), plus the wire protocol the node speaks. */
+export async function fetchHealth(): Promise<{ status: string; protocol: string }> {
+  let response: Response;
+  try {
+    response = await fetch(`${endpoint}/health`, { headers: authHeaders() });
+  } catch {
+    throw new NodeError(endpoint, "Node unreachable.");
+  }
+  if (!response.ok) {
+    throw new NodeError(endpoint, `Node answered ${response.status} for /health.`);
+  }
+  let body: unknown;
+  try {
+    body = (await response.json()) as unknown;
+  } catch {
+    throw new NodeError(endpoint, "Node sent a malformed /health response.");
+  }
+  if (typeof body !== "object" || body === null) {
+    throw new NodeError(endpoint, "Node sent a malformed /health response.");
+  }
+  const record = body as { status?: unknown; protocol?: unknown };
+  if (typeof record.status !== "string") {
+    throw new NodeError(endpoint, "Node sent a malformed /health response.");
+  }
+  return {
+    status: record.status,
+    protocol: typeof record.protocol === "string" ? record.protocol : "",
+  };
 }
 
 export async function fetchStatus(): Promise<Status> {
