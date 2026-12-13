@@ -8,9 +8,16 @@
  */
 
 import { addressOf, type Address } from "./sealing.ts";
-import { loadWasmWallet, type WasmWallet } from "./wasm.ts";
+import { loadWasmWallet, loadWasmWatch, type WasmWallet, type WasmWatch } from "./wasm.ts";
 
-export type WalletSession = { wallet: WasmWallet; address: Address };
+/**
+ * The session is either a full wallet - it can read and spend - or a watch:
+ * a view key that can only read what arrives at one address. Surfaces narrow
+ * on `mode` before touching a spend path.
+ */
+export type WalletSession =
+  | { mode: "full"; wallet: WasmWallet; address: Address }
+  | { mode: "watch"; wallet: WasmWatch; address: Address };
 
 let current: WalletSession | null = null;
 const listeners = new Set<(session: WalletSession | null) => void>();
@@ -27,7 +34,24 @@ export async function unlockSession(phrase: string): Promise<WalletSession | nul
   const wallet = await loadWasmWallet(phrase.trim());
   if (!wallet) return null;
   current?.wallet.lock?.();
-  current = { wallet, address: addressOf(wallet.address()) };
+  current = { mode: "full", wallet, address: addressOf(wallet.address()) };
+  emit();
+  return current;
+}
+
+/**
+ * Follows `address` with a view key, making the watch current. Null means the
+ * wasm bundle predates watches (rebuild it with `pnpm wasm`). Throws when the
+ * key or address is malformed: that pair was checked against the bundle.
+ */
+export async function unlockWatchSession(
+  viewKey: string,
+  address: Address,
+): Promise<WalletSession | null> {
+  const wallet = await loadWasmWatch(viewKey.trim(), address);
+  if (!wallet) return null;
+  current?.wallet.lock?.();
+  current = { mode: "watch", wallet, address: addressOf(wallet.address()) };
   emit();
   return current;
 }

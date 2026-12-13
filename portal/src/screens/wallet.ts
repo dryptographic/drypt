@@ -29,7 +29,7 @@ import {
 } from "../address-book.ts";
 import { loadHistory, record, saveHistory, type HistoryEntry } from "../history.ts";
 import { custodyValue, setCustodyValue } from "../custody.ts";
-import { exact, object, text } from "../json.ts";
+import { exact, object, text, wad } from "../json.ts";
 import {
   directory,
   draftBlock,
@@ -39,10 +39,18 @@ import {
   type HandleEntry,
   type NoteView,
 } from "../rpc";
-import { lockSession, subscribeSession, unlockSession, walletSession } from "../session.ts";
+import {
+  lockSession,
+  subscribeSession,
+  unlockSession,
+  unlockWatchSession,
+  walletSession,
+} from "../session.ts";
 import { handleSearch } from "../handle-search.ts";
 import { arm, copyControl, el, message, problem, screenHead, spinner } from "../ui.ts";
-import type { WasmWallet } from "../wasm.ts";
+import { signReceive, verifyReceive, type WasmWallet, type WasmWatch } from "../wasm.ts";
+import { decodeReceiveCard, encodeReceiveCard } from "../receive-card.ts";
+import { loadWatchAccount, saveWatchAccount } from "../watch.ts";
 
 const STORE_KEY = "drypt.tracked";
 const COMMITMENT = /^[0-9a-fA-F]{64}$/;
@@ -61,6 +69,8 @@ type TrackedStore = {
 type NoteState =
   | { kind: "opening" }
   | { kind: "held"; note: OpenedNote; onChain: boolean }
+  /** Read by a view key: the amount and asset, never a nullifier. */
+  | { kind: "watched"; amount: string; asset: string; onChain: boolean }
   | { kind: "foreign" }
   | { kind: "failed"; detail: string };
 
@@ -219,6 +229,14 @@ function walletCards(
   const notesFeedback = el("p", { class: "feedback", "aria-live": "polite" });
 
   const noteSelect = el("select", { name: "note", "aria-label": "Note to spend" });
+  const cardInput = el("input", {
+    name: "card",
+    placeholder: "signed card JSON",
+    spellcheck: "false",
+    autocomplete: "off",
+    "aria-label": "Signed receive card",
+  });
+  const useCard = el("button", { class: "button ghost", type: "button" }, "Use card");
   const toView = hexField("recipient view key");
   const toSpend = hexField("recipient spend key");
   const amount = el("input", {
@@ -230,6 +248,30 @@ function walletCards(
   const send = el("button", { class: "button", type: "button" }, "Send");
   send.disabled = true;
   const sendFeedback = el("p", { class: "feedback", "aria-live": "polite" });
+  // A card is checked by the wasm verifier against the address it names, so
+  // the filled-in keys are the signed ones, never the pasted ones.
+  useCard.addEventListener("click", () => {
+    void (async () => {
+      try {
+        const card = decodeReceiveCard(cardInput.value.trim());
+        const verified = await verifyReceive(encodeReceiveCard(card));
+        if (!verified) {
+          throw new Error("This build cannot check cards. Rebuild the wasm bundle with `pnpm wasm`.");
+        }
+        toView.value = verified.address.view_pk;
+        toSpend.value = verified.address.spend_pk;
+        cardInput.value = "";
+        clearReview();
+        sendFeedback.textContent = verified.handle
+          ? `Card from @${verified.handle}: the recipient keys are filled in.`
+          : "Card checked: the recipient keys are filled in.";
+        delete sendFeedback.dataset.tone;
+      } catch (error) {
+        sendFeedback.textContent = message(error);
+        sendFeedback.dataset.tone = "error";
+      }
+    })();
+  });
   const receipt = el("div", { class: "slot", "aria-live": "polite" });
   const reviewSlot = el("div", { class: "slot", "aria-live": "polite" });
   const receiveSlot = el("div", { class: "slot" });
@@ -237,7 +279,13 @@ function walletCards(
   const activitySlot = el("div", { class: "slot" });
 
   let wallet: WasmWallet | null = null;
+  /** Set instead of `wallet` when the session is a watch: no spend path. */
+  let watch: WasmWatch | null = null;
   let own: Address | null = null;
+  /** The Send card, hidden while watching; assigned before the first paint. */
+  let sendCard: HTMLElement | null = null;
+  /** The last signed card, reused while its second and handle are unchanged. */
+  let lastCard: { key: string; text: string } | null = null;
   let notes: StoredNote[] = loadNotes();
   let contacts: Contact[] = loadContacts();
   let activity: HistoryEntry[] = loadHistory();
@@ -294,11 +342,66 @@ function walletCards(
     renderContacts();
     renderActivity();
     send.disabled = !wallet || notes.length === 0;
+    // A watch has no spend path, so the whole Send card goes away rather
+    // than sitting there disabled.
+    if (sendCard) sendCard.hidden = watch !== null;
   }
 
-  /** The unlock card, or the portfolio once a phrase is in this session. */
+  /** The unlock card, or the portfolio once a phrase (or a watch) is in this session. */
   function renderSession(): void {
-    if (!wallet || !own) {
+    if ((!wallet && !watch) || !own) {
+      const saved = loadWatchAccount();
+      const watchKey = el("input", {
+        name: "view-key",
+        placeholder: "64-byte view key (hex)",
+        spellcheck: "false",
+        autocomplete: "off",
+        "aria-label": "View key",
+      });
+      const watchAddress = el("input", {
+        name: "watch-address",
+        placeholder: '{"view_pk":"…","spend_pk":"…"}',
+        spellcheck: "false",
+        autocomplete: "off",
+        "aria-label": "Address to watch",
+      });
+      if (saved) {
+        watchKey.value = saved.view_key;
+        watchAddress.value = JSON.stringify(saved.address);
+      }
+      const watchButton = el("button", { class: "button ghost", type: "button" }, "Watch");
+      const watchFeedback = el("p", { class: "feedback", "aria-live": "polite" });
+      watchButton.addEventListener("click", () => {
+        void (async () => {
+          watchButton.disabled = true;
+          watchFeedback.textContent = "Loading the view key…";
+          delete watchFeedback.dataset.tone;
+          try {
+            const address = pastedAddress(watchAddress.value.trim());
+            const session = await unlockWatchSession(watchKey.value, address);
+            if (!session) {
+              throw new Error("This wallet bundle is older than watches. Rebuild it with `pnpm wasm`.");
+            }
+            saveWatchAccount({ view_key: watchKey.value.trim().toLowerCase(), address });
+            watchKey.value = "";
+            watchFeedback.textContent = "Watching. This page reads incoming notes and cannot spend them.";
+            watchFeedback.dataset.tone = "ok";
+            generation += 1;
+            opened.clear();
+            wallet = null;
+            watch = session.wallet;
+            own = session.address;
+            render();
+            await loadHandles();
+            for (const note of [...notes]) void openStored(note);
+          } catch (error) {
+            watchFeedback.textContent = message(error);
+            watchFeedback.dataset.tone = "error";
+          } finally {
+            watchButton.disabled = false;
+          }
+        })();
+      });
       sessionSlot.replaceChildren(
         el(
           "section",
@@ -316,6 +419,24 @@ function walletCards(
           ),
           el("div", { class: "actions" }, unlock),
           unlockFeedback,
+          el(
+            "details",
+            { class: "watch-disclosure" },
+            el("summary", {}, "Watch an address"),
+            el(
+              "p",
+              { class: "card-note" },
+              "Read what arrives at an address with its view key alone. A watch cannot send, claim a handle or import a note.",
+            ),
+            el(
+              "div",
+              { class: "form-row" },
+              el("label", { class: "field" }, el("span", {}, "View key"), watchKey),
+              el("label", { class: "field" }, el("span", {}, "Address"), watchAddress),
+            ),
+            el("div", { class: "actions" }, watchButton),
+            watchFeedback,
+          ),
         ),
       );
       return;
@@ -323,9 +444,10 @@ function walletCards(
     const totals = new Map<string, bigint>();
     for (const note of notes) {
       const state = opened.get(note.commitment);
-      if (state?.kind === "held" && state.onChain) {
-        totals.set(state.note.asset, (totals.get(state.note.asset) ?? 0n) + BigInt(state.note.amount));
-      }
+      if (!state || (state.kind !== "held" && state.kind !== "watched") || !state.onChain) continue;
+      const asset = state.kind === "held" ? state.note.asset : state.asset;
+      const amount = state.kind === "held" ? state.note.amount : state.amount;
+      totals.set(asset, (totals.get(asset) ?? 0n) + BigInt(amount));
     }
     const native = totals.get(NATIVE_ASSET) ?? 0n;
     const others = [...totals.keys()].filter((asset) => asset !== NATIVE_ASSET).length;
@@ -362,7 +484,7 @@ function walletCards(
                 : `plus ${others} issued asset${others === 1 ? "" : "s"} below`,
             ),
           ),
-          el("span", { class: "chip ok" }, "unlocked"),
+          el("span", { class: watch ? "chip" : "chip ok" }, watch ? "watch only" : "unlocked"),
         ),
         stats,
         el(
@@ -380,11 +502,13 @@ function walletCards(
     const totals = new Map<string, { amount: bigint; count: number }>();
     for (const note of notes) {
       const state = opened.get(note.commitment);
-      if (state?.kind !== "held" || !state.onChain) continue;
-      const entry = totals.get(state.note.asset) ?? { amount: 0n, count: 0 };
-      entry.amount += BigInt(state.note.amount);
+      if (!state || (state.kind !== "held" && state.kind !== "watched") || !state.onChain) continue;
+      const asset = state.kind === "held" ? state.note.asset : state.asset;
+      const amount = state.kind === "held" ? state.note.amount : state.amount;
+      const entry = totals.get(asset) ?? { amount: 0n, count: 0 };
+      entry.amount += BigInt(amount);
       entry.count += 1;
-      totals.set(state.note.asset, entry);
+      totals.set(asset, entry);
     }
     const list = el("ul", { class: "holding-list" });
     if (totals.size === 0) {
@@ -490,7 +614,9 @@ function walletCards(
       const label =
         state?.kind === "held"
           ? `${shortHex(note.commitment)} · ${amountText(state.note.asset, state.note.amount)}`
-          : shortHex(note.commitment);
+          : state?.kind === "watched"
+            ? `${shortHex(note.commitment)} · ${amountText(state.asset, state.amount)}`
+            : shortHex(note.commitment);
       noteSelect.append(el("option", { value: note.commitment }, label));
     }
     if (notes.some((note) => note.commitment === previous)) noteSelect.value = previous;
@@ -521,23 +647,52 @@ function walletCards(
     return button;
   }
 
+  /** A watch answer: the amount and asset, or null when the note is not ours. */
+  function watchedNote(raw: string): { amount: string; asset: string } | null {
+    const value = answer(raw);
+    exact(value, "watch answer", ["note"]);
+    if (value.note === null) return null;
+    const note = object(value.note, "watch note");
+    exact(note, "watch note", ["amount", "asset", "rho", "spend_pk", "view_pk"]);
+    return {
+      amount: wad(note.amount, "watch note.amount"),
+      asset: text(note.asset, "watch note.asset"),
+    };
+  }
+
   async function openStored(note: StoredNote): Promise<void> {
     const active = wallet;
-    if (!active) return;
+    const watching = watch;
+    if (!active && !watching) return;
     const current = opened.get(note.commitment);
-    if (current?.kind === "held") return;
+    if (current?.kind === "held" || current?.kind === "watched") return;
     const token = generation;
     opened.set(note.commitment, { kind: "opening" });
     render();
     try {
-      const read = openedNote(active.open_note(JSON.stringify(note.sealed)));
-      if (read.commitment !== note.commitment) {
-        // ML-KEM decapsulation rejects implicitly, so the commitment - not an
-        // error - is what proves the note is really addressed to this wallet.
-        opened.set(note.commitment, { kind: "foreign" });
-      } else {
-        const onChain = await fetchNote(note.commitment);
-        opened.set(note.commitment, { kind: "held", note: read, onChain: onChain !== null });
+      if (active) {
+        const read = openedNote(active.open_note(JSON.stringify(note.sealed)));
+        if (read.commitment !== note.commitment) {
+          // ML-KEM decapsulation rejects implicitly, so the commitment - not an
+          // error - is what proves the note is really addressed to this wallet.
+          opened.set(note.commitment, { kind: "foreign" });
+        } else {
+          const onChain = await fetchNote(note.commitment);
+          opened.set(note.commitment, { kind: "held", note: read, onChain: onChain !== null });
+        }
+      } else if (watching) {
+        const read = watchedNote(watching.open_note(JSON.stringify(note.sealed)));
+        if (!read) {
+          opened.set(note.commitment, { kind: "foreign" });
+        } else {
+          const onChain = await fetchNote(note.commitment);
+          opened.set(note.commitment, {
+            kind: "watched",
+            amount: read.amount,
+            asset: read.asset,
+            onChain: onChain !== null,
+          });
+        }
       }
     } catch (error) {
       opened.set(note.commitment, { kind: "failed", detail: message(error) });
@@ -660,6 +815,36 @@ function walletCards(
     );
   }
 
+  /**
+   * A signed card for this address, cached for the second it was issued in.
+   * Null when the wallet cannot sign (a watch) or the bundle predates cards.
+   */
+  function signedCard(): string | null {
+    if (!wallet?.sign_receive || !own) return null;
+    const issued = Math.floor(Date.now() / 1000);
+    const key = `${own.view_pk}:${issued}:${myHandle ?? ""}`;
+    if (lastCard?.key === key) return lastCard.text;
+    try {
+      const signed = signReceive(wallet, {
+        ...(myHandle ? { handle: myHandle } : {}),
+        issued,
+      });
+      if (!signed) return null;
+      const text = encodeReceiveCard({
+        address: signed.card.address,
+        handle: signed.card.handle,
+        issued: signed.card.issued,
+        verifying_key: signed.verifying_key,
+        signature: signed.signature,
+      });
+      lastCard = { key, text };
+      return text;
+    } catch {
+      // A signing failure must not cost the plain address QR.
+      return null;
+    }
+  }
+
   /** Your address as a scannable mark, so a sender copies it exactly. */
   function renderReceive(): void {
     if (!own) {
@@ -667,17 +852,26 @@ function walletCards(
       return;
     }
     const address = JSON.stringify(own);
-    const code = encodeQr(address);
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", `0 0 ${code.size} ${code.size}`);
-    svg.setAttribute("class", "receive-qr");
-    svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", "QR code of your address");
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", qrPath(code));
-    path.setAttribute("shape-rendering", "crispEdges");
-    svg.append(path);
+    const card = signedCard();
+    // Two post-quantum keys are kilobytes of text: no QR code holds an
+    // address (or a signed card), so the code carries the short handle link
+    // when there is one and everything else travels as copyable text.
+    const mark = myHandle ? `drypt://@${myHandle}` : null;
+    let svg: SVGSVGElement | null = null;
+    if (mark) {
+      const code = encodeQr(mark);
+      svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", `0 0 ${code.size} ${code.size}`);
+      svg.setAttribute("class", "receive-qr");
+      svg.setAttribute("role", "img");
+      svg.setAttribute("aria-label", `QR code of @${myHandle}`);
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", qrPath(code));
+      path.setAttribute("shape-rendering", "crispEdges");
+      svg.append(path);
+    }
     const actions = el("div", { class: "actions" }, copyControl(address, "Copy your address"));
+    if (card) actions.append(copyControl(card, "Copy your signed card"));
     if (myHandle) actions.append(copyControl(`@${myHandle}`, "Copy your handle"));
     receiveSlot.replaceChildren(
       el(
@@ -687,14 +881,18 @@ function walletCards(
         el(
           "p",
           { class: "card-note" },
-          myHandle
-            ? `@${myHandle} · share this address, or the code beside it.`
-            : "Share this address, or the code beside it, with whoever is sending you money.",
+          card
+            ? myHandle
+              ? `@${myHandle} · the signed card names your address, and a sender can paste it into Send.`
+              : "The signed card names your address, and a sender can paste it into Send."
+            : myHandle
+              ? `@${myHandle} · share this address, or the code beside it.`
+              : "Share this address with whoever is sending you money.",
         ),
         el(
           "div",
           { class: "receive-grid" },
-          svg,
+          ...(svg ? [svg] : []),
           el(
             "div",
             {},
@@ -926,7 +1124,8 @@ function walletCards(
         unlockFeedback.dataset.tone = "ok";
         generation += 1;
         opened.clear();
-        wallet = session.wallet;
+        wallet = session.mode === "full" ? session.wallet : null;
+        watch = null;
         own = session.address;
         render();
         await loadHandles();
@@ -948,7 +1147,9 @@ function walletCards(
   async function runImport(): Promise<void> {
     const active = wallet;
     if (!active) {
-      notesFeedback.textContent = "Unlock your wallet first: opening a note needs your keys.";
+      notesFeedback.textContent = watch
+        ? "Importing a note needs a full wallet; this page is watching only."
+        : "Unlock your wallet first: opening a note needs your keys.";
       notesFeedback.dataset.tone = "error";
       return;
     }
@@ -1207,7 +1408,8 @@ function walletCards(
   // The session is the one unlock every screen shares; a lock empties it.
   cleanups.push(
     subscribeSession((session) => {
-      wallet = session?.wallet ?? null;
+      wallet = session?.mode === "full" ? session.wallet : null;
+      watch = session?.mode === "watch" ? session.wallet : null;
       own = session?.address ?? null;
       if (!session) {
         opened.clear();
@@ -1220,7 +1422,8 @@ function walletCards(
   );
   const existing = walletSession();
   if (existing) {
-    wallet = existing.wallet;
+    wallet = existing.mode === "full" ? existing.wallet : null;
+    watch = existing.mode === "watch" ? existing.wallet : null;
     own = existing.address;
     generation += 1;
     for (const note of [...notes]) void openStored(note);
@@ -1241,43 +1444,47 @@ function walletCards(
     delete sendFeedback.dataset.tone;
   });
 
+  sendCard = el(
+    "section",
+    { class: "card form" },
+    el("h2", {}, "Send"),
+    el(
+      "p",
+      { class: "card-note" },
+      "Move an amount from one note to someone else. The rest comes back to you as change.",
+    ),
+    handleSearchBox,
+    el("label", { class: "field" }, el("span", {}, "Note"), noteSelect),
+    el("label", { class: "field" }, el("span", {}, "Paste a signed card"), cardInput),
+    el("div", { class: "actions" }, useCard),
+    el(
+      "div",
+      { class: "form-row" },
+      el("label", { class: "field" }, el("span", {}, "Recipient view key"), toView),
+      el("label", { class: "field" }, el("span", {}, "Recipient spend key"), toSpend),
+    ),
+    el(
+      "div",
+      { class: "form-row" },
+      el("label", { class: "field" }, el("span", {}, "Amount (base units)"), amount),
+    ),
+    el("div", { class: "actions" }, send),
+    sendFeedback,
+    receipt,
+    reviewSlot,
+  );
+
   return [
     sessionSlot,
     holdingsSlot,
     handleSlot,
+    sendCard,
+    receiveSlot,
+    contactsSlot,
     el(
       "section",
       { class: "card form" },
-      el("h2", {}, "Send"),
-      el(
-        "p",
-        { class: "card-note" },
-        "Move an amount from one note to someone else. The rest comes back to you as change.",
-      ),
-      handleSearchBox,
-      el("label", { class: "field" }, el("span", {}, "Note"), noteSelect),
-      el(
-        "div",
-        { class: "form-row" },
-        el("label", { class: "field" }, el("span", {}, "Recipient view key"), toView),
-        el("label", { class: "field" }, el("span", {}, "Recipient spend key"), toSpend),
-      ),
-      el(
-        "div",
-        { class: "form-row" },
-        el("label", { class: "field" }, el("span", {}, "Amount (base units)"), amount),
-      ),
-      el("div", { class: "actions" }, send),
-      sendFeedback,
-    receipt,
-    reviewSlot,
-    receiveSlot,
-    contactsSlot,
-  ),
-  el(
-    "section",
-    { class: "card form" },
-    el("h2", {}, "Activity"),
+      el("h2", {}, "Activity"),
       el("p", { class: "card-note" }, "Every note this browser holds or watches."),
       notesList,
       el("h3", {}, "Import a note"),
@@ -1303,6 +1510,27 @@ function hexField(label: string): HTMLInputElement {
   });
 }
 
+/** A pasted address: strict JSON with two hex KEM keys. */
+function pastedAddress(raw: string): Address {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("The address is not JSON.");
+  }
+  const address = object(parsed, "address");
+  exact(address, "address", ["spend_pk", "view_pk"]);
+  const key = (value: unknown, path: string): string => {
+    const hex = text(value, path).toLowerCase();
+    if (!HEX.test(hex)) throw new Error(`Malformed ${path}: expected an even-length hex string.`);
+    return hex;
+  };
+  return {
+    view_pk: key(address.view_pk, "address.view_pk"),
+    spend_pk: key(address.spend_pk, "address.spend_pk"),
+  };
+}
+
 function describe(
   state: NoteState | undefined,
   amountOf: (asset: string, raw: string) => string,
@@ -1314,6 +1542,10 @@ function describe(
     case "held": {
       const amount = amountOf(state.note.asset, state.note.amount);
       return state.onChain ? amount : `${amount} · not on chain`;
+    }
+    case "watched": {
+      const amount = amountOf(state.asset, state.amount);
+      return state.onChain ? `${amount} · watch only` : `${amount} · not on chain`;
     }
     case "foreign":
       return "not this wallet";

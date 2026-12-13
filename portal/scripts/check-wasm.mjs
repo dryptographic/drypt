@@ -153,6 +153,70 @@ if (typeof badClaim.error !== "string") {
   fail("a malformed handle was not refused:", badClaim);
 }
 
+// A receive card names this address and is signed for it; an edited card is
+// refused by the verifier, because the message is rebuilt from its fields.
+const card = JSON.parse(
+  wallet.sign_receive(JSON.stringify({ handle: "wasm_check", issued: 1_700_000_000 })),
+);
+if (card.card?.address?.view_pk !== address.view_pk || !/^[0-9a-f]+$/.test(card.signature ?? "")) {
+  fail("the receive card was not signed for the wallet:", card);
+}
+const cardText = JSON.stringify({
+  address: card.card.address,
+  handle: card.card.handle,
+  issued: card.card.issued,
+  verifying_key: card.verifying_key,
+  signature: card.signature,
+});
+const verified = JSON.parse(glue.verify_receive(cardText));
+if (
+  verified.error ||
+  verified.address?.view_pk !== address.view_pk ||
+  verified.handle !== "wasm_check"
+) {
+  fail("the receive card did not verify:", verified);
+}
+for (const tampered of [
+  cardText.replace(address.view_pk, "09".repeat(32)),
+  cardText.replace(card.signature, "00".repeat(32)),
+  cardText.replace("1700000000", "1700000001"),
+]) {
+  const refused = JSON.parse(glue.verify_receive(tampered));
+  if (typeof refused.error !== "string") fail("a tampered card was not refused:", refused);
+}
+
+// The watch reads this wallet's note with the view key alone, learns nothing
+// about another wallet's, and refuses once locked.
+const viewKey = JSON.parse(wallet.view_key()).view_key;
+const watch = new glue.WasmWatch(viewKey, JSON.stringify(address));
+const watched = JSON.parse(
+  watch.open_note(JSON.stringify({ envelope: sealed.output.envelope, payload: sealed.output.payload })),
+);
+if (watched.note?.amount !== "1000" || watched.note?.asset !== asset) {
+  fail("the watch did not read the note:", watched);
+}
+const strangerKey = JSON.parse(new glue.WasmWallet("stranger").view_key()).view_key;
+const strangerWatch = new glue.WasmWatch(strangerKey, JSON.stringify(address));
+const strangerView = JSON.parse(
+  strangerWatch.open_note(
+    JSON.stringify({ envelope: sealed.output.envelope, payload: sealed.output.payload }),
+  ),
+);
+if (strangerView.note !== null) fail("a foreign watch read the note:", strangerView);
+watch.lock();
+if (!watch.is_locked()) fail("the watch did not lock");
+const lockedWatch = JSON.parse(
+  watch.open_note(JSON.stringify({ envelope: sealed.output.envelope, payload: sealed.output.payload })),
+);
+if (typeof lockedWatch.error !== "string") fail("a locked watch answered:", lockedWatch);
+let refusedWatch = false;
+try {
+  new glue.WasmWatch("zz", JSON.stringify(address));
+} catch {
+  refusedWatch = true;
+}
+if (!refusedWatch) fail("a malformed view key was accepted");
+
 // A mint mark is signed over the asset id and the sealed image.
 const mark = JSON.parse(
   glue.sign_mark(
@@ -164,5 +228,5 @@ if (mark.asset !== asset || mark.issuer_key !== issuer.verifying_key || !/^[0-9a
 }
 
 console.log(
-  `wasm ok: ${status.status.protocol}, spent 1 note into height ${after.status.height}, ${after.status.notes} note, issuer ${issuer.issuer.slice(0, 12)}, signed a mint, claimed @${claim.handle}, signed a mark`,
+  `wasm ok: ${status.status.protocol}, spent 1 note into height ${after.status.height}, ${after.status.notes} note, issuer ${issuer.issuer.slice(0, 12)}, signed a mint, claimed @${claim.handle}, signed a mark, signed and verified a receive card, watched with a view key`,
 );

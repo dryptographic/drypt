@@ -65,6 +65,10 @@ const LEGACY: Record<Slot, string> = {
   tracked: JSON.stringify(["ab".repeat(32)]),
   contacts: JSON.stringify([]),
   history: JSON.stringify([]),
+  watch: JSON.stringify({
+    view_key: "ab".repeat(64),
+    address: { view_pk: "cd".repeat(32), spend_pk: "ef".repeat(32) },
+  }),
 };
 
 function seedLegacy(storage: MemoryStorage): void {
@@ -217,6 +221,33 @@ test("deleteProfile removes only non-active profiles", async () => {
   await reopen(storage);
   assert.deepEqual(profileNames(), ["Main"]);
   releaseCustody();
+});
+
+test("the watch slot round-trips through the sealed document", async () => {
+  const storage = new MemoryStorage();
+  installCustody(storage, cipher(), empty());
+  const account = JSON.stringify({
+    view_key: "ab".repeat(64),
+    address: { view_pk: "cd".repeat(32), spend_pk: "ef".repeat(32) },
+  });
+  assert.equal(setCustodyValue("watch", account), true);
+  await reopen(storage);
+  assert.equal(custodyValue("watch"), account);
+  releaseCustody();
+});
+
+test("a vault written before the watch slot opens without it", async () => {
+  const storage = new MemoryStorage();
+  storage.setItem(
+    VAULT_KEY,
+    JSON.stringify({
+      version: 1,
+      token: `k1:${JSON.stringify({ version: 1, slots: { notes: "[]" } })}`,
+    }),
+  );
+  const document = await openCustody(storage, cipher());
+  assert.ok(document);
+  assert.equal(document.slots.watch, undefined, "an older vault simply has no watch");
 });
 
 test("a vault written before profiles decodes as one profile", async () => {

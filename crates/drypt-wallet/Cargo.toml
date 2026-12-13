@@ -10,3 +10,6 @@ rust-version.workspace = true
 drypt-crypto.workspace = true
 drypt-note.workspace = true
 zeroize.workspace = true
+
+[dev-dependencies]
+drypt-rpc.workspace = true

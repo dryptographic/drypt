@@ -9,6 +9,8 @@ import {
   VAULT_KEY,
 } from "../custody.ts";
 import { isDesktop, setNodeEndpoint } from "../desktop.ts";
+import { shortHex } from "../format.ts";
+import { loadWatchAccount } from "../watch.ts";
 import { fetchHealth, nodeEndpoint, setAuthToken, setEndpoint, setTransport } from "../rpc.ts";
 import { IDLE_CHOICES, loadSettings, saveSettings, type PortalSettings } from "../settings.ts";
 import { el, message, nodeProblem, problem, screenHead } from "../ui.ts";
@@ -268,6 +270,33 @@ export function mountSettings(root: HTMLElement): () => void {
     );
   }
 
+  const watchSlot = el("div", { class: "slot" });
+  const watchAccount = loadWatchAccount();
+  if (watchAccount) {
+    watchSlot.append(
+      el(
+        "dl",
+        { class: "stats" },
+        el("div", { class: "pair" }, el("dt", {}, "view key"), el("dd", {}, shortHex(watchAccount.view_key))),
+        el("div", { class: "pair" }, el("dt", {}, "address view"), el("dd", {}, shortHex(watchAccount.address.view_pk))),
+        el("div", { class: "pair" }, el("dt", {}, "spend key"), el("dd", {}, shortHex(watchAccount.address.spend_pk))),
+      ),
+      el(
+        "p",
+        { class: "card-note" },
+        "Read-only: this profile can follow that address but not spend from it. Replace it from the Wallet screen's unlock card.",
+      ),
+    );
+  } else {
+    watchSlot.append(
+      el(
+        "p",
+        { class: "card-note" },
+        "No watch account in this profile. Add one from the Wallet screen's unlock card.",
+      ),
+    );
+  }
+
   root.append(
     screenHead(
       "Settings",
@@ -307,6 +336,7 @@ export function mountSettings(root: HTMLElement): () => void {
       testSlot,
     ),
     el("section", { class: "card" }, el("h2", {}, "Profiles"), profilesSlot),
+    el("section", { class: "card" }, el("h2", {}, "Watch-only"), watchSlot),
     el("section", { class: "card" }, el("h2", {}, "Recovery"), exportSlot),
     el("section", { class: "card" }, el("h2", {}, "Danger zone"), dangerSlot),
   );

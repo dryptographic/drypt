@@ -2127,6 +2127,44 @@ summary:focus-visible {
   font-size: 0.9rem;
 }
 
+/* Unlock card: the watch-only path stays folded away until asked for. */
+.watch-disclosure {
+  margin-top: 18px;
+  border-top: 1px solid var(--hairline);
+  padding-top: 14px;
+}
+
+.watch-disclosure summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.86rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  list-style: none;
+  transition: color 140ms ease;
+}
+
+.watch-disclosure summary::-webkit-details-marker {
+  display: none;
+}
+
+.watch-disclosure summary::after {
+  content: "+";
+  margin-left: 6px;
+}
+
+.watch-disclosure[open] summary::after {
+  content: "−";
+}
+
+.watch-disclosure summary:hover {
+  color: var(--text);
+}
+
+.watch-disclosure[open] summary {
+  margin-bottom: 12px;
+}
+
 .receive-grid {
   display: flex;
   flex-wrap: wrap;

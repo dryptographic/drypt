@@ -266,7 +266,7 @@ export function mountAssets(root: HTMLElement): () => void {
     const sessionRow = el("div", { class: "slot" });
     const paintSession = (): void => {
       const session = walletSession();
-      if (session) {
+      if (session?.mode === "full") {
         sessionRow.replaceChildren(
           el(
             "div",
@@ -306,6 +306,20 @@ export function mountAssets(root: HTMLElement): () => void {
           });
       });
       sessionRow.replaceChildren(
+        ...(session?.mode === "watch"
+          ? [
+              el(
+                "div",
+                { class: "notice" },
+                el("strong", {}, "Watching only"),
+                el(
+                  "span",
+                  {},
+                  `This page follows ${shortHex(session.address.view_pk)} with a view key. Minting needs the full wallet.`,
+                ),
+              ),
+            ]
+          : []),
         el(
           "div",
           {},
@@ -485,7 +499,7 @@ export function mountAssets(root: HTMLElement): () => void {
   async function runMint(button: HTMLButtonElement): Promise<void> {
     if (busy) return;
     const session = walletSession();
-    if (!session) return say("Unlock your wallet first.", "error");
+    if (session?.mode !== "full") return say("Unlock a full wallet first.", "error");
     busy = true;
     button.disabled = true;
     let created: AssetView | null = null;
@@ -657,7 +671,7 @@ export function mountAssets(root: HTMLElement): () => void {
       const mint = el("button", { class: "button ghost", type: "button" }, `Mint ${entry.symbol}`);
       mint.addEventListener("click", () => {
         const session = walletSession();
-        if (!session) return say("Unlock your wallet first.", "error");
+        if (session?.mode !== "full") return say("Unlock a full wallet first.", "error");
         if (!/^[1-9][0-9]*$/.test(amount.value.trim())) return say("Enter a positive whole amount.", "error");
         mint.disabled = true;
         mintIssued(session.wallet, entry, issuers[entry.issuer!], amount.value.trim())

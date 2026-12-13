@@ -19,6 +19,12 @@ pub const MAX_HANDLE: usize = 20;
 /// Domain for the bytes a handle claim signs.
 pub const DOMAIN_HANDLE_CLAIM: &[u8] = b"drypt/directory/handle/v0";
 
+/// Domain for the bytes a signed receive card signs.
+///
+/// It differs from [`DOMAIN_HANDLE_CLAIM`] so a handle registration signature
+/// can never be replayed as a payment card, or the reverse.
+pub const DOMAIN_RECEIVE_CARD: &[u8] = b"drypt/wallet/receive-card/v0";
+
 /// Canonical form of a handle: trimmed, one leading `@` dropped, lowercase.
 ///
 /// Returns `None` unless it is 3-20 characters, starts with a letter and is
@@ -50,6 +56,35 @@ pub fn handle_claim_message(handle: &str, view_pk: &[u8], spend_pk: &[u8]) -> Ve
     out.extend_from_slice(view_pk);
     out.extend_from_slice(&(spend_pk.len() as u32).to_le_bytes());
     out.extend_from_slice(spend_pk);
+    out
+}
+
+/// The exact bytes a signed receive card signs.
+///
+/// A card names where to pay (`view_pk`, `spend_pk`), who to pay (`handle`,
+/// optional) and when it was issued (`issued`, seconds since the epoch). Every
+/// field is fixed-width or length-prefixed, so no two distinct cards share an
+/// encoding. A handle must already be normalized; zero length means absent,
+/// which is unambiguous because a normalized handle is never empty.
+pub fn receive_card_message(
+    view_pk: &[u8],
+    spend_pk: &[u8],
+    handle: Option<&str>,
+    issued: u64,
+) -> Vec<u8> {
+    let handle = handle.unwrap_or("");
+    debug_assert!(handle.is_empty() || normalize_handle(handle).as_deref() == Some(handle));
+    let mut out = Vec::with_capacity(
+        DOMAIN_RECEIVE_CARD.len() + 2 + handle.len() + 8 + view_pk.len() + spend_pk.len() + 8,
+    );
+    out.extend_from_slice(DOMAIN_RECEIVE_CARD);
+    out.extend_from_slice(&(handle.len() as u16).to_le_bytes());
+    out.extend_from_slice(handle.as_bytes());
+    out.extend_from_slice(&(view_pk.len() as u32).to_le_bytes());
+    out.extend_from_slice(view_pk);
+    out.extend_from_slice(&(spend_pk.len() as u32).to_le_bytes());
+    out.extend_from_slice(spend_pk);
+    out.extend_from_slice(&issued.to_le_bytes());
     out
 }
 
@@ -383,5 +418,21 @@ mod tests {
         let b = handle_claim_message("a", b"bview", b"spend");
         assert_ne!(a, b, "the length prefix keeps the fields apart");
         assert_eq!(a, handle_claim_message("ab", b"view", b"spend"));
+    }
+
+    #[test]
+    fn a_receive_card_message_is_unambiguous() {
+        let card = receive_card_message(b"view", b"spend", Some("alice"), 7);
+        assert_eq!(card, receive_card_message(b"view", b"spend", Some("alice"), 7));
+        // Moving a byte between neighbouring fields changes the message.
+        assert_ne!(card, receive_card_message(b"viewspend", b"", Some("alice"), 7));
+        assert_ne!(card, receive_card_message(b"view", b"spends", Some("alic"), 7));
+        // An absent handle is distinct from any present one, and a different
+        // issue time is distinct even when every other field matches.
+        assert_ne!(card, receive_card_message(b"view", b"spend", None, 7));
+        assert_ne!(card, receive_card_message(b"view", b"spend", Some("alice"), 8));
+        // The domain keeps a card apart from a handle claim over the same keys.
+        let claim = handle_claim_message("alice", b"view", b"spend");
+        assert_ne!(&card[..DOMAIN_RECEIVE_CARD.len()], &claim[..DOMAIN_HANDLE_CLAIM.len()]);
     }
 }

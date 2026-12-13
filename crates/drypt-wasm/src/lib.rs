@@ -15,11 +15,11 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit},
 };
 use drypt_asset::{Descriptor, Mint, issuer_key, mark_message};
-use drypt_crypto::{DSA_SEED_LEN, NotePlaintext, dsa_sign, dsa_verifying_key};
+use drypt_crypto::{DSA_SEED_LEN, NotePlaintext, dsa_sign, dsa_verify, dsa_verifying_key};
 use drypt_node::Node;
 use drypt_note::{Address, Envelope, Node as NoteNode};
-use drypt_rpc::{handle_claim_message, normalize_handle};
-use drypt_wallet::Wallet;
+use drypt_rpc::{handle_claim_message, normalize_handle, receive_card_message};
+use drypt_wallet::{Wallet, WatchWallet};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
@@ -88,6 +88,18 @@ impl DryptWallet {
             "spend_pk": hex::encode(address.spend_pk),
         })
         .to_string()
+    }
+
+    /// The view key, as `{"view_key":hex}`.
+    ///
+    /// It is what a watch-only surface needs: enough to recognise incoming
+    /// notes, never enough to spend them. Answer: `{"view_key":hex}` or
+    /// `{"error":message}` when the wallet is locked.
+    pub fn view_key(&self) -> String {
+        let Ok(wallet) = self.wallet() else {
+            return json!({ "error": "the wallet is locked" }).to_string();
+        };
+        json!({ "view_key": hex::encode(wallet.view_key().as_slice()) }).to_string()
     }
 
     /// Opens a sealed note and derives its spend.
@@ -163,6 +175,55 @@ impl DryptWallet {
         .to_string())
     }
 
+    /// Signs a receive card for this wallet's address.
+    ///
+    /// Request: `{"handle":"@name","issued":n}`; `handle` is optional and
+    /// `issued` is seconds since the epoch (at most 2^53-1). Answer:
+    /// `{"card":{"address":{"view_pk":hex,"spend_pk":hex},"handle":name|null,
+    /// "issued":n},"verifying_key":hex,"signature":hex}` or
+    /// `{"error":message}`. The card proves the sender reached the real owner
+    /// of the address without either key ever leaving the page.
+    pub fn sign_receive(&self, request: &str) -> String {
+        match self.sign_receive_inner(request) {
+            Ok(answer) => answer,
+            Err(error) => json!({ "error": error }).to_string(),
+        }
+    }
+
+    fn sign_receive_inner(&self, request: &str) -> Result<String, String> {
+        let wallet = self.wallet()?;
+        let request: Value = serde_json::from_str(request).map_err(|error| error.to_string())?;
+        let handle = match request.get("handle") {
+            None | Some(Value::Null) => None,
+            Some(value) => {
+                let raw = value
+                    .as_str()
+                    .ok_or_else(|| "handle must be a string".to_owned())?;
+                Some(normalize_handle(raw).ok_or_else(|| {
+                    "a handle is 3-20 characters: a letter first, then letters, digits or _"
+                        .to_owned()
+                })?)
+            }
+        };
+        let issued = safe_counter(&request["issued"], "issued")?;
+        let address = wallet.address();
+        let message = receive_card_message(&address.view_pk, &address.spend_pk, handle.as_deref(), issued);
+        let (verifying_key, signature) = wallet.sign_receive(&message);
+        Ok(json!({
+            "card": {
+                "address": {
+                    "view_pk": hex::encode(address.view_pk),
+                    "spend_pk": hex::encode(address.spend_pk),
+                },
+                "handle": handle,
+                "issued": issued,
+            },
+            "verifying_key": hex::encode(verifying_key),
+            "signature": hex::encode(signature),
+        })
+        .to_string())
+    }
+
     /// Seals an output note to a recipient address.
     ///
     /// Request: `{"address":{"view_pk":hex,"spend_pk":hex},"counter":n,
@@ -213,6 +274,186 @@ impl core::fmt::Debug for DryptWallet {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("DryptWallet").finish_non_exhaustive()
     }
+}
+
+/// A watch-only handle: one view key and the address it follows.
+///
+/// It reads what arrives and does nothing else: there is no spend or sign
+/// path, so a page that only holds a view key cannot reveal a nullifier.
+/// It can be locked like [`DryptWallet`]: the key is dropped and every call
+/// refuses until a new watch is built.
+pub struct DryptWatch {
+    watch: Option<WatchWallet>,
+}
+
+impl DryptWatch {
+    /// Follows `address` with `view_key`.
+    ///
+    /// `view_key` is 64 bytes of hex; `address` is
+    /// `{"view_pk":hex,"spend_pk":hex}`. Both are checked here so a malformed
+    /// pair is refused once instead of failing on every scan.
+    pub fn new(view_key: &str, address: &str) -> Result<Self, String> {
+        let raw = hex::decode(view_key).map_err(|_| "view_key is not hex".to_owned())?;
+        let view_key: [u8; 64] = raw
+            .as_slice()
+            .try_into()
+            .map_err(|_| "view_key must be 64 bytes".to_owned())?;
+        let address: Value =
+            serde_json::from_str(address).map_err(|error| format!("address: {error}"))?;
+        let address = Address {
+            view_pk: bytes(&address["view_pk"], "address.view_pk")?,
+            spend_pk: bytes(&address["spend_pk"], "address.spend_pk")?,
+        };
+        if address.view_pk.is_empty() || address.spend_pk.is_empty() {
+            return Err("address keys must not be empty".to_owned());
+        }
+        Ok(Self {
+            watch: Some(WatchWallet::from_view_key(view_key, address)),
+        })
+    }
+
+    /// Drops the view key. Every later call refuses until a new watch is built.
+    pub fn lock(&mut self) {
+        self.watch = None;
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.watch.is_none()
+    }
+
+    fn watch(&self) -> Result<&WatchWallet, String> {
+        self.watch
+            .as_ref()
+            .ok_or_else(|| "the watch is locked".to_owned())
+    }
+
+    /// The followed address, as `{"view_pk":hex,"spend_pk":hex}`.
+    pub fn address(&self) -> String {
+        match self.watch() {
+            Ok(watch) => address_json(&watch.address()),
+            Err(error) => json!({ "error": error }).to_string(),
+        }
+    }
+
+    /// Reads a sealed note with the view key alone.
+    ///
+    /// Request: `{"envelope":{"view_ct":hex,"spend_ct":hex,"counter":n},
+    /// "payload":hex}`. Answer: `{"note":{"amount":"n","rho":hex,"asset":hex,
+    /// "view_pk":hex,"spend_pk":hex}}` for a note addressed here,
+    /// `{"note":null}` for anyone else's, or `{"error":message}`. The keys are
+    /// the watched address: the plaintext itself carries only amount, `rho`
+    /// and asset.
+    pub fn open_note(&self, request: &str) -> String {
+        match self.open_note_inner(request) {
+            Ok(answer) => answer,
+            Err(error) => json!({ "error": error }).to_string(),
+        }
+    }
+
+    fn open_note_inner(&self, request: &str) -> Result<String, String> {
+        let watch = self.watch()?;
+        let request: Value = serde_json::from_str(request).map_err(|error| error.to_string())?;
+        let sealed = sealed_note(&request)?;
+        let Some(plaintext) = watch.scan(&sealed).map_err(|error| error.to_string())? else {
+            return Ok(json!({ "note": null }).to_string());
+        };
+        let address = watch.address();
+        Ok(json!({
+            "note": {
+                "amount": plaintext.amount.to_string(),
+                "rho": hex::encode(plaintext.rho),
+                "asset": hex::encode(plaintext.asset),
+                "view_pk": hex::encode(address.view_pk),
+                "spend_pk": hex::encode(address.spend_pk),
+            }
+        })
+        .to_string())
+    }
+}
+
+impl core::fmt::Debug for DryptWatch {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("DryptWatch").finish_non_exhaustive()
+    }
+}
+
+fn address_json(address: &Address) -> String {
+    json!({
+        "view_pk": hex::encode(&address.view_pk),
+        "spend_pk": hex::encode(&address.spend_pk),
+    })
+    .to_string()
+}
+
+/// Checks a signed receive card and returns what it promises.
+///
+/// `card` is `{"address":{"view_pk":hex,"spend_pk":hex},"handle":name|null,
+/// "issued":n,"verifying_key":hex,"signature":hex}`. The message is rebuilt
+/// here from the card's own fields, so a card whose address, handle or issue
+/// time was edited no longer verifies. Answer: `{"address":{...},
+/// "handle":name|null,"issued":n}` or `{"error":message}`.
+pub fn verify_receive(card: &str) -> String {
+    match verify_receive_inner(card) {
+        Ok(answer) => answer,
+        Err(error) => json!({ "error": error }).to_string(),
+    }
+}
+
+fn verify_receive_inner(card: &str) -> Result<String, String> {
+    let card: Value = serde_json::from_str(card).map_err(|error| error.to_string())?;
+    let fields = card
+        .as_object()
+        .ok_or_else(|| "card must be an object".to_owned())?;
+    if let Some(unknown) = fields.keys().find(|key| {
+        !matches!(
+            key.as_str(),
+            "address" | "handle" | "issued" | "verifying_key" | "signature"
+        )
+    }) {
+        return Err(format!("unknown card field: {unknown}"));
+    }
+    let address = card["address"]
+        .as_object()
+        .ok_or_else(|| "address must be an object".to_owned())?;
+    if let Some(unknown) = address
+        .keys()
+        .find(|key| !matches!(key.as_str(), "view_pk" | "spend_pk"))
+    {
+        return Err(format!("unknown address field: {unknown}"));
+    }
+    let view_pk = bytes(&card["address"]["view_pk"], "address.view_pk")?;
+    let spend_pk = bytes(&card["address"]["spend_pk"], "address.spend_pk")?;
+    if view_pk.is_empty() || spend_pk.is_empty() {
+        return Err("address keys must not be empty".to_owned());
+    }
+    let handle = match card.get("handle") {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            let handle = value
+                .as_str()
+                .ok_or_else(|| "handle must be a string".to_owned())?;
+            if normalize_handle(handle).as_deref() != Some(handle) {
+                return Err("handle is not in its canonical spelling".to_owned());
+            }
+            Some(handle.to_owned())
+        }
+    };
+    let issued = safe_counter(&card["issued"], "issued")?;
+    let verifying_key = bytes(&card["verifying_key"], "verifying_key")?;
+    let signature = bytes(&card["signature"], "signature")?;
+    let message = receive_card_message(&view_pk, &spend_pk, handle.as_deref(), issued);
+    if !dsa_verify(&verifying_key, &message, &signature) {
+        return Err("the card's signature does not match its address".to_owned());
+    }
+    Ok(json!({
+        "address": {
+            "view_pk": hex::encode(view_pk),
+            "spend_pk": hex::encode(spend_pk),
+        },
+        "handle": handle,
+        "issued": issued,
+    })
+    .to_string())
 }
 
 /// The issuer commitment for a signing seed.
@@ -457,8 +698,14 @@ fn node(value: &Value, path: &str) -> Result<NoteNode, String> {
 
 #[cfg(target_arch = "wasm32")]
 mod wasm {
-    use super::{DryptNode, DryptWallet};
+    use super::{DryptNode, DryptWallet, DryptWatch};
     use wasm_bindgen::prelude::*;
+
+    /// Checks a signed receive card in the page.
+    #[wasm_bindgen]
+    pub fn verify_receive(card: &str) -> String {
+        super::verify_receive(card)
+    }
 
     /// The issuer commitment for a signing seed, derived in the page.
     #[wasm_bindgen]
@@ -536,6 +783,11 @@ mod wasm {
             self.inner.address()
         }
 
+        /// The view key, for a watch-only surface.
+        pub fn view_key(&self) -> String {
+            self.inner.view_key()
+        }
+
         pub fn open_note(&self, request: &str) -> String {
             self.inner.open_note(request)
         }
@@ -549,10 +801,51 @@ mod wasm {
             self.inner.handle_claim(request)
         }
 
+        /// Signs a receive card for this wallet's address.
+        pub fn sign_receive(&self, request: &str) -> String {
+            self.inner.sign_receive(request)
+        }
+
         /// Drops the keys: every later call refuses until a new wallet is
         /// built from the phrase.
         pub fn lock(&mut self) {
             self.inner.lock();
+        }
+    }
+
+    /// The watch-only handle the portal instantiates from a view key.
+    #[wasm_bindgen]
+    pub struct WasmWatch {
+        inner: DryptWatch,
+    }
+
+    #[wasm_bindgen]
+    impl WasmWatch {
+        /// Follows an address with a 64-byte hex view key. Throws when either
+        /// is malformed.
+        #[wasm_bindgen(constructor)]
+        pub fn new(view_key: &str, address: &str) -> Result<WasmWatch, JsValue> {
+            DryptWatch::new(view_key, address)
+                .map(|inner| Self { inner })
+                .map_err(|error| JsValue::from_str(&error))
+        }
+
+        pub fn address(&self) -> String {
+            self.inner.address()
+        }
+
+        pub fn open_note(&self, request: &str) -> String {
+            self.inner.open_note(request)
+        }
+
+        /// Drops the view key: every later call refuses until a new watch is
+        /// built.
+        pub fn lock(&mut self) {
+            self.inner.lock();
+        }
+
+        pub fn is_locked(&self) -> bool {
+            self.inner.is_locked()
         }
     }
 }
@@ -853,5 +1146,119 @@ mod tests {
             serde_json::from_str(&sign_mark(&json!({"seed": hex::encode(seed), "asset": hex::encode(asset), "sealed": ""}).to_string()))
                 .expect("answer");
         assert!(empty.get("error").is_some(), "{empty}");
+    }
+
+    #[test]
+    fn a_watch_reads_notes_for_its_address_and_no_others() {
+        let wallet = DryptWallet::new("watch facade");
+        let view_key: Value = serde_json::from_str(&wallet.view_key()).expect("view key");
+        let view_key = view_key["view_key"].as_str().expect("hex").to_owned();
+        assert_eq!(view_key.len(), 128);
+        let address = wallet.address();
+
+        let seal = |wallet: &DryptWallet, to: &str| -> Value {
+            let request = json!({
+                "address": serde_json::from_str::<Value>(to).expect("address"),
+                "counter": 1,
+                "amount": "700",
+                "rho": hex::encode([4u8; 32]),
+                "asset": hex::encode([0u8; 32]),
+            })
+            .to_string();
+            serde_json::from_str(&wallet.seal_note(&request)).expect("seal")
+        };
+        let sealed = seal(&wallet, &address);
+        let open = json!({
+            "envelope": sealed["output"]["envelope"],
+            "payload": sealed["output"]["payload"],
+        })
+        .to_string();
+
+        let watch = DryptWatch::new(&view_key, &address).expect("watch");
+        assert_eq!(watch.address(), address);
+        let note: Value = serde_json::from_str(&watch.open_note(&open)).expect("open");
+        assert_eq!(note["note"]["amount"], "700");
+        assert_eq!(note["note"]["rho"], hex::encode([4u8; 32]));
+        assert_eq!(note["note"]["view_pk"], serde_json::from_str::<Value>(&address).expect("address")["view_pk"]);
+
+        // Someone else's note is a null answer, not an error.
+        let stranger = DryptWallet::new("someone else");
+        let foreign = seal(&stranger, &stranger.address());
+        let foreign = json!({
+            "envelope": foreign["output"]["envelope"],
+            "payload": foreign["output"]["payload"],
+        })
+        .to_string();
+        assert_eq!(watch.open_note(&foreign), r#"{"note":null}"#);
+
+        // A locked watch refuses every call.
+        let mut watch = watch;
+        watch.lock();
+        assert!(watch.is_locked());
+        let locked: Value = serde_json::from_str(&watch.open_note(&open)).expect("answer");
+        assert!(locked.get("error").is_some(), "{locked}");
+
+        // Malformed keys or addresses are refused at construction.
+        assert!(DryptWatch::new("zz", &address).is_err());
+        assert!(DryptWatch::new(&view_key[..126], &address).is_err());
+        assert!(DryptWatch::new(&view_key, r#"{"view_pk":"00"}"#).is_err());
+        assert!(DryptWatch::new(&view_key, r#"{"view_pk":"","spend_pk":"00"}"#).is_err());
+    }
+
+    #[test]
+    fn a_receive_card_round_trips_and_a_tampered_one_is_refused() {
+        let wallet = DryptWallet::new("card facade");
+        let request = json!({ "handle": "@Alice", "issued": 1_700_000_000 }).to_string();
+        let answer: Value = serde_json::from_str(&wallet.sign_receive(&request)).expect("answer");
+        assert!(answer.get("error").is_none(), "{answer}");
+        // The handle is normalized in the card, not the raw spelling.
+        assert_eq!(answer["card"]["handle"], "alice");
+        assert_eq!(answer["card"]["issued"], 1_700_000_000u64);
+
+        let card = json!({
+            "address": answer["card"]["address"],
+            "handle": answer["card"]["handle"],
+            "issued": answer["card"]["issued"],
+            "verifying_key": answer["verifying_key"],
+            "signature": answer["signature"],
+        })
+        .to_string();
+        let verified: Value = serde_json::from_str(&verify_receive(&card)).expect("verified");
+        assert!(verified.get("error").is_none(), "{verified}");
+        assert_eq!(verified["address"], answer["card"]["address"]);
+        assert_eq!(verified["handle"], "alice");
+
+        // An edited address, handle, issue time or signature is refused.
+        for tampered in [
+            card.replace(
+                answer["card"]["address"]["view_pk"].as_str().expect("view"),
+                &hex::encode([9u8; 32]),
+            ),
+            card.replace("\"alice\"", "\"bob\""),
+            card.replace("1700000000", "1700000001"),
+            card.replace(
+                answer["signature"].as_str().expect("signature"),
+                &hex::encode([0u8; 32]),
+            ),
+        ] {
+            let refused: Value = serde_json::from_str(&verify_receive(&tampered)).expect("answer");
+            assert!(refused.get("error").is_some(), "{tampered} -> {refused}");
+        }
+
+        // Unknown fields and a missing signature are refused, not ignored.
+        let extra = card.replace('{', r#"{"extra":1,"#);
+        let refused: Value = serde_json::from_str(&verify_receive(&extra)).expect("answer");
+        assert!(refused.get("error").is_some(), "{refused}");
+        let missing: Value = serde_json::from_str(&verify_receive(
+            r#"{"address":{"view_pk":"00","spend_pk":"00"},"issued":0}"#,
+        ))
+        .expect("answer");
+        assert!(missing.get("error").is_some(), "{missing}");
+
+        // A locked wallet cannot sign a card.
+        let mut wallet = wallet;
+        wallet.lock();
+        let locked: Value = serde_json::from_str(&wallet.sign_receive(&request)).expect("answer");
+        assert!(locked.get("error").is_some(), "{locked}");
     }
 }

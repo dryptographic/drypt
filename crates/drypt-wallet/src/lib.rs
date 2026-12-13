@@ -23,6 +23,12 @@ use zeroize::Zeroizing;
 /// the domain is wallet-scoped rather than reused from a demo binary.
 pub const DOMAIN_SEED: &[u8] = b"drypt/wallet/seed/v0";
 
+/// Domain for the signing key behind a receive card.
+///
+/// It is separate from the handle domain so a handle registration signature
+/// can never be replayed as a card, or the reverse.
+pub const DOMAIN_RECEIVE: &[u8] = b"drypt/wallet/receive/v0";
+
 /// A wallet: the two KEM seeds behind one address.
 pub struct Wallet {
     view_seed: Zeroizing<[u8; 64]>,
@@ -68,6 +74,14 @@ impl Wallet {
         scan(sealed, &MlKem768Kem, &self.view_seed[..])
     }
 
+    /// The view seed, as a copy that zeroizes on drop.
+    ///
+    /// It is what a watch-only wallet needs: enough to recognise and read
+    /// incoming notes, never enough to spend them.
+    pub fn view_key(&self) -> Zeroizing<[u8; 64]> {
+        self.view_seed.clone()
+    }
+
     /// Seals an output note to `recipient`, returning the wire form and the
     /// note whose commitment the ledger will hold.
     pub fn seal_output(
@@ -90,6 +104,17 @@ impl Wallet {
         (dsa_verifying_key(&seed), dsa_sign(&seed, message))
     }
 
+    /// Signs a receive card for this wallet's address.
+    ///
+    /// The signing key is derived from the spend seed under [`DOMAIN_RECEIVE`],
+    /// so a card proves control of the same phrase that owns the address while
+    /// staying distinct from the handle identity. Returns
+    /// `(verifying_key, signature)`.
+    pub fn sign_receive(&self, message: &[u8]) -> (Vec<u8>, Vec<u8>) {
+        let seed = hash_parts(DOMAIN_RECEIVE, &[&self.spend_seed[..]]);
+        (dsa_verifying_key(&seed), dsa_sign(&seed, message))
+    }
+
     /// Opens a sealed note and derives what spending it reveals: the note's
     /// commitment and its nullifier.
     pub fn spend(&self, sealed: &SealedNote) -> Result<Spend, OpenError> {
@@ -103,6 +128,50 @@ impl core::fmt::Debug for Wallet {
         f.debug_struct("Wallet")
             .field("view", &"<redacted>")
             .field("spend", &"<redacted>")
+            .finish()
+    }
+}
+
+/// A watch-only wallet: one view seed and the address it belongs to.
+///
+/// It recognises and reads notes sent to that address, and nothing more. There
+/// is deliberately no spend path here, so a surface that only ever holds a view
+/// key cannot be tricked into revealing a nullifier.
+pub struct WatchWallet {
+    view_seed: Zeroizing<[u8; 64]>,
+    address: Address,
+}
+
+impl WatchWallet {
+    /// Builds a watch wallet from an exported view key and its address.
+    ///
+    /// The caller supplies the address rather than deriving it: a view key
+    /// alone cannot reconstruct the spend half, so the address is the rest of
+    /// what a receive card carries.
+    pub fn from_view_key(view_key: [u8; 64], address: Address) -> Self {
+        Self {
+            view_seed: Zeroizing::new(view_key),
+            address,
+        }
+    }
+
+    /// The address this watch wallet follows.
+    pub fn address(&self) -> Address {
+        self.address.clone()
+    }
+
+    /// Reads a sealed note: the amount, `rho` and asset, or `None` when it is
+    /// not addressed here.
+    pub fn scan(&self, sealed: &SealedNote) -> Result<Option<NotePlaintext>, KemError> {
+        scan(sealed, &MlKem768Kem, &self.view_seed[..])
+    }
+}
+
+impl core::fmt::Debug for WatchWallet {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("WatchWallet")
+            .field("view", &"<redacted>")
+            .field("address", &self.address)
             .finish()
     }
 }
@@ -222,6 +291,52 @@ mod tests {
         );
         assert!(spend.is_for(&spend.commitment));
         assert!(!spend.is_for(&[0u8; 32]));
+    }
+
+    #[test]
+    fn a_watch_wallet_reads_notes_sent_to_its_address() {
+        let sender = Wallet::from_phrase("sender");
+        let recipient = Wallet::from_phrase("recipient");
+        let address = recipient.address();
+        let (sealed, _) = sender
+            .seal_output(&address, 3, &plaintext(2_500))
+            .expect("seal");
+
+        let view_key: [u8; 64] = *recipient.view_key();
+        let watch = WatchWallet::from_view_key(view_key, address.clone());
+        assert_eq!(watch.address(), address);
+        assert_eq!(watch.scan(&sealed).expect("scan"), Some(plaintext(2_500)));
+
+        // A watch wallet built from a different view key learns nothing.
+        let stranger = WatchWallet::from_view_key(*sender.view_key(), address);
+        assert_eq!(stranger.scan(&sealed).expect("scan"), None);
+
+        // The secret never renders.
+        let rendered = format!("{watch:?}");
+        assert!(rendered.contains("<redacted>"), "{rendered}");
+        assert!(!rendered.contains("recipient"), "{rendered}");
+    }
+
+    #[test]
+    fn a_receive_card_signature_verifies_and_cannot_replay_a_handle_claim() {
+        use drypt_crypto::dsa_verify;
+        use drypt_rpc::receive_card_message;
+
+        let wallet = Wallet::from_phrase("card");
+        let address = wallet.address();
+        let message = receive_card_message(&address.view_pk, &address.spend_pk, Some("alice"), 1_700_000_000);
+
+        let (verifying_key, signature) = wallet.sign_receive(&message);
+        assert!(dsa_verify(&verifying_key, &message, &signature));
+
+        // A signature over the same message from the handle identity does not
+        // verify under the card key: the two domains are distinct.
+        let (_handle_key, handle_signature) = wallet.sign_handle(&message);
+        assert!(!dsa_verify(&verifying_key, &message, &handle_signature));
+
+        // A tampered message is refused.
+        let tampered = receive_card_message(&address.view_pk, &address.spend_pk, Some("alice"), 1_700_000_001);
+        assert!(!dsa_verify(&verifying_key, &tampered, &signature));
     }
 
     #[test]

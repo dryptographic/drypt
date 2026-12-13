@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 12/140 tasks open · updated 2026-12-13T01:28:03.700Z
+> dabba perpetual ledger — 5/140 tasks open · updated 2026-12-13T02:00:47.000Z
 
 ## Goal
 
@@ -141,16 +141,16 @@ the protocol underneath it.
 - [x] Verify: Rust workspace, clippy, portal tests/typecheck/build, live E2E
 - [x] Commit locally and write the handoff
 - [~] Map the app: portal UI, screens, styles, routing
-- [ ] Read product docs: spec, functional-state plan, TODO, handoff
-- [ ] Audit backend wiring: RPC, node, wallet, sandbox, custody
-- [ ] Audit privacy/security posture
-- [ ] Inventory stubs / incomplete features with evidence
-- [ ] Write the full audit + Keep/Improve/Kill/Add + 90-day roadmap
+- [x] Read product docs: spec, functional-state plan, TODO, handoff
+- [x] Audit backend wiring: RPC, node, wallet, sandbox, custody
+- [x] Audit privacy/security posture
+- [x] Inventory stubs / incomplete features with evidence
+- [x] Write the full audit + Keep/Improve/Kill/Add + 90-day roadmap
 - [x] Phase 1: custody flush on lock, custody-error banner, RPC timeout, token-safe retry, delete arming, send review, real ve
 - [x] Phase 2: grouped rail, route/label unification, Cmd-K palette, receive card (QR), empty/error states, onboarding focus/i
-- [ ] Phase 2 remainder: address book and transaction history
+- [x] Phase 2 remainder: address book and transaction history
 - [x] Phase 3: web CSP, dev origin out of release allowlist, audit-scope extension, Market dead-end spinners, sandbox labels
-- [ ] Phase 3 remainder: watch-only mode, issuer studio, multi-profile custody, signed receive cards
+- [x] Phase 3 remainder: watch-only mode, issuer studio, multi-profile custody, signed receive cards
 - [x] Final verification: portal typecheck + 61 tests + production build; cargo test --workspace exit 0
 
 ## State
@@ -515,7 +515,7 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 12/140 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
+/daloop continue the HANDOFF.md ledger in this repo — 5/140 tasks still open, and every one is externally blocked or partial: the external audit needs an outside auditor, the remote/org publish needs credentials and your repo decision, and the app map is half done. Watch-only mode and signed receive cards landed 2026-12-13; nothing else in the 90-day plan is actionable in this workspace.
 
 ## Log
 

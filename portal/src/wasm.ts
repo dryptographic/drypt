@@ -8,7 +8,7 @@
  * `WasmWallet` and the issuer commitment helper.
  */
 
-import { exact, object, text } from "./json.ts";
+import { count, exact, object, text } from "./json.ts";
 
 type WasmNode = { handle: (request: string) => string };
 
@@ -18,8 +18,20 @@ export type WasmWallet = {
   seal_note: (request: string) => string;
   /** Signs a @handle claim; absent until the bundle is rebuilt. */
   handle_claim?: (request: string) => string;
+  /** The view key, for a watch-only surface. */
+  view_key?: () => string;
+  /** Signs a receive card; absent until the bundle is rebuilt. */
+  sign_receive?: (request: string) => string;
   /** Present once the bundle is rebuilt: drops the keys. */
   lock?: () => void;
+};
+
+/** A watch-only handle: one view key over an address, no spend path. */
+export type WasmWatch = {
+  address: () => string;
+  open_note: (request: string) => string;
+  lock?: () => void;
+  is_locked?: () => boolean;
 };
 
 /** The vault primitives: Argon2id key derivation and ChaCha20-Poly1305. */
@@ -39,6 +51,22 @@ export type SignedMark = { asset: string; issuer_key: string; signature: string 
 
 export type SignMarkRequest = { seed: string; asset: string; sealed: string };
 
+/** A receive card signed in the page: where to pay, who, and when. */
+export type SignedCard = {
+  card: { address: { view_pk: string; spend_pk: string }; handle: string | null; issued: number };
+  verifying_key: string;
+  signature: string;
+};
+
+export type SignReceiveRequest = { handle?: string; issued: number };
+
+/** What a checked card promises; the address is the one that was signed. */
+export type VerifiedCard = {
+  address: { view_pk: string; spend_pk: string };
+  handle: string | null;
+  issued: number;
+};
+
 export type SignMintRequest = {
   seed: string;
   descriptor: { name: string; symbol: string; decimals: number; issuer: string };
@@ -52,9 +80,13 @@ type WasmGlue = {
   default: (module?: InitInput) => Promise<unknown>;
   WasmNode: new () => WasmNode;
   WasmWallet: new (phrase: string) => WasmWallet;
+  /** The watch handle; absent until the bundle is rebuilt. */
+  WasmWatch?: new (viewKey: string, address: string) => WasmWatch;
   issuer_commitment: (seed: string) => string;
   sign_mint: (request: string) => string;
   sign_mark?: (request: string) => string;
+  /** Checks a signed receive card; absent until the bundle is rebuilt. */
+  verify_receive?: (card: string) => string;
   vault_key?: VaultGlue["vault_key"];
   vault_seal?: VaultGlue["vault_seal"];
   vault_open?: VaultGlue["vault_open"];
@@ -133,6 +165,24 @@ export async function loadWasmWallet(
 }
 
 /**
+ * Follows `address` with a view key in the page. Null means the wasm bundle
+ * predates watches (rebuild with `pnpm wasm`); a malformed key or address
+ * throws the bundle's own message.
+ */
+export async function loadWasmWatch(
+  viewKey: string,
+  address: AddressLike,
+  url = "/wasm/drypt_wasm.js",
+): Promise<WasmWatch | null> {
+  const loaded = await loadGlue(url);
+  if (!loaded?.WasmWatch) return null;
+  return new loaded.WasmWatch(viewKey, JSON.stringify(address));
+}
+
+/** The address a receive card names: two hex KEM keys. */
+export type AddressLike = { view_pk: string; spend_pk: string };
+
+/**
  * Derives an issuer's public commitment from its signing seed, in the page.
  * Null means the wasm bundle is unavailable.
  */
@@ -198,6 +248,68 @@ export async function signMark(
     asset: text(answer.asset, "mark.asset"),
     issuer_key: text(answer.issuer_key, "mark.issuer_key"),
     signature: text(answer.signature, "mark.signature"),
+  };
+}
+
+/**
+ * Signs a receive card with the unlocked wallet. Null means the bundle
+ * predates cards (rebuild with `pnpm wasm`); the keys stay in the page.
+ */
+export function signReceive(
+  wallet: WasmWallet,
+  request: SignReceiveRequest,
+): SignedCard | null {
+  if (!wallet.sign_receive) return null;
+  const answer = object(JSON.parse(wallet.sign_receive(JSON.stringify(request))), "receive card");
+  if ("error" in answer) {
+    exact(answer, "receive card", ["error"]);
+    throw new Error(text(answer.error, "receive card error"));
+  }
+  exact(answer, "receive card", ["card", "signature", "verifying_key"]);
+  const card = object(answer.card, "card");
+  exact(card, "card", ["address", "handle", "issued"]);
+  const address = object(card.address, "card.address");
+  exact(address, "card.address", ["spend_pk", "view_pk"]);
+  const handle = card.handle === null ? null : text(card.handle, "card.handle");
+  return {
+    card: {
+      address: {
+        view_pk: text(address.view_pk, "card.address.view_pk"),
+        spend_pk: text(address.spend_pk, "card.address.spend_pk"),
+      },
+      handle,
+      issued: count(card.issued, "card.issued"),
+    },
+    verifying_key: text(answer.verifying_key, "card.verifying_key"),
+    signature: text(answer.signature, "card.signature"),
+  };
+}
+
+/**
+ * Checks a signed receive card in the page. Null means the bundle predates
+ * the check (rebuild with `pnpm wasm`); an invalid card throws.
+ */
+export async function verifyReceive(
+  card: string,
+  url = "/wasm/drypt_wasm.js",
+): Promise<VerifiedCard | null> {
+  const loaded = await loadGlue(url);
+  if (!loaded?.verify_receive) return null;
+  const answer = object(JSON.parse(loaded.verify_receive(card)), "verified card");
+  if ("error" in answer) {
+    exact(answer, "verified card", ["error"]);
+    throw new Error(text(answer.error, "verified card error"));
+  }
+  exact(answer, "verified card", ["address", "handle", "issued"]);
+  const address = object(answer.address, "verified card.address");
+  exact(address, "verified card.address", ["spend_pk", "view_pk"]);
+  return {
+    address: {
+      view_pk: text(address.view_pk, "verified card.address.view_pk"),
+      spend_pk: text(address.spend_pk, "verified card.address.spend_pk"),
+    },
+    handle: answer.handle === null ? null : text(answer.handle, "verified card.handle"),
+    issued: count(answer.issued, "verified card.issued"),
   };
 }
 

@@ -14,7 +14,7 @@
 
 export const VAULT_KEY = "drypt.vault.v1";
 
-export const SLOTS = ["notes", "issuers", "minted", "tracked", "contacts", "history"] as const;
+export const SLOTS = ["notes", "issuers", "minted", "tracked", "contacts", "history", "watch"] as const;
 
 export type Slot = (typeof SLOTS)[number];
 
@@ -26,6 +26,7 @@ export const LEGACY_KEYS: Record<Slot, string> = {
   tracked: "drypt.tracked",
   contacts: "drypt.addressbook.v1",
   history: "drypt.history.v1",
+  watch: "drypt.watch.v1",
 };
 
 /** The decrypted document: one JSON string per custody slot. */
