@@ -66,6 +66,11 @@ function webToken(token: string): WebToken | null {
     ) {
       return null;
     }
+    // The parameters travel with the token, so they are attacker-editable: a
+    // restored kit must not be able to weaken the passphrase's stretching.
+    if (kdf.m < 8_192 || kdf.m > 1_048_576 || kdf.t < 1 || kdf.t > 10 || kdf.p < 1 || kdf.p > 4) {
+      return null;
+    }
     return {
       kdf: { salt: kdf.salt, m: kdf.m, t: kdf.t, p: kdf.p },
       nonce: value.nonce,
@@ -220,6 +225,69 @@ export function mountVaultGate(): Promise<void> {
       panel.append(reset);
     }
 
+    /** The web dead end: the passphrase is gone. Two clicks, then erase. */
+    function offerWebReset(): void {
+      if (panel.querySelector(".gate-reset")) return;
+      const reset = el(
+        "button",
+        { class: "onboarding-skip gate-reset", type: "button" },
+        "Forgot your passphrase? Erase this vault and start over",
+      );
+      let armed = false;
+      reset.addEventListener("click", () => {
+        if (!armed) {
+          armed = true;
+          reset.textContent = "Click again to erase it - its notes become unrecoverable";
+          return;
+        }
+        localStorage.removeItem(VAULT_KEY);
+        location.reload();
+      });
+      panel.append(reset);
+    }
+
+    /** Puts a recovery kit's vault record back, then reloads into unlock. */
+    function offerRestore(): void {
+      const input = el("input", {
+        type: "file",
+        accept: "application/json,.json",
+        "aria-label": "Recovery kit file",
+      });
+      const note = el("p", { class: "feedback", "aria-live": "polite" });
+      input.addEventListener("change", () => {
+        void (async () => {
+          const file = input.files?.[0];
+          if (!file) return;
+          try {
+            const parsed: unknown = JSON.parse(await file.text());
+            if (typeof parsed !== "object" || parsed === null) {
+              throw new Error("That is not a drypt recovery kit.");
+            }
+            const kit = parsed as { kind?: unknown; vault?: unknown };
+            if (kit.kind !== "drypt-recovery") throw new Error("That is not a drypt recovery kit.");
+            const vault = kit.vault as { version?: unknown; token?: unknown } | undefined;
+            if (!vault || vault.version !== 1 || typeof vault.token !== "string") {
+              throw new Error("The kit has no readable vault record.");
+            }
+            localStorage.setItem(VAULT_KEY, JSON.stringify({ version: 1, token: vault.token }));
+            location.reload();
+          } catch (error) {
+            note.textContent = message(error);
+            note.dataset.tone = "error";
+          }
+        })();
+      });
+      panel.append(
+        el(
+          "div",
+          { class: "gate-restore" },
+          el("p", { class: "lede" }, "Restoring a machine? Open the recovery kit you exported in Settings."),
+          input,
+          note,
+        ),
+      );
+    }
+
     function fail(error: unknown): void {
       feedback.textContent = message(error);
       feedback.dataset.tone = "error";
@@ -291,7 +359,7 @@ export function mountVaultGate(): Promise<void> {
         finish();
         return;
       }
-      if (passphrase.value.length < 8) throw new Error("Use at least 8 characters.");
+      if (passphrase.value.length < 12) throw new Error("Use at least 12 characters.");
       if (passphrase.value !== confirm.value) throw new Error("The passphrases do not match.");
       const kdf: Kdf = { salt: randomHex(16), ...KDF };
       const key = await deriveKey(passphrase.value, kdf);
@@ -349,6 +417,7 @@ export function mountVaultGate(): Promise<void> {
           "Your passphrase decrypts this browser's notes and issuer keys. It never leaves the page.";
         passphrase.autocomplete = "current-password";
         form.append(passphrase, submit);
+        offerWebReset();
         passphrase.focus();
       } else {
         title.textContent = "Create your vault";
@@ -358,6 +427,7 @@ export function mountVaultGate(): Promise<void> {
         passphrase.autocomplete = "new-password";
         confirm.autocomplete = "new-password";
         form.append(passphrase, confirm, submit);
+        offerRestore();
         passphrase.focus();
       }
     }

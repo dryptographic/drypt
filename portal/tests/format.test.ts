@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatPercent, formatWad, parseWad, shortHex } from "../src/format.ts";
+import { formatPercent, formatUnits, formatWad, parseWad, shortHex } from "../src/format.ts";
 
 const WAD = 10n ** 18n;
 const MAX_WAD = (1n << 128n) - 1n;
@@ -43,6 +43,18 @@ test("formatWad and parseWad round-trip", () => {
   for (const value of [0n, 1n, 999n, WAD - 1n, WAD, WAD + 1n, MAX_WAD]) {
     assert.equal(parseWad(formatWad(value)), value.toString(), value.toString());
   }
+});
+
+test("formatUnits renders an asset's own decimals", () => {
+  assert.equal(formatUnits(0, 6), "0");
+  assert.equal(formatUnits(1, 6), "0.000001");
+  assert.equal(formatUnits(1_234_567n, 6), "1.234567");
+  assert.equal(formatUnits(1_000_000n, 6), "1");
+  assert.equal(formatUnits(10n ** 18n, 18), "1");
+  assert.equal(formatUnits(42, 0), "42");
+  // Trailing zeros go, leading ones stay.
+  assert.equal(formatUnits(1_500_000n, 6), "1.5");
+  assert.equal(formatUnits(100_010n, 6), "0.10001");
 });
 
 test("formatPercent is basis-point exact", () => {

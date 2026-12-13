@@ -1,8 +1,8 @@
 /**
  * Encrypted custody: one sealed document for everything this browser holds.
  *
- * The four plaintext stores - sealed notes, issuer seeds, minted notes, and
- * tracked commitments - migrate into `drypt.vault.v1` when the vault is
+ * The plaintext stores - sealed notes, issuer seeds, minted notes, tracked
+ * commitments, contacts and activity - migrate into `drypt.vault.v1` when the vault is
  * installed, and a legacy key is deleted only after the encrypted write that
  * carries it succeeded. The screens keep their synchronous read/write shape:
  * an installed vault is an in-memory document that persists in the background,
@@ -14,7 +14,7 @@
 
 export const VAULT_KEY = "drypt.vault.v1";
 
-export const SLOTS = ["notes", "issuers", "minted", "tracked"] as const;
+export const SLOTS = ["notes", "issuers", "minted", "tracked", "contacts", "history"] as const;
 
 export type Slot = (typeof SLOTS)[number];
 
@@ -24,13 +24,23 @@ export const LEGACY_KEYS: Record<Slot, string> = {
   issuers: "drypt.issuers",
   minted: "drypt.minted",
   tracked: "drypt.tracked",
+  contacts: "drypt.addressbook.v1",
+  history: "drypt.history.v1",
 };
 
 /** The decrypted document: one JSON string per custody slot. */
 export type CustodyDocument = {
   version: 1;
+  /** The active profile's slots. Every read and write goes through here. */
   slots: Partial<Record<Slot, string>>;
+  /** The other profiles' slots, by name. */
+  profiles?: Record<string, Partial<Record<Slot, string>>>;
+  /** The active profile's name. */
+  active?: string;
 };
+
+/** The profile every vault starts with. */
+export const DEFAULT_PROFILE = "Main";
 
 /** The slice of storage custody needs; tests pass a Map-backed double. */
 export type CustodyStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -93,16 +103,32 @@ export async function openCustody(
     return null;
   }
   if (typeof parsed !== "object" || parsed === null) return null;
-  const document = parsed as { version?: unknown; slots?: unknown };
+  const document = parsed as { version?: unknown; slots?: unknown; profiles?: unknown; active?: unknown };
   if (document.version !== 1 || typeof document.slots !== "object" || document.slots === null) {
     return null;
   }
-  const raw = document.slots as Record<string, unknown>;
-  const slots: CustodyDocument["slots"] = {};
-  for (const slot of SLOTS) {
-    if (typeof raw[slot] === "string") slots[slot] = raw[slot];
+  const readSlots = (value: unknown): CustodyDocument["slots"] => {
+    const slots: CustodyDocument["slots"] = {};
+    if (typeof value !== "object" || value === null) return slots;
+    const raw = value as Record<string, unknown>;
+    for (const slot of SLOTS) {
+      if (typeof raw[slot] === "string") slots[slot] = raw[slot];
+    }
+    return slots;
+  };
+  const opened: CustodyDocument = { version: 1, slots: readSlots(document.slots) };
+  if (typeof document.profiles === "object" && document.profiles !== null) {
+    const profiles: Record<string, CustodyDocument["slots"]> = {};
+    for (const [name, value] of Object.entries(document.profiles as Record<string, unknown>)) {
+      if (name.length === 0 || name.length > 32) continue;
+      profiles[name] = readSlots(value);
+    }
+    if (Object.keys(profiles).length > 0) opened.profiles = profiles;
   }
-  return { version: 1, slots };
+  if (typeof document.active === "string" && document.active.length > 0 && document.active.length <= 32) {
+    opened.active = document.active;
+  }
+  return opened;
 }
 
 /**
@@ -115,6 +141,7 @@ export function installCustody(
   cipher: CustodyCipher,
   document: CustodyDocument,
 ): void {
+  document.active ??= DEFAULT_PROFILE;
   installed = { storage, cipher, document, pending: [], writing: Promise.resolve() };
   for (const slot of SLOTS) {
     if (slot in document.slots) continue;
@@ -136,6 +163,66 @@ export function releaseCustody(): void {
 /** Whether an unlocked custody is installed. */
 export function custodyInstalled(): boolean {
   return installed !== null;
+}
+
+/** The profile whose slots are live. */
+export function activeProfile(): string {
+  return installed?.document.active ?? DEFAULT_PROFILE;
+}
+
+/** Every profile name, the active one included, sorted. */
+export function profileNames(): string[] {
+  const document = installed?.document;
+  if (!document) return [];
+  const names = new Set(Object.keys(document.profiles ?? {}));
+  names.add(document.active ?? DEFAULT_PROFILE);
+  return [...names].sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * Makes `name` the live profile, stashing the current one first. The caller
+ * should reload afterwards: screens hold values read from the old profile.
+ */
+export function switchProfile(name: string): boolean {
+  if (!installed) return false;
+  const document = installed.document;
+  const current = document.active ?? DEFAULT_PROFILE;
+  if (name === current) return true;
+  const profiles = (document.profiles ??= {});
+  profiles[current] = document.slots;
+  document.slots = profiles[name] ?? {};
+  document.active = name;
+  persist(installed);
+  return true;
+}
+
+/** Adds an empty profile and switches to it. */
+export function createProfile(name: string): boolean {
+  if (!installed) return false;
+  const trimmed = name.trim();
+  if (trimmed.length === 0 || trimmed.length > 32) return false;
+  if (profileNames().includes(trimmed)) return false;
+  const document = installed.document;
+  const current = document.active ?? DEFAULT_PROFILE;
+  const profiles = (document.profiles ??= {});
+  profiles[current] = document.slots;
+  profiles[trimmed] = {};
+  document.slots = {};
+  document.active = trimmed;
+  persist(installed);
+  return true;
+}
+
+/** Deletes a non-active profile. The active one is refused. */
+export function deleteProfile(name: string): boolean {
+  if (!installed) return false;
+  const document = installed.document;
+  const current = document.active ?? DEFAULT_PROFILE;
+  if (name === current) return false;
+  if (!document.profiles || !(name in document.profiles)) return false;
+  delete document.profiles[name];
+  persist(installed);
+  return true;
 }
 
 /** One slot's raw JSON, or null without a vault (or before migration). */

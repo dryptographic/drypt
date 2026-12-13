@@ -169,8 +169,10 @@ export function mountNodeStatus(host: HTMLElement): () => void {
       if (isDesktop()) {
         await nodeStart();
         // A respawned sidecar gets a fresh per-launch token; the one from
-        // boot would answer 401 on every call.
-        setAuthToken((await nodeToken()) ?? "");
+        // boot would answer 401 on every call. Null means "no new token"
+        // (the node was already running), so the old one must survive.
+        const token = await nodeToken();
+        if (token !== null) setAuthToken(token);
       }
       await refresh();
       retry.disabled = false;
@@ -181,9 +183,26 @@ export function mountNodeStatus(host: HTMLElement): () => void {
     if (details.open) void refreshLog();
   });
 
+  // A `<details>` popover closes on nothing by itself: Escape and a click
+  // outside are the contract every other popover in the app should keep.
+  function onKeydown(event: KeyboardEvent): void {
+    if (event.key !== "Escape" || !details.open) return;
+    details.open = false;
+    details.querySelector("summary")?.focus();
+  }
+  function onPointerDown(event: PointerEvent): void {
+    if (!details.open) return;
+    if (event.target instanceof Node && details.contains(event.target)) return;
+    details.open = false;
+  }
+  document.addEventListener("keydown", onKeydown);
+  document.addEventListener("pointerdown", onPointerDown);
+
   void refresh();
   return () => {
     disposed = true;
+    document.removeEventListener("keydown", onKeydown);
+    document.removeEventListener("pointerdown", onPointerDown);
     if (timer !== null) {
       window.clearTimeout(timer);
       timer = null;

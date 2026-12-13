@@ -19,12 +19,17 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-export function screenHead(eyebrow: string, title: string, lede: string | HTMLElement): HTMLElement {
+export function screenHead(
+  eyebrow: string,
+  title: string,
+  lede: string | HTMLElement,
+  state?: StateKind,
+): HTMLElement {
   return el(
     "header",
     { class: "head" },
     el("p", { class: "eyebrow" }, eyebrow),
-    el("h1", {}, title),
+    el("div", { class: "head-title" }, el("h1", {}, title), state ? stateBadge(state) : ""),
     typeof lede === "string" ? el("p", { class: "lede" }, lede) : lede,
   );
 }
@@ -59,6 +64,24 @@ export function glossaryNote(summary: string, terms: string[]): HTMLElement {
 
 export function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** What a screen's numbers actually come from. */
+export type StateKind = "live" | "sandbox" | "readonly";
+
+const STATE_LABELS: Record<StateKind, { label: string; title: string }> = {
+  live: { label: "live", title: "Custody: these are your keys and your money." },
+  sandbox: {
+    label: "devnet sandbox",
+    title: "Served by the node's demo state - not connected to your wallet's money.",
+  },
+  readonly: { label: "read-only", title: "Read from the chain; nothing here can spend." },
+};
+
+/** One badge language for every money surface: live, sandbox or read-only. */
+export function stateBadge(kind: StateKind): HTMLElement {
+  const { label, title } = STATE_LABELS[kind];
+  return el("span", { class: `chip state-${kind}`, title }, label);
 }
 
 /**

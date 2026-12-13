@@ -18,6 +18,21 @@ export function parseWad(text: string): string | null {
   return wad <= MAX_WAD ? wad.toString() : null;
 }
 
+/**
+ * An integer base-unit amount in an asset's own decimals: `1234567` at six
+ * decimals is `1.234567`. Trailing zeros are dropped, never the leading ones.
+ */
+export function formatUnits(value: string | bigint, decimals: number): string {
+  const units = typeof value === "bigint" ? value : BigInt(value);
+  if (decimals <= 0) return units.toString();
+  const base = 10n ** BigInt(decimals);
+  const whole = units / base;
+  const fraction = units % base;
+  return fraction === 0n
+    ? whole.toString()
+    : `${whole}.${fraction.toString().padStart(decimals, "0").replace(/0+$/, "")}`;
+}
+
 export function formatPercent(value: string | null): string {
   if (value === null) return "n/a";
   const basisPoints = BigInt(value) / (WAD / 10_000n);

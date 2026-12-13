@@ -182,6 +182,7 @@ export function mountVault(root: HTMLElement): () => void {
         "DRIP is a dollar-pegged unit you borrow against collateral - a loan against a deposit. Keep it healthy: below 120% it can be liquidated, and you can always repay it to get your collateral back.",
         ["stable unit", "vault"],
       ),
+      "sandbox",
     ),
     stateSlot,
     el(

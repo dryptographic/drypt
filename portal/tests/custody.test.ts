@@ -10,13 +10,18 @@ import test from "node:test";
 import {
   LEGACY_KEYS,
   VAULT_KEY,
+  activeProfile,
+  createProfile,
   custodyValue,
+  deleteProfile,
   flushCustody,
   installCustody,
   openCustody,
+  profileNames,
   readVaultRecord,
   releaseCustody,
   setCustodyValue,
+  switchProfile,
   type CustodyCipher,
   type CustodyDocument,
   type CustodyStorage,
@@ -58,6 +63,8 @@ const LEGACY: Record<Slot, string> = {
   issuers: JSON.stringify({ ["cd".repeat(32)]: "ef".repeat(32) }),
   minted: JSON.stringify([{ asset: "00".repeat(32) }]),
   tracked: JSON.stringify(["ab".repeat(32)]),
+  contacts: JSON.stringify([]),
+  history: JSON.stringify([]),
 };
 
 function seedLegacy(storage: MemoryStorage): void {
@@ -146,4 +153,86 @@ test("a malformed vault record is ignored", async () => {
     storage.setItem(VAULT_KEY, raw);
     assert.equal(readVaultRecord(storage), null, raw);
   }
+});
+
+/** Flushes, reopens and reinstalls the sealed document. */
+async function reopen(storage: MemoryStorage): Promise<void> {
+  await flushCustody();
+  releaseCustody();
+  const document = await openCustody(storage, cipher());
+  assert.ok(document, "the sealed document opens with the same key");
+  installCustody(storage, cipher(), document);
+}
+
+test("a fresh vault has one default profile", () => {
+  installCustody(new MemoryStorage(), cipher(), empty());
+  assert.equal(activeProfile(), "Main");
+  assert.deepEqual(profileNames(), ["Main"]);
+  releaseCustody();
+});
+
+test("each profile keeps its own slots across a reopen", async () => {
+  const storage = new MemoryStorage();
+  installCustody(storage, cipher(), empty());
+  setCustodyValue("notes", "[main]");
+
+  assert.ok(createProfile("Treasury"));
+  assert.equal(activeProfile(), "Treasury");
+  assert.equal(custodyValue("notes"), null);
+  setCustodyValue("notes", "[treasury]");
+
+  await reopen(storage);
+  assert.equal(activeProfile(), "Treasury");
+  assert.equal(custodyValue("notes"), "[treasury]");
+  assert.deepEqual(profileNames(), ["Main", "Treasury"]);
+
+  assert.ok(switchProfile("Main"));
+  assert.equal(custodyValue("notes"), "[main]");
+
+  await reopen(storage);
+  assert.equal(activeProfile(), "Main");
+  assert.equal(custodyValue("notes"), "[main]");
+  releaseCustody();
+});
+
+test("createProfile refuses duplicates and blank names", () => {
+  installCustody(new MemoryStorage(), cipher(), empty());
+  assert.equal(createProfile(""), false);
+  assert.equal(createProfile("Main"), false);
+  assert.equal(createProfile("x".repeat(33)), false);
+  assert.ok(createProfile("Savings"));
+  assert.equal(createProfile("Savings"), false);
+  releaseCustody();
+});
+
+test("deleteProfile removes only non-active profiles", async () => {
+  const storage = new MemoryStorage();
+  installCustody(storage, cipher(), empty());
+  assert.ok(createProfile("Old"));
+  assert.equal(deleteProfile("Old"), false, "the active profile cannot be deleted");
+  assert.ok(switchProfile("Main"));
+  assert.equal(deleteProfile("Missing"), false);
+  assert.ok(deleteProfile("Old"));
+  assert.deepEqual(profileNames(), ["Main"]);
+  await reopen(storage);
+  assert.deepEqual(profileNames(), ["Main"]);
+  releaseCustody();
+});
+
+test("a vault written before profiles decodes as one profile", async () => {
+  const storage = new MemoryStorage();
+  storage.setItem(
+    VAULT_KEY,
+    JSON.stringify({
+      version: 1,
+      token: `k1:${JSON.stringify({ version: 1, slots: { notes: "[legacy]" } })}`,
+    }),
+  );
+  const document = await openCustody(storage, cipher());
+  assert.ok(document);
+  assert.equal(document.active, undefined);
+  installCustody(storage, cipher(), document);
+  assert.equal(activeProfile(), "Main");
+  assert.equal(custodyValue("notes"), "[legacy]");
+  releaseCustody();
 });

@@ -5,6 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#04161c" />
+    <!--
+      The browser build had no policy; the desktop shell's own CSP still
+      intersects with this one. 'wasm-unsafe-eval' is for the in-page node and
+      wallet, blob: for the dev-mode wasm glue, and ipc: keeps the Tauri bridge
+      reachable when this document runs inside the shell.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:* https:; object-src 'none'; base-uri 'none'; form-action 'self'"
+    />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>drypt · portal</title>
   </head>

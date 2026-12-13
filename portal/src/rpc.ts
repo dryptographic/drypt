@@ -132,6 +132,31 @@ export class NodeError extends Error {
   }
 }
 
+/** How long one node request may take before it is aborted. */
+export const REQUEST_TIMEOUT_MS = 15_000;
+
+/**
+ * `fetch` with a deadline: a hung node must not leave a screen spinning, or
+ * the node chip's poll permanently busy. The abort surfaces as a NodeError
+ * that names the timeout instead of a generic outage.
+ */
+async function request(url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch {
+    throw new NodeError(
+      endpoint,
+      controller.signal.aborted
+        ? `Node did not answer within ${REQUEST_TIMEOUT_MS / 1000}s.`
+        : "Node unreachable.",
+    );
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 async function post(path: string, body: unknown): Promise<unknown> {
   if (transport === "wasm" && path === "/rpc") {
     const answer = handleWasm(JSON.stringify(body));
@@ -143,16 +168,11 @@ async function post(path: string, body: unknown): Promise<unknown> {
       }
     }
   }
-  let response: Response;
-  try {
-    response = await fetch(`${endpoint}${path}`, {
-      method: "POST",
-      headers: headers(),
-      body: JSON.stringify(body),
-    });
-  } catch {
-    throw new NodeError(endpoint, "Node unreachable.");
-  }
+  const response = await request(`${endpoint}${path}`, {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify(body),
+  });
   if (!response.ok) throw new NodeError(endpoint, `Node answered ${response.status}.`);
   try {
     return (await response.json()) as unknown;
@@ -170,12 +190,7 @@ export const NODE_API = 2;
 
 /** Liveness (`GET /health`), plus the wire protocol and API level. */
 export async function fetchHealth(): Promise<{ status: string; protocol: string; api: number }> {
-  let response: Response;
-  try {
-    response = await fetch(`${endpoint}/health`, { headers: authHeaders() });
-  } catch {
-    throw new NodeError(endpoint, "Node unreachable.");
-  }
+  const response = await request(`${endpoint}/health`, { headers: authHeaders() });
   if (!response.ok) {
     throw new NodeError(endpoint, `Node answered ${response.status} for /health.`);
   }

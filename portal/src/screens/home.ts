@@ -1,27 +1,18 @@
 import { mountDroplet } from "../droplet";
 import { loadNotes } from "../notes";
-import { fetchStatus, type Status } from "../rpc";
-import { el, nodeProblem, problem, screenHead, spinner } from "../ui";
+import { loadSettings } from "../settings";
+import { el, screenHead, stateBadge } from "../ui";
+import type { StateKind } from "../ui";
 
 /**
- * The first screen: what drypt is, whether the node answers, what this browser
- * holds, and the three places worth going next. Cloud stays reachable as
- * "Network" - a block explorer is a tool, not a front door.
+ * The first screen: what drypt is, what this browser holds, and the places
+ * worth going next. The node's own vitals live in the header chip, so Home
+ * does not repeat them; tools that run on the node's devnet sandbox say so
+ * right where they are offered.
  */
 export function mountHome(root: HTMLElement): () => void {
-  const nodeSlot = el("div", { class: "slot" });
   const notes = loadNotes();
-
-  async function loadNode(): Promise<void> {
-    nodeSlot.replaceChildren(spinner("Reading the node…"));
-    try {
-      nodeSlot.replaceChildren(nodeView(await fetchStatus()));
-    } catch (error) {
-      nodeSlot.replaceChildren(
-        problem("Node unreachable", nodeProblem(error), () => void loadNode()),
-      );
-    }
-  }
+  const masked = loadSettings().hideBalances;
 
   const hero = el("section", { class: "card home-hero" });
   const stopDroplet = mountDroplet(hero);
@@ -40,7 +31,8 @@ export function mountHome(root: HTMLElement): () => void {
       el(
         "p",
         { class: "hero-number" },
-        notes.length === 0 ? "0" : String(notes.length),
+        masked ? "•••" : String(notes.length),
+        el("span", { class: "hero-unit" }, notes.length === 1 ? "note" : "notes"),
       ),
       el(
         "p",
@@ -51,14 +43,25 @@ export function mountHome(root: HTMLElement): () => void {
       ),
       el("a", { class: "button ghost", href: "#/wallet" }, "See your money"),
     ),
-    nodeSlot,
     el(
       "nav",
       { class: "home-actions", "aria-label": "Where to go next" },
       action("#/wallet", "Wallet", "Your money", "Hold, send and receive it - and claim an @handle so people can find you."),
-      action("#/assets", "Create", "Make a coin", "Name it, choose who can mint it, and get a scannable mark."),
-      action("#/market", "Market", "Find and trade coins", "Search every minted coin, see its market, swap or open one."),
-      action("#/vault", "Stable", "Borrow DRIP", "Mint the dollar unit against collateral - a loan you can repay."),
+      action("#/create", "Create", "Make a coin", "Name it, choose who can mint it, and get a scannable mark."),
+      action(
+        "#/market",
+        "Market",
+        "Find and trade coins",
+        "Search every minted coin and inspect its market. Swaps run on the node's devnet pool state, not on the money in your wallet.",
+        "sandbox",
+      ),
+      action(
+        "#/stable",
+        "Stable",
+        "Mint the dollar unit",
+        "Borrow DRIP against collateral - a loan you can repay. This runs on the node's devnet sandbox, not your wallet.",
+        "sandbox",
+      ),
     ),
     el(
       "section",
@@ -78,44 +81,22 @@ export function mountHome(root: HTMLElement): () => void {
     ),
   );
 
-  void loadNode();
   return stopDroplet;
 }
 
-function action(href: string, eyebrow: string, title: string, note: string): HTMLElement {
+function action(
+  href: string,
+  eyebrow: string,
+  title: string,
+  note: string,
+  state?: StateKind,
+): HTMLElement {
   return el(
     "a",
     { class: "home-action", href },
     el("p", { class: "eyebrow" }, eyebrow),
-    el("h2", {}, title),
+    el("div", { class: "action-title" }, el("h2", {}, title), state ? stateBadge(state) : ""),
     el("p", { class: "card-note" }, note),
-  );
-}
-
-function nodeView(status: Status): HTMLElement {
-  return el(
-    "article",
-    { class: "card home-node" },
-    el(
-      "header",
-      { class: "status-head" },
-      el(
-        "div",
-        {},
-        el("p", { class: "eyebrow" }, "Network"),
-        el("p", { class: "hero-number" }, String(status.height)),
-      ),
-      el("span", { class: "chip ok" }, "online"),
-    ),
-    el(
-      "dl",
-      { class: "stats" },
-      el("div", { class: "pair" }, el("dt", {}, "network"), el("dd", {}, status.protocol)),
-      el("div", { class: "pair" }, el("dt", {}, "app version"), el("dd", {}, status.version)),
-      el("div", { class: "pair" }, el("dt", {}, "blocks so far"), el("dd", {}, String(status.height))),
-      el("div", { class: "pair" }, el("dt", {}, "sealed notes"), el("dd", {}, String(status.notes))),
-    ),
-    el("a", { class: "button ghost", href: "#/cloud" }, "Browse the chain"),
   );
 }
 

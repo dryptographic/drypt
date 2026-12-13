@@ -736,19 +736,21 @@ fn record_if_mutating(state: &mut ServeState, route: &str, body: &str) -> Result
     state.record(route, body)
 }
 
-/// Origins the local node answers to a browser: the Vite dev server and the
-/// Tauri webview. Anything else is never echoed and its preflight is refused.
+/// Origins the local node answers to a browser: the Tauri webview, and - in a
+/// debug build only - the Vite dev server. A release binary must not answer a
+/// page from localhost:5173, so the dev origins are compiled out of it.
+/// Anything else is never echoed and its preflight is refused.
 fn allowed_origin(origin: Option<&str>) -> Option<&str> {
-    const ALLOWED: [&str; 5] = [
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
+    const DESKTOP: [&str; 3] = [
         "tauri://localhost",
         "http://tauri.localhost",
         "https://tauri.localhost",
     ];
+    const DEV: [&str; 2] = ["http://localhost:5173", "http://127.0.0.1:5173"];
     let origin = origin?;
-    ALLOWED
+    DESKTOP
         .iter()
+        .chain(DEV.iter().filter(|_| cfg!(debug_assertions)))
         .find(|allowed| allowed.eq_ignore_ascii_case(origin))
         .copied()
 }

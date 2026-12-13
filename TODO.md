@@ -4,6 +4,13 @@ _Updated 2026-12-12._
 
 ## Done and verified
 
+- **Worklist: address book, activity history, custody profiles (2026-12-13)**
+  - Address book (`portal/src/address-book.ts`): saved recipients live in custody beside notes, strictly decoded and capped at 200; a saved contact fills the Send form.
+  - Activity history (`portal/src/history.ts`): every send and import appends one entry (asset, amount, counterparty, block, height) to custody, newest first and capped at 100, listed under Activity.
+  - Multi-profile custody (`portal/src/custody.ts`): the sealed document carries named profiles; `slots` stays the active profile so every call site is unchanged, an older vault decodes as "Main", and Settings creates, switches and deletes profiles.
+  - Verified: portal 81 tests 0 failures (format, notes, wire, sandbox, custody, address book, history), typecheck and build green.
+  - Still open: watch-only mode and signed receive cards both need new wasm exports (the wasm32 target is blocked in this environment); the issuer studio's mint console already ships as "Coins you can mint" on Create.
+
 - **Market, marks and handles (2026-12-12, power session)**
   - `POST /directory`: a signed @handle directory. A claim signs the canonical handle and the receiving address with a key derived from the wallet's spend seed (`drypt-rpc::handle_claim_message`, `drypt-wallet::sign_handle`, wasm `WasmWallet.handle_claim`); the node verifies it and enforces one owner per handle. Journaled beside the sandbox engines, no consensus change.
   - Mint marks: `POST /asset {"action":"mark"}` stores an image sealed to the asset id (AES-GCM, `portal/src/mint-mark.ts`) and signed by the issuer over the asset id and the sealed hash (`drypt-asset::mark_message`, wasm `sign_mark`). The state carries `mark` per asset; the portal renders a QR at error correction H with the logo in its center, encoding `drypt://asset/<id>`.

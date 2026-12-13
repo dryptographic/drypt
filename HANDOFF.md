@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 2/74 tasks open · updated 2026-12-11T22:34:13.082Z
+> dabba perpetual ledger — 12/140 tasks open · updated 2026-12-13T01:28:03.700Z
 
 ## Goal
 
@@ -86,6 +86,72 @@ the protocol underneath it.
 - [x] Run workspace + portal gates at HEAD
 - [x] Update HANDOFF.md with the final session state and commit
 - [x] Close the loop with the handoff summary
+- [x] P0 · runtime calm - `portal/src/screens/cloud.ts:60` self-schedules with `setTimeout`, no fixed interval
+- [x] P0 · transport truth - `portal/src/rpc.ts:151` `fetchHealth`, `portal/src/rpc.ts:107` `NodeError`
+- [x] P0 · node status surface - `portal/src/node-status.ts:24` `mountNodeStatus`, styles at `portal/src/styles.css:984`
+- [x] P0 · non-blocking sidecar - `desktop/src/main.rs:242` spawns it, `desktop/src/main.rs:209` reaps it with `try_wait`
+- [x] P0 · status command - `desktop/src/main.rs:409` `node_status`, mirror at `portal/src/desktop.ts:68`
+- [x] P0 · Home screen - `portal/src/screens/home.ts`
+- [x] P0 · honest errors - `portal/src/ui.ts:91` `nodeProblem`
+- [x] P1 · mark - `portal/src/mark.ts` droplet SVG
+- [x] P1 · header + .mark styles - `portal/src/styles.css:104`
+- [x] P1 · favicon - `portal/index.html:8`
+- [x] P1 · onboarding + tests - `portal/src/onboarding.ts`, `portal/tests/onboarding.test.ts`
+- [x] P1 · glossary + Help menu - `portal/src/glossary.ts`, `portal/src/help.ts:15`
+- [x] P1 · screen ledes - `screenHead` in all six screens
+- [x] P2 · keychain vault - `desktop/src/keychain.rs` + `desktop/src/vault.rs`
+- [x] P2 · wasm vault primitives - `crates/drypt-wasm/src/lib.rs:248`
+- [x] P2 · encrypted custody - `portal/src/custody.ts`
+- [x] P2 · vault gate - `portal/src/vault-gate.ts`
+- [x] P2 · auto-lock - `portal/src/lock.ts`
+- [x] P2 · CSP + config test - `desktop/tauri.conf.json:25`, test at `desktop/src/main.rs:660`
+- [x] P2 · origin allowlist - `crates/drypt-cli/src/lib.rs:710`
+- [x] Wire STALPH font into portal (@font-face + display stack)
+- [x] Redesign palette from aquamarine to thaypley blue (thay/jot vibe)
+- [x] Audit dev-console errors in the running app and fix them
+- [x] Write tomorrow's plan to first fully functional state (`docs/functional-state-plan.md`)
+- [x] Verify: portal 51 tests, typecheck, production build; workspace 237 tests, clippy `-D warnings`
+- [ ] Commit & push to private GitHub repo (needs the remote decision)
+- [x] Write docs/dryptographic-manifest.md and link it from README.md + AGENT.md
+- [x] UI P0: vault-gate.ts focus trap, inert app, announced copy swap
+- [x] UI P0: node-status.ts accessible summary + aria-live
+- [x] UI P0: styles.css focus-visible summary, small-screen tabs, node panel
+- [x] UI P1: droplet.ts real counts or illustrative labelling
+- [x] UI P1: vault.ts/trade.ts action hierarchy + destructive confirmations
+- [x] UI P2: wallet.ts merge Tracked and Notes into one commitment list
+- [x] Typography: ship real STALPH weights or stop requesting them
+- [x] Proof-system ADR (docs/adr/0002)
+- [x] Value-conservation ADR + drypt-research spike (docs/adr/0003)
+- [x] Consensus ADR (docs/adr/0004)
+- [x] USD-rail ADR (docs/adr/0005)
+- [x] Governance docs: GOVERNANCE, SECURITY, CONTRIBUTING, CODE_OF_CONDUCT, TRADEMARK
+- [ ] Identity: drypt org + remote (blocked: org creation needs GitHub UI; no org on this account)
+- [x] Run all gates: cargo test, clippy, portal test/typecheck/build, audit pin
+- [x] Commit slices and update TODO.md with the pickup
+- [x] Desktop: detect incompatible node and start own sidecar; fix titlebar double-click
+- [x] Node: signed @handle directory (/directory) with persistence
+- [x] Node: issuer-signed, asset-sealed mint marks on /asset
+- [x] Wasm: handle claim signing + mark sealing helpers
+- [x] Portal: shared wallet session across screens
+- [x] Portal: Wallet redesign as a portfolio, not a lookup ledge
+- [x] Portal: guided mint wizard with file picker, mark, QR
+- [x] Portal: searchable Market registry with stats and guided pool/swap
+- [x] Portal: @handle registration, search on Trade, send to handle
+- [x] Copy pass: plain-language clarity without losing precision
+- [x] Verify: Rust workspace, clippy, portal tests/typecheck/build, live E2E
+- [x] Commit locally and write the handoff
+- [~] Map the app: portal UI, screens, styles, routing
+- [ ] Read product docs: spec, functional-state plan, TODO, handoff
+- [ ] Audit backend wiring: RPC, node, wallet, sandbox, custody
+- [ ] Audit privacy/security posture
+- [ ] Inventory stubs / incomplete features with evidence
+- [ ] Write the full audit + Keep/Improve/Kill/Add + 90-day roadmap
+- [x] Phase 1: custody flush on lock, custody-error banner, RPC timeout, token-safe retry, delete arming, send review, real ve
+- [x] Phase 2: grouped rail, route/label unification, Cmd-K palette, receive card (QR), empty/error states, onboarding focus/i
+- [ ] Phase 2 remainder: address book and transaction history
+- [x] Phase 3: web CSP, dev origin out of release allowlist, audit-scope extension, Market dead-end spinners, sandbox labels
+- [ ] Phase 3 remainder: watch-only mode, issuer studio, multi-profile custody, signed receive cards
+- [x] Final verification: portal typecheck + 61 tests + production build; cargo test --workspace exit 0
 
 ## State
 
@@ -449,9 +515,73 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 2/74 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-works…
+/daloop continue the HANDOFF.md ledger in this repo — 12/140 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
 
 ## Log
+
+### 2026-12-13T01:28:03.699Z — session close (think)
+- closed by: done · tasks 128/140 done
+- Mapped the remaining daloop work and delivered an implementable plan; nothing was changed (think mode). - **Ledger state** — HANDOFF.md is the daloop ledger; its only in-workspace items left are watch
+
+### 2026-12-13T01:21:26.947Z — session close (write)
+- closed by: done · tasks 128/140 done
+- Landed three of the five remaining worklist items, all verified; the other two are blocked by the wasm target in this environment. - **Address book** (`portal/src/address-book.ts`) — saved recipients 
+
+### 2026-12-13T01:05:22.865Z — session close (write)
+- closed by: done · tasks 128/140 done
+- Landed the first two phases of the 90-day plan plus the trust-critical third-phase items, all verified: the portal typechecks, its 61 tests pass, it builds, and the full Rust workspace suite exits 0. 
+
+### 2026-12-13T00:34:15.436Z — session close (write)
+- closed by: done · tasks 124/134 done
+- Delivered a complete product audit of drypt (portal + Tauri desktop + Rust node): journey map, UX and accessibility findings, feature necessity, differentiation and boilerplate detection, backend wiri
+
+### 2026-12-12T23:29:58.848Z — session close (write)
+- closed by: done · tasks 124/128 done
+- Market, mint marks and @handles shipped end to end, and the desktop no longer trusts a stale node. - **Node** — `POST /directory` (signed claims, one owner per handle, journaled, no consensus change);
+
+### 2026-12-12T19:08:05.042Z — session close (write)
+- closed by: done · tasks 112/116 done
+- The manifest pass shipped locally in eight focused commits (299ec92..9a904c6) and every gate is green. - Verified this session: cargo test --workspace 243 passed / 0 failed (6 new), clippy -D warnings
+
+### 2026-12-12T18:18:45.276Z — session close (think)
+- closed by: prose · tasks 97/100 done
+- - Write `docs/dryptographic-manifest.md` with Articles 1-15 above, and link it from `README.md` and `AGENT.md`. - **UI P0:** `portal/src/vault-gate.ts` — trap Tab inside the gate, set `#app` inert whi
+
+### 2026-12-12T16:48:13.695Z — session close (write)
+- closed by: done · tasks 97/100 done
+- drypt's first functional state is shipped and verified: the dev loop, the live per-screen E2E, and the ledger reconciliation all landed on local main, with the repo kept local-only per your call. - **
+
+### 2026-12-12T16:47:43.830Z — session close (write)
+- closed by: pause · tasks 97/100 done
+- paused after 133 iterations
+
+### 2026-12-12T16:20:40.716Z — session close (write)
+- closed by: done · tasks 75/100 done
+- Blue/STALPH identity shipped, the dev console is silenced, and the plan to drypt's first fully functional state is written, verified and committed. - **Identity** — the aquamarine theme is now the tha
+
+### 2026-12-12T15:29:25.821Z — session close (write)
+- closed by: pause · tasks 72/94 done
+- paused after 20 iterations
+
+### 2026-12-12T08:13:41.030Z — session close (write)
+- closed by: done · tasks 72/94 done
+- Executed the full P0-P4 plan for drypt: calmed the Cloud refresh loop (verified in headless Chrome that a poll no longer repaints or announces), replaced the four unexplained "unreachable" panes with 
+
+### 2026-12-12T06:49:01.576Z — session close (think)
+- closed by: prose · tasks 72/74 done
+- - **P0 · runtime calm** — In `portal/src/screens/cloud.ts`, replace the fixed `setInterval` with a self-scheduling `setTimeout`: keep the last successful status and chain content, only paint the spinn
+
+### 2026-12-12T06:20:51.471Z — session close (write)
+- closed by: done · tasks 72/74 done
+- Drypt's blank-window bug is fixed and the shipped state is fully verified: the DMG shell was compiled in Tauri dev mode, and all checks are green. - **Root cause** — `desktop/Cargo.toml` never enabled
+
+### 2026-12-12T06:10:22.268Z — session close (write)
+- closed by: prose · tasks 72/74 done
+- - **Root cause** — `desktop/Cargo.toml` never enabled Tauri's `custom-protocol` feature, so the release binary loaded `devUrl` (`http://localhost:5173`) instead of the embedded portal. With no Vite se
+
+### 2026-12-12T05:40:37.427Z — session close (write)
+- closed by: pause · tasks 72/74 done
+- paused after 10 iterations
 
 ### 2026-12-11T22:34:13.081Z — loop session 25 (write)
 - closed by: done · tasks 72/74 done
@@ -523,39 +653,3 @@ audit and a push (no remote in this sandbox).
 - hardening: `decodeResponse` now selects its variant with `Object.hasOwn` instead of `in`, so a polluted `Object.prototype` cannot make a valid answer ambiguous (`portal/src/wire.ts:264`) + regression test
 - verified: portal 33 tests, typecheck and build green; the two `[~]` tasks re-confirmed externally blocked
 - next: nothing reachable in this ledger without an auditor or push credentials; the CLI sandbox JSON handlers need a lib target before they can be fuzzed
-
-### 2026-12-11T19:23:15.901Z — loop session 19 (write)
-- closed by: done · tasks 46/48 done
-- Loop session 19 closed the last reachable ledger task: reproducible builds now pass end to end. `scripts/repro-check.sh drypt-cli` prints `reproducible: drypt-cli debug/drypt 9e691ee3…`, and `drypt-le
-
-### 2026-12-11T19:22:18Z — loop session 19 (write)
-- closed by: done · tasks 42/44 done (2 externally blocked)
-- reproducible builds closed: full `drypt-cli` double build byte-identical after normalizing copies (`9e691ee3…`), and the `drypt-ledger` rlib reproduces (`90d13a33…`)
-- fixed the recipe: `-no_uuid -no_adhoc_codesign` in RUSTFLAGS broke the build (build scripts end up unsigned and arm64 macOS refuses to run them; dyld also requires LC_UUID), so normalization moved to copies: strip -S (OSO debug map), codesign --remove-signature, zero LC_UUID
-- verified: portal typecheck green; the two `[~]` tasks re-confirmed blocked (no git remote, `~/.ssh` and gh config unreadable, no token in the environment; external audit needs an auditor)
-- next: nothing reachable in this ledger without an auditor or push credentials
-
-### 2026-12-11T19:00:04.000Z — loop session 18 (write)
-- closed by: done · tasks 41/44 done
-- Loop session 18 reconciled the ledger and shipped roadmap 6 hardening; the only open tasks are the two externally blocked ones plus reproducible builds, which stays in progress with its findings recor
-
-### 2026-12-11 (loop session 18)
-- closed by: continue · tasks 41/43 done (2 externally blocked)
-- reconciled the stale indexer sub-checklist at HEAD: six entries checked off with this session's gate output (18 binaries / 204 tests, clippy -D warnings, portal 30 tests + typecheck + build, audit snapshot 12/12)
-- fuzz hardening (roadmap 6): seeded mutation fuzzing for the block codec (drypt-ledger), the node JSON facade (drypt-node) and the peer wire codec (drypt-consensus) - 9 tests; canonicality proven by re-encoding, hostile length prefixes rejected without allocating, mutated blocks never advance the chain
-- hardening fix: `drypt serve` now enforces its 16 KiB request-head budget while reading (`read_head_line`), closing an unbounded-buffer DoS on unterminated lines; regression test expects 431 at exactly the budget
-- verified at the new HEAD: workspace 21 test binaries / 214 tests 0 failures, clippy -D warnings clean on the touched crates, portal 30 tests + typecheck + build, audit snapshot 12/12 OK
-- reproducible builds: `scripts/repro-check.sh` shipped with the full recipe (target-dir remap for both logical and physical paths, macOS `-no_uuid -no_adhoc_codesign`); rlib rebuilds and Mach-O links were proven byte-identical piecewise, the full CLI run is the remaining verification
-- remaining: external audit (needs an outside auditor) and a push (no remote/credentials in this sandbox) stay blocked; next reachable roadmap 6 items are fuzzing the remaining decoders and finishing reproducible builds
-
-### 2026-12-11T18:38:02.241Z — loop session 17 (write)
-- closed by: done · tasks 33/41 done
-- Loop session 17 shipped roadmap 5's indexer and the first multi-node devnet, all verified; the only open ledger tasks are externally blocked. - **Indexer contract** — `drypt-rpc` gained `block {height
-
-### 2026-12-11T18:27:02Z — loop session 17 (write)
-- closed by: done · tasks 2/33 open
-- roadmap 5 indexer shipped end to end: `drypt-rpc` block/blocks/nullifier contract, `drypt-node` block index served over RPC, portal wire mirror, Cloud chain browser and lookups
-- roadmap 5 network half: `drypt serve --peer URL` follower sync (dependency-free HTTP client, linear sync over RPC); live 2-node run synced 2 then 1 blocks to the same tip
-- re-scoped the two open tasks with verified evidence (no remote/credentials; the audit needs a human auditor) instead of repeating the no-op verification loop
-- verified: workspace 18 test binaries 0 failures, clippy `-D warnings` clean on rpc + node + cli, portal 30 tests + typecheck + build, audit snapshot 12/12 OK, live headless-Chrome run on a seeded 3-block node
-- remaining: fork-aware P2P (`drypt-consensus`) is not wired into `serve`; the external audit and the push are still externally blocked

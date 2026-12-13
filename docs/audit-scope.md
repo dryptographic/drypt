@@ -243,3 +243,52 @@ shasum -a 256 Cargo.lock Cargo.toml crates/drypt-crypto/Cargo.toml \
 
 Both crates are `#![forbid(unsafe_code)]` (`drypt-crypto/src/lib.rs:12`,
 `drypt-stable/src/lib.rs:12`).
+
+## Proposed next audit: the portal and the desktop shell
+
+_Added 2026-12-12. This section is a scope proposal for a **separate** review;
+it is deliberately not covered by `docs/audit-snapshot.sha256`, which pins the
+crypto and stable packages above and must not change under this heading._
+
+The first audit reviews the cryptography; the keys are handled one layer up, in
+the portal and the shell, so that layer needs its own brief.
+
+In scope: `portal/src/**` (TypeScript) and `desktop/src-tauri/src/**` (Rust),
+with `portal/tests/**` as the evidence of what is already pinned.
+
+| Area | Files | What to audit |
+| --- | --- | --- |
+| Custody | `portal/src/custody.ts`, `portal/src/vault-gate.ts` | slot migration ordering, cipher round-trips, KDF parameter bounds, passphrase policy, reset paths |
+| Note custody | `portal/src/notes.ts`, `portal/src/sealing.ts` | strict decoding, commitment verification, change handling |
+| Transport | `portal/src/wire.ts`, `portal/src/rpc.ts`, `portal/src/desktop.ts` | request framing, timeouts, token handling, error surfaces |
+| Session | `portal/src/session.ts`, `portal/src/lock.ts` | key lifetime, lock ordering against queued writes |
+| Marks | `portal/src/mint-mark.ts`, `portal/src/qr.ts` | seal/open, size limits, encoder correctness |
+| Shell | `desktop/src-tauri/src/vault.rs`, `.../main.rs`, `desktop/tauri.conf.json` | keychain use, command surface, CSP, window capabilities |
+| Node serving | `crates/drypt-cli` HTTP surface | origin allowlist, bearer handling, CORS |
+
+Assets, in order: the vault passphrase and the desktop master key; the sealed
+notes (they are the funds); issuer seeds; the node bearer token; session keys.
+
+Invariants to probe:
+
+| ID | Invariant |
+| --- | --- |
+| P1 | No plaintext custody at rest: every slot is read and written through the encrypted document. |
+| P2 | A legacy plaintext key is deleted only after the encrypted write carrying it succeeded. |
+| P3 | Locking settles queued writes first and leaves no decrypted state in memory or the DOM. |
+| P4 | Every stored or imported value is strictly decoded; a malformed note never becomes spendable or silently disappears. |
+| P5 | Secrets never reach DOM text, logs or the clipboard without an explicit user action. |
+| P6 | The wallet verifies a note's commitment on open; implicit KEM rejection is never treated as success. |
+| P7 | The webview can only reach what it needs: CSP, loopback-only node, no dev origin in a release build. |
+| P8 | KDF parameters are bounded and the passphrase floor is enforced at creation. |
+
+Known gaps a reviewer should weigh: the wasm glue is compiled only for
+`wasm32` and has no host tests; `rpc.ts`, `wasm.ts`, `desktop.ts`,
+`node-status.ts` and `session.ts` have no tests; the node uses one shared
+bearer token with no per-device authorization and no TLS of its own.
+
+Reproduce the existing portal evidence:
+
+```sh
+cd portal && node --test tests/*.test.ts && npx tsc --noEmit
+```

@@ -78,6 +78,8 @@ export function mountTrade(root: HTMLElement): () => void {
   let generation = 0;
   let debounce: number | undefined;
   const marks = new Map<string, string>();
+  /** Marks that failed to open: retried never, shown as unreadable. */
+  const unreadableMarks = new Set<string>();
 
   const registrySlot = el("div", { class: "slot", "aria-live": "polite" });
   const registryCount = el("h2", {}, "Minted registry");
@@ -208,7 +210,20 @@ export function mountTrade(root: HTMLElement): () => void {
 
   function renderRegistry(): void {
     if (registry.length === 0) {
-      registrySlot.replaceChildren(spinner("Reading the minted registry…"));
+      // `load` owns the in-flight spinner; reaching here empty means the
+      // registry really is empty - say so instead of spinning forever.
+      registrySlot.replaceChildren(
+        el(
+          "section",
+          { class: "card" },
+          el("h2", {}, "No coins yet"),
+          el(
+            "p",
+            { class: "card-note" },
+            "This node's registry is empty. Create a coin on the Create screen, or check that you are dialing the node you meant in Settings.",
+          ),
+        ),
+      );
       return;
     }
     const query = searchInput.value.trim().toLowerCase();
@@ -237,7 +252,8 @@ export function mountTrade(root: HTMLElement): () => void {
       const markSlot = el("span", { class: "market-card-mark" });
       const cached = marks.get(entry.id);
       if (cached) markSlot.append(el("img", { src: cached, alt: "" }));
-      else if (entry.mark) markSlot.append(el("span", { class: "pulse", "aria-hidden": "true" }));
+      else if (entry.mark && !unreadableMarks.has(entry.id))
+        markSlot.append(el("span", { class: "pulse", "aria-hidden": "true" }));
       else markSlot.append(el("span", { class: "mark-letter", "aria-hidden": "true" }, entry.symbol.slice(0, 1)));
       card.prepend(markSlot);
       card.addEventListener("click", () => {
@@ -306,6 +322,8 @@ export function mountTrade(root: HTMLElement): () => void {
         markSlot.append(
           el("div", { class: "mint-mark small" }, mintMarkSvg({ link: assetLink(entry.id), logo: cached })),
         );
+      } else if (unreadableMarks.has(entry.id)) {
+        markSlot.append(el("div", { class: "empty" }, "The mark could not be opened."));
       } else {
         markSlot.append(spinner("Opening the mark…"));
       }
@@ -635,10 +653,14 @@ export function mountTrade(root: HTMLElement): () => void {
   async function loadMarks(): Promise<void> {
     let changed = false;
     for (const entry of registry) {
-      if (!entry.mark || marks.has(entry.id)) continue;
+      if (!entry.mark || marks.has(entry.id) || unreadableMarks.has(entry.id)) continue;
       const bytes = await openMark(entry.id, entry.mark.sealed);
       if (bytes) {
         marks.set(entry.id, imageUrl(bytes));
+        changed = true;
+      } else {
+        // A mark that never opens must not spin forever on every render.
+        unreadableMarks.add(entry.id);
         changed = true;
       }
     }
@@ -714,6 +736,7 @@ export function mountTrade(root: HTMLElement): () => void {
         "Every minted coin, what its market says it is worth, and an ownerless pool to swap in. Prices are exact 256-bit math, and every swap carries a slippage floor.",
         ["pool", "asset", "issuer"],
       ),
+      "sandbox",
     ),
     el("section", { class: "card form" }, el("h2", {}, "Find someone"), search, handleSlot),
     registrySlot,

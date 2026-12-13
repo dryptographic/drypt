@@ -1,4 +1,6 @@
-import { shortHex } from "../format";
+import { formatUnits, shortHex } from "../format";
+import { encodeQr, qrPath } from "../qr";
+import { loadSettings } from "../settings";
 import {
   answer,
   openedNote,
@@ -18,6 +20,14 @@ import {
   type SealedNote,
   type StoredNote,
 } from "../notes.ts";
+import {
+  addContact,
+  loadContacts,
+  removeContact,
+  saveContacts,
+  type Contact,
+} from "../address-book.ts";
+import { loadHistory, record, saveHistory, type HistoryEntry } from "../history.ts";
 import { custodyValue, setCustodyValue } from "../custody.ts";
 import { exact, object, text } from "../json.ts";
 import {
@@ -221,10 +231,16 @@ function walletCards(
   send.disabled = true;
   const sendFeedback = el("p", { class: "feedback", "aria-live": "polite" });
   const receipt = el("div", { class: "slot", "aria-live": "polite" });
+  const reviewSlot = el("div", { class: "slot", "aria-live": "polite" });
+  const receiveSlot = el("div", { class: "slot" });
+  const contactsSlot = el("div", { class: "slot" });
+  const activitySlot = el("div", { class: "slot" });
 
   let wallet: WasmWallet | null = null;
   let own: Address | null = null;
   let notes: StoredNote[] = loadNotes();
+  let contacts: Contact[] = loadContacts();
+  let activity: HistoryEntry[] = loadHistory();
   let registry = new Map<string, AssetMeta>();
   let handles: HandleEntry[] = [];
   let myHandle: string | null = null;
@@ -235,6 +251,28 @@ function walletCards(
   function unit(asset: string): string {
     if (asset === NATIVE_ASSET) return registry.get(NATIVE_ASSET)?.symbol ?? "DRYPT";
     return registry.get(asset)?.symbol ?? shortHex(asset);
+  }
+
+  /** The asset's decimals from the registry, or null when it is unknown. */
+  function decimalsOf(asset: string): number | null {
+    const places = registry.get(asset)?.decimals;
+    return typeof places === "number" && Number.isSafeInteger(places) && places >= 0 ? places : null;
+  }
+
+  /** An amount in its asset's own decimals (raw base units when unknown). */
+  function amountNumber(asset: string, raw: string | bigint): string {
+    const value = typeof raw === "bigint" ? raw : BigInt(raw);
+    const places = decimalsOf(asset);
+    return places === null ? value.toString() : formatUnits(value, places);
+  }
+
+  function amountText(asset: string, raw: string | bigint): string {
+    return `${amountNumber(asset, raw)} ${unit(asset)}`;
+  }
+
+  /** Whether the user asked amounts to be masked. */
+  function masked(): boolean {
+    return loadSettings().hideBalances;
   }
 
   function persist(): string | null {
@@ -252,6 +290,9 @@ function walletCards(
     renderNotes();
     renderSelect();
     renderHandle();
+    renderReceive();
+    renderContacts();
+    renderActivity();
     send.disabled = !wallet || notes.length === 0;
   }
 
@@ -312,7 +353,7 @@ function walletCards(
             "div",
             {},
             el("p", { class: "eyebrow" }, "Your wallet"),
-            el("p", { class: "hero-number" }, `${native.toString()} ${unit(NATIVE_ASSET)}`),
+            el("p", { class: "hero-number" }, masked() ? "•••" : amountText(NATIVE_ASSET, native)),
             el(
               "p",
               { class: "card-note" },
@@ -368,7 +409,7 @@ function walletCards(
           el("span", { class: "asset-symbol" }, unit(asset)),
           el("span", { class: "asset-name" }, meta?.name ?? shortHex(asset)),
           el("span", { class: "grow" }),
-          el("span", { class: "holding-amount" }, entry.amount.toString()),
+          el("span", { class: "holding-amount" }, masked() ? "•••" : amountNumber(asset, entry.amount)),
           el("span", { class: "note-status" }, `${entry.count} note${entry.count === 1 ? "" : "s"}`),
         ),
       );
@@ -397,13 +438,23 @@ function walletCards(
     const stored = new Map(notes.map((note) => [note.commitment, note]));
     const commitments = [...new Set([...stored.keys(), ...store.list()])];
     if (commitments.length === 0) {
-      notesList.append(el("li", {}, el("div", { class: "empty" }, "No notes yet.")));
+      notesList.append(
+        el(
+          "li",
+          {},
+          el(
+            "div",
+            { class: "empty" },
+            "No notes yet. Import the sealed note a sender gave you, mint a coin, or share your address so someone can send you one.",
+          ),
+        ),
+      );
       return;
     }
     for (const commitment of commitments) {
       const note = stored.get(commitment);
       const state = opened.get(commitment);
-      const status = el("span", { class: "note-status" }, note ? describe(state, unit) : "checking…");
+      const status = el("span", { class: "note-status" }, note ? describe(state, amountNumber) : "checking…");
       if (state?.kind === "held" && state.onChain) status.dataset.tone = "ok";
       const row = el(
         "li",
@@ -415,7 +466,7 @@ function walletCards(
       if (note) {
         row.append(
           copyControl(JSON.stringify(note.sealed), "Copy sealed note"),
-          removeControl(commitment, state?.kind === "held"),
+          removeControl(commitment),
         );
       } else {
         const remove = el(
@@ -438,14 +489,14 @@ function walletCards(
       const state = opened.get(note.commitment);
       const label =
         state?.kind === "held"
-          ? `${shortHex(note.commitment)} · ${state.note.amount} ${unit(state.note.asset)}`
+          ? `${shortHex(note.commitment)} · ${amountText(state.note.asset, state.note.amount)}`
           : shortHex(note.commitment);
       noteSelect.append(el("option", { value: note.commitment }, label));
     }
     if (notes.some((note) => note.commitment === previous)) noteSelect.value = previous;
   }
 
-  function removeControl(commitment: string, held: boolean): HTMLElement {
+  function removeControl(commitment: string): HTMLElement {
     const button = el(
       "button",
       { class: "copy", type: "button", "aria-label": `Forget ${shortHex(commitment)}` },
@@ -464,9 +515,9 @@ function walletCards(
       }
       render();
     };
-    // A held note is money: the first click only arms, the second removes.
-    if (held) arm(button, forget);
-    else button.addEventListener("click", forget);
+    // Every stored note is money, held or not: the first click only arms,
+    // the second removes.
+    arm(button, forget);
     return button;
   }
 
@@ -609,6 +660,250 @@ function walletCards(
     );
   }
 
+  /** Your address as a scannable mark, so a sender copies it exactly. */
+  function renderReceive(): void {
+    if (!own) {
+      receiveSlot.replaceChildren();
+      return;
+    }
+    const address = JSON.stringify(own);
+    const code = encodeQr(address);
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", `0 0 ${code.size} ${code.size}`);
+    svg.setAttribute("class", "receive-qr");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "QR code of your address");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", qrPath(code));
+    path.setAttribute("shape-rendering", "crispEdges");
+    svg.append(path);
+    const actions = el("div", { class: "actions" }, copyControl(address, "Copy your address"));
+    if (myHandle) actions.append(copyControl(`@${myHandle}`, "Copy your handle"));
+    receiveSlot.replaceChildren(
+      el(
+        "section",
+        { class: "card" },
+        el("h2", {}, "Receive"),
+        el(
+          "p",
+          { class: "card-note" },
+          myHandle
+            ? `@${myHandle} · share this address, or the code beside it.`
+            : "Share this address, or the code beside it, with whoever is sending you money.",
+        ),
+        el(
+          "div",
+          { class: "receive-grid" },
+          svg,
+          el(
+            "div",
+            {},
+            el(
+              "dl",
+              { class: "stats" },
+              el("div", { class: "pair" }, el("dt", {}, "view key"), el("dd", {}, own.view_pk)),
+              el("div", { class: "pair" }, el("dt", {}, "spend key"), el("dd", {}, own.spend_pk)),
+            ),
+            actions,
+          ),
+        ),
+      ),
+    );
+  }
+
+  function persistContacts(): string | null {
+    try {
+      saveContacts(contacts);
+      return null;
+    } catch (error) {
+      return `Could not save contacts: ${message(error)}`;
+    }
+  }
+
+  function persistActivity(): void {
+    try {
+      saveHistory(activity);
+    } catch (error) {
+      notesFeedback.textContent = `Could not save activity: ${message(error)}`;
+      notesFeedback.dataset.tone = "error";
+    }
+  }
+
+  /** Appends one line of activity and persists it beside the notes. */
+  function noteActivity(entry: HistoryEntry): void {
+    activity = record(activity, entry);
+    persistActivity();
+    renderActivity();
+  }
+
+  /** A counterparty as a person reads it: @handle, address keys or hex. */
+  function counterpartyLabel(raw: string): string {
+    if (raw.startsWith("@")) return raw;
+    try {
+      const value = JSON.parse(raw) as { view_pk?: unknown; spend_pk?: unknown };
+      if (typeof value.view_pk === "string" && typeof value.spend_pk === "string") {
+        return `${shortHex(value.view_pk)}/${shortHex(value.spend_pk)}`;
+      }
+    } catch {
+      // Not an address: show it as it was recorded.
+    }
+    return shortHex(raw);
+  }
+
+  /** Saved recipients, and the form that adds one. */
+  function renderContacts(): void {
+    const labelInput = el("input", {
+      name: "contact-label",
+      placeholder: "Alice",
+      autocomplete: "off",
+      "aria-label": "Contact name",
+    });
+    const viewInput = hexField("contact view key");
+    const spendInput = hexField("contact spend key");
+    const feedback = el("p", { class: "feedback", "aria-live": "polite" });
+    const save = el("button", { class: "button", type: "button" }, "Save contact");
+    save.addEventListener("click", () => {
+      const contact: Contact = {
+        label: labelInput.value.trim(),
+        view_pk: viewInput.value.trim().toLowerCase(),
+        spend_pk: spendInput.value.trim().toLowerCase(),
+      };
+      if (!contact.label) {
+        feedback.textContent = "Give the contact a name.";
+        feedback.dataset.tone = "error";
+        return;
+      }
+      if (!HEX.test(contact.view_pk) || !HEX.test(contact.spend_pk)) {
+        feedback.textContent = "An address is two hex keys: view and spend.";
+        feedback.dataset.tone = "error";
+        return;
+      }
+      const previous = contacts;
+      contacts = addContact(contacts, contact);
+      const failure = persistContacts();
+      if (failure) {
+        contacts = previous;
+        feedback.textContent = failure;
+        feedback.dataset.tone = "error";
+        return;
+      }
+      labelInput.value = "";
+      viewInput.value = "";
+      spendInput.value = "";
+      feedback.textContent = `Saved ${contact.label}.`;
+      feedback.dataset.tone = "ok";
+      renderContacts();
+    });
+    const list = el("ul", { class: "notes" });
+    if (contacts.length === 0) {
+      list.append(
+        el(
+          "li",
+          {},
+          el(
+            "div",
+            { class: "empty" },
+            "No saved recipients. Add one so a send is a name, not two long keys.",
+          ),
+        ),
+      );
+    }
+    for (const contact of contacts) {
+      const use = el(
+        "button",
+        { class: "copy", type: "button", "aria-label": `Use ${contact.label}` },
+        "use",
+      );
+      use.addEventListener("click", () => {
+        toView.value = contact.view_pk;
+        toSpend.value = contact.spend_pk;
+        clearReview();
+        sendFeedback.textContent = `Sending to ${contact.label}.`;
+        delete sendFeedback.dataset.tone;
+      });
+      const remove = el(
+        "button",
+        { class: "copy", type: "button", "aria-label": `Remove ${contact.label}` },
+        "remove",
+      );
+      remove.addEventListener("click", () => {
+        contacts = removeContact(contacts, contact.view_pk, contact.spend_pk);
+        persistContacts();
+        renderContacts();
+      });
+      list.append(
+        el(
+          "li",
+          { class: "note-row" },
+          el("span", { class: "grow" }, contact.label),
+          el("code", { title: contact.spend_pk }, shortHex(contact.view_pk)),
+          use,
+          remove,
+        ),
+      );
+    }
+    contactsSlot.replaceChildren(
+      el(
+        "section",
+        { class: "card form" },
+        el("h2", {}, "Address book"),
+        el(
+          "p",
+          { class: "card-note" },
+          "People you send to, saved in the same custody as your notes.",
+        ),
+        list,
+        el(
+          "div",
+          { class: "form-row" },
+          el("label", { class: "field" }, el("span", {}, "Name"), labelInput),
+          el("label", { class: "field" }, el("span", {}, "View key"), viewInput),
+          el("label", { class: "field" }, el("span", {}, "Spend key"), spendInput),
+        ),
+        el("div", { class: "actions" }, save),
+        feedback,
+      ),
+    );
+  }
+
+  /** The last few things this browser did with money, newest first. */
+  function renderActivity(): void {
+    const list = el("ul", { class: "notes" });
+    if (activity.length === 0) {
+      list.append(
+        el(
+          "li",
+          {},
+          el(
+            "div",
+            { class: "empty" },
+            "Nothing yet. Sends and imports land here with the block that settled them.",
+          ),
+        ),
+      );
+    }
+    for (const entry of activity.slice(0, 20)) {
+      const when = new Date(entry.at).toLocaleString();
+      const detail = [
+        entry.counterparty ? counterpartyLabel(entry.counterparty) : null,
+        entry.height === undefined ? null : `height ${entry.height}`,
+        entry.block ? shortHex(entry.block) : null,
+      ]
+        .filter((part): part is string => part !== null)
+        .join(" · ");
+      list.append(
+        el(
+          "li",
+          { class: "note-row" },
+          el("span", { class: "chip ok" }, entry.kind),
+          el("span", { class: "grow" }, amountText(entry.asset, entry.amount)),
+          el("span", { class: "note-status", title: when }, detail || when),
+        ),
+      );
+    }
+    activitySlot.replaceChildren(el("h3", {}, "Recent activity"), list);
+  }
+
   unlock.addEventListener("click", () => {
     if (!phrase.value.trim()) {
       unlockFeedback.textContent = "Enter your recovery phrase.";
@@ -685,9 +980,17 @@ function walletCards(
       importInput.value = "";
       notesFeedback.textContent = already
         ? "Already held · refreshed."
-        : `Imported · ${note.amount} ${unit(note.asset)}.`;
+        : `Imported · ${amountText(note.asset, note.amount)}.`;
       notesFeedback.dataset.tone = "ok";
       store.track(note.commitment);
+      noteActivity({
+        kind: "receive",
+        at: Date.now(),
+        asset: note.asset,
+        amount: note.amount,
+        commitment: note.commitment,
+        counterparty: "imported note",
+      });
       render();
     } catch (error) {
       notesFeedback.textContent = message(error);
@@ -697,45 +1000,124 @@ function walletCards(
     }
   }
 
-  send.addEventListener("click", () => {
-    void runSend();
-  });
+  /** What the review card is about to do; null until Send is pressed. */
+  type SendPlan = {
+    commitment: string;
+    state: Extract<NoteState, { kind: "held" }>;
+    to: Address;
+    sending: bigint;
+    total: bigint;
+  };
 
-  async function runSend(): Promise<void> {
-    const active = wallet;
-    const mine = own;
-    if (!active || !mine) return;
+  let planned: SendPlan | null = null;
+
+  function clearReview(): void {
+    planned = null;
+    reviewSlot.replaceChildren();
+  }
+
+  /** Validates the form; null means the feedback already says what is wrong. */
+  function planSend(): SendPlan | null {
+    if (!wallet || !own) return null;
     const commitment = noteSelect.value;
     const state = opened.get(commitment);
     if (state?.kind !== "held" || !state.onChain) {
       sendFeedback.textContent = "Pick a note that is on chain.";
       sendFeedback.dataset.tone = "error";
-      return;
+      return null;
     }
     const to = { view_pk: toView.value.trim(), spend_pk: toSpend.value.trim() };
     if (!HEX.test(to.view_pk) || !HEX.test(to.spend_pk)) {
       sendFeedback.textContent = "The recipient address is hex: a view key and a spend key.";
       sendFeedback.dataset.tone = "error";
-      return;
+      return null;
     }
     if (!/^(0|[1-9][0-9]*)$/.test(amount.value.trim())) {
       sendFeedback.textContent = "The amount is a whole number of base units.";
       sendFeedback.dataset.tone = "error";
-      return;
+      return null;
     }
     const sending = BigInt(amount.value.trim());
     const total = BigInt(state.note.amount);
     if (sending === 0n) {
       sendFeedback.textContent = "The amount is zero.";
       sendFeedback.dataset.tone = "error";
-      return;
+      return null;
     }
     if (sending > total) {
       sendFeedback.textContent = "The amount exceeds the note.";
       sendFeedback.dataset.tone = "error";
-      return;
+      return null;
     }
+    return { commitment, state, to, sending, total };
+  }
 
+  send.addEventListener("click", () => {
+    const plan = planSend();
+    if (!plan) return;
+    planned = plan;
+    const change = plan.total - plan.sending;
+    const confirm = el("button", { class: "button", type: "button" }, "Confirm & send");
+    const cancel = el("button", { class: "button ghost", type: "button" }, "Cancel");
+    confirm.addEventListener("click", () => {
+      if (planned !== plan) return;
+      confirm.disabled = true;
+      cancel.disabled = true;
+      void runSend(plan).finally(() => {
+        confirm.disabled = false;
+        cancel.disabled = false;
+      });
+    });
+    cancel.addEventListener("click", clearReview);
+    reviewSlot.replaceChildren(
+      el(
+        "section",
+        { class: "card review" },
+        el("h3", {}, "Review this payment"),
+        el(
+          "dl",
+          { class: "stats" },
+          el(
+            "div",
+            { class: "pair" },
+            el("dt", {}, "to"),
+            el("dd", {}, `${shortHex(plan.to.view_pk)} / ${shortHex(plan.to.spend_pk)}`),
+          ),
+          el(
+            "div",
+            { class: "pair" },
+            el("dt", {}, "amount"),
+            el("dd", {}, amountText(plan.state.note.asset, plan.sending)),
+          ),
+          el("div", { class: "pair" }, el("dt", {}, "from note"), el("dd", {}, shortHex(plan.commitment))),
+          el(
+            "div",
+            { class: "pair" },
+            el("dt", {}, "change back"),
+            el("dd", {}, amountText(plan.state.note.asset, change)),
+          ),
+        ),
+        el(
+          "p",
+          { class: "card-note" },
+          "Nothing has been submitted yet. The note is spent when you confirm.",
+        ),
+        el("div", { class: "actions" }, confirm, cancel),
+      ),
+    );
+    confirm.focus();
+  });
+
+  for (const input of [noteSelect, toView, toSpend, amount]) {
+    input.addEventListener("input", clearReview);
+    input.addEventListener("change", clearReview);
+  }
+
+  async function runSend(plan: SendPlan): Promise<void> {
+    const active = wallet;
+    const mine = own;
+    if (!active || !mine) return;
+    const { commitment, state, to, sending, total } = plan;
     send.disabled = true;
     receipt.replaceChildren();
     sendFeedback.textContent = "Sealing outputs…";
@@ -780,7 +1162,17 @@ function walletCards(
       const blockId = await submitBlock(draft.block);
       sendFeedback.textContent = `Sent · block ${shortHex(blockId)} at height ${draft.height}`;
       sendFeedback.dataset.tone = "ok";
-      receipt.append(outputsView(outputs, change, state.note.asset));
+      receipt.append(outputsView(outputs, change, state.note.asset, amountNumber));
+      noteActivity({
+        kind: "send",
+        at: Date.now(),
+        asset: state.note.asset,
+        amount: sending.toString(),
+        commitment,
+        counterparty: JSON.stringify(to),
+        block: blockId,
+        height: draft.height,
+      });
 
       notes = removeNote(notes, commitment);
       opened.delete(commitment);
@@ -798,6 +1190,7 @@ function walletCards(
         sendFeedback.dataset.tone = "error";
       }
       render();
+      clearReview();
       for (const output of outputs) store.track(output.commitment);
       if (change > 0n) {
         const storedChange = notes.find((entry) => entry.commitment === outputs[1].commitment);
@@ -839,6 +1232,9 @@ function walletCards(
 
   const handleSearchBox = handleSearch((entry) => {
     if (!entry) return;
+    // The fields changed programmatically: a review card built from the old
+    // values must not stay confirmable.
+    clearReview();
     toView.value = entry.address.view_pk;
     toSpend.value = entry.address.spend_pk;
     sendFeedback.textContent = `Sending to @${entry.handle}.`;
@@ -873,12 +1269,15 @@ function walletCards(
       ),
       el("div", { class: "actions" }, send),
       sendFeedback,
-      receipt,
-    ),
-    el(
-      "section",
-      { class: "card form" },
-      el("h2", {}, "Activity"),
+    receipt,
+    reviewSlot,
+    receiveSlot,
+    contactsSlot,
+  ),
+  el(
+    "section",
+    { class: "card form" },
+    el("h2", {}, "Activity"),
       el("p", { class: "card-note" }, "Every note this browser holds or watches."),
       notesList,
       el("h3", {}, "Import a note"),
@@ -904,13 +1303,16 @@ function hexField(label: string): HTMLInputElement {
   });
 }
 
-function describe(state: NoteState | undefined, unitOf: (asset: string) => string): string {
+function describe(
+  state: NoteState | undefined,
+  amountOf: (asset: string, raw: string) => string,
+): string {
   if (!state) return "locked";
   switch (state.kind) {
     case "opening":
       return "opening…";
     case "held": {
-      const amount = `${state.note.amount} ${unitOf(state.note.asset)}`;
+      const amount = amountOf(state.note.asset, state.note.amount);
       return state.onChain ? amount : `${amount} · not on chain`;
     }
     case "foreign":
@@ -921,10 +1323,16 @@ function describe(state: NoteState | undefined, unitOf: (asset: string) => strin
 }
 
 /** The sealed outputs, so the sender can hand them to the recipients. */
-function outputsView(outputs: SealedOutput[], change: bigint, asset: string): HTMLElement {
+function outputsView(
+  outputs: SealedOutput[],
+  change: bigint,
+  asset: string,
+  amountOf: (asset: string, raw: bigint) => string,
+): HTMLElement {
   const box = el("div", { class: "notice notice-ok" }, el("strong", {}, "Sealed outputs"));
   for (const [index, output] of outputs.entries()) {
-    const label = index === 1 && change > 0n ? `change ${change}` : `note ${index + 1}`;
+    const label =
+      index === 1 && change > 0n ? `change ${amountOf(asset, change)}` : `note ${index + 1}`;
     const payload = JSON.stringify({ envelope: output.envelope, payload: output.payload });
     box.append(
       el(

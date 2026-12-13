@@ -1,11 +1,12 @@
 import "./styles.css";
-import { desktopSettings, isDesktop, nodeToken } from "./desktop";
+import { desktopSettings, nodeToken } from "./desktop";
 import { mountTitlebar } from "./titlebar";
 import { setAuthToken, setEndpoint, setTransport } from "./rpc";
 import { loadWasmNode } from "./wasm";
 import { mountAssets } from "./screens/assets";
 import { mountCloud } from "./screens/cloud";
 import { mountHome } from "./screens/home";
+import { mountSettings } from "./screens/settings";
 import { mountTrade } from "./screens/trade";
 import { mountVault } from "./screens/vault";
 import { mountWallet } from "./screens/wallet";
@@ -14,23 +15,35 @@ import { dropletMark } from "./mark";
 import { mountHelp } from "./help";
 import { mountOnboarding, needsOnboarding } from "./onboarding";
 import { mountVaultGate } from "./vault-gate";
-import { createIdleLock, IDLE_MS, lockNow } from "./lock";
+import { createIdleLock, idleMsFor, lockNow, type IdleLock } from "./lock";
+import { mountPalette } from "./palette";
+import { loadSettings, subscribeSettings } from "./settings";
 import { el } from "./ui";
 
 type Screen = {
   id: string;
   label: string;
+  group: string;
   mount: (root: HTMLElement) => () => void;
 };
 
 const screens: Screen[] = [
-  { id: "home", label: "Home", mount: mountHome },
-  { id: "wallet", label: "Wallet", mount: mountWallet },
-  { id: "assets", label: "Create", mount: mountAssets },
-  { id: "vault", label: "Stable", mount: mountVault },
-  { id: "market", label: "Market", mount: mountTrade },
-  { id: "cloud", label: "Network", mount: mountCloud },
+  { id: "home", label: "Home", group: "Start", mount: mountHome },
+  { id: "wallet", label: "Wallet", group: "Money", mount: mountWallet },
+  { id: "create", label: "Create", group: "Money", mount: mountAssets },
+  { id: "market", label: "Market", group: "Trade", mount: mountTrade },
+  { id: "stable", label: "Stable", group: "Trade", mount: mountVault },
+  { id: "network", label: "Network", group: "Network", mount: mountCloud },
+  { id: "settings", label: "Settings", group: "System", mount: mountSettings },
 ];
+
+/** Old route ids stay working: links in notes, docs and bookmarks outlive a rename. */
+const ALIASES: Record<string, string> = {
+  assets: "create",
+  trade: "market",
+  vault: "stable",
+  cloud: "network",
+};
 
 const app = document.querySelector<HTMLDivElement>("#app");
 if (!app) throw new Error("#app is missing from index.html");
@@ -79,12 +92,39 @@ window.addEventListener("unhandledrejection", (event) => {
   if (!booted) bootFailure(event.reason);
 });
 
-const tabs = el("nav", { class: "tabs", "aria-label": "Screens" });
-const tabLinks = new Map<string, HTMLAnchorElement>();
+// A custody write can fail after any screen has changed notes; the banner
+// stays until dismissed so the failure cannot scroll away with the screen.
+const bannerText = el("span", {});
+const bannerHost = el(
+  "div",
+  { class: "custody-banner", role: "alert", hidden: "" },
+  el("strong", {}, "The encrypted vault did not save"),
+  bannerText,
+);
+const bannerDismiss = el("button", { class: "copy", type: "button" }, "dismiss");
+bannerDismiss.addEventListener("click", () => {
+  bannerHost.hidden = true;
+});
+bannerHost.append(bannerDismiss);
+window.addEventListener("drypt:custody-error", (event) => {
+  const detail = event instanceof CustomEvent ? String(event.detail ?? "") : "";
+  bannerText.textContent = detail || "The last change is only in memory.";
+  bannerHost.hidden = false;
+});
+
+const rail = el("nav", { class: "rail", "aria-label": "Screens" });
+const railLinks = new Map<string, HTMLAnchorElement>();
+const railGroups = new Map<string, HTMLElement>();
 for (const screen of screens) {
-  const link = el("a", { class: "tab", href: `#/${screen.id}` }, screen.label);
-  tabLinks.set(screen.id, link);
-  tabs.append(link);
+  let group = railGroups.get(screen.group);
+  if (!group) {
+    group = el("div", { class: "rail-group" }, el("p", { class: "rail-label" }, screen.group));
+    railGroups.set(screen.group, group);
+    rail.append(group);
+  }
+  const link = el("a", { class: "rail-link", href: `#/${screen.id}` }, screen.label);
+  railLinks.set(screen.id, link);
+  group.append(link);
 }
 
 const screenRoot = el("main", { id: "screen", class: "screen" });
@@ -97,9 +137,25 @@ const lockButton = el(
 );
 lockButton.addEventListener("click", lockNow);
 
+const palette = mountPalette(
+  [
+    ...screens.map((screen) => ({
+      id: `screen:${screen.id}`,
+      label: screen.label,
+      group: screen.group,
+    })),
+    { id: "action:lock", label: "Lock the vault", group: "Action" },
+  ],
+  (item) => {
+    if (item.id === "action:lock") lockNow();
+    else if (item.id.startsWith("screen:")) location.hash = `#/${item.id.slice("screen:".length)}`;
+  },
+);
+
 const shell = el(
   "div",
   { class: "shell" },
+  bannerHost,
   el(
     "header",
     { class: "bar" },
@@ -109,18 +165,23 @@ const shell = el(
       el("span", { class: "mark", "aria-hidden": "true" }, dropletMark()),
       "drypt",
     ),
-    tabs,
+    el(
+      "button",
+      { class: "palette-trigger", type: "button", "aria-label": "Open the command palette" },
+      el("span", {}, "Jump to…"),
+      el("kbd", {}, "⌘K"),
+    ),
     nodeHost,
     helpHost,
     lockButton,
-    el("span", { class: "badge" }, "drypt/0"),
   ),
-  screenRoot,
+  el("div", { class: "shell-body" }, rail, screenRoot),
   el(
     "footer",
     { class: "foot" },
     `post-quantum monetary substrate · local node · v${__APP_VERSION__} · unaudited devnet`,
   ),
+  palette.element,
 );
 
 // The static fallback from index.html stays until the shell is ready, so a
@@ -130,6 +191,7 @@ try {
   mountTitlebar();
   app.append(shell);
   mountHelp(helpHost, { onReplay: showTour });
+  document.querySelector<HTMLButtonElement>(".palette-trigger")?.addEventListener("click", palette.open);
 } catch (error) {
   bootFailure(error);
 }
@@ -139,8 +201,7 @@ let cleanup: (() => void) | null = null;
 function active(): string {
   // A hash may carry a query (`#/market?asset=<id>`), so route on its path.
   const id = location.hash.replace(/^#\/?/, "").split("?")[0];
-  // `trade` was the Market's old id; keep its links working.
-  const canonical = id === "trade" ? "market" : id;
+  const canonical = ALIASES[id] ?? id;
   return screens.some((screen) => screen.id === canonical) ? canonical : "home";
 }
 
@@ -148,7 +209,7 @@ function render(): void {
   cleanup?.();
   cleanup = null;
   const id = active();
-  for (const [screenId, link] of tabLinks) {
+  for (const [screenId, link] of railLinks) {
     if (screenId === id) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
@@ -174,37 +235,73 @@ window.addEventListener("hashchange", () => {
   if (booted) render();
 });
 
+document.addEventListener("keydown", (event) => {
+  if (!booted) return;
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    palette.open();
+  }
+});
+
 /** Opens the first-run tour over the shell; Help replays it on demand. */
 function showTour(): void {
+  const restore = document.activeElement;
+  const host = document.querySelector<HTMLElement>("#app");
+  const hostWasInert = host?.hasAttribute("inert") ?? false;
+  // The tour is modal: the shell behind it must not be tabbable or readable.
+  host?.setAttribute("inert", "");
   const overlay = mountOnboarding({
     onClose: (destination) => {
       overlay.remove();
-      if (destination) location.hash = `#/${destination}`;
+      if (host && !hostWasInert) host.removeAttribute("inert");
+      if (restore instanceof HTMLElement) restore.focus();
+      if (destination) location.hash = `#/${ALIASES[destination] ?? destination}`;
     },
   });
   document.body.append(overlay);
 }
 
-/** Locks the vault after five idle minutes, and whenever the window hides. */
+let idle: IdleLock | null = null;
+
+/** Re-arms the idle timer from the current settings; safe to call again. */
+function armIdle(): void {
+  idle?.stop();
+  idle = null;
+  const idleMs = idleMsFor(loadSettings().idleMinutes);
+  if (idleMs === null) return;
+  idle = createIdleLock(idleMs, lockNow);
+}
+
+subscribeSettings(armIdle);
+
+/** Locks after the configured idle time, and whenever the window hides. */
 function armAutoLock(): void {
-  const idle = createIdleLock(IDLE_MS, lockNow);
+  armIdle();
   for (const type of ["pointerdown", "keydown", "wheel", "touchstart"] as const) {
-    window.addEventListener(type, idle.touch, { passive: true });
+    window.addEventListener(
+      type,
+      () => {
+        idle?.touch();
+      },
+      { passive: true },
+    );
   }
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden && isDesktop()) {
-      idle.stop();
-      lockNow();
-    }
+    if (!document.hidden || !loadSettings().lockOnHide) return;
+    idle?.stop();
+    lockNow();
   });
 }
 
 /**
- * In the desktop shell the stored node endpoint replaces the build default.
- * With `VITE_DRYPT_TRANSPORT=wasm` the node runs in the page instead; if the
- * wasm bundle is missing the portal falls back to HTTP rather than failing.
+ * The stored node configuration replaces the build default: the desktop
+ * shell's endpoint first, then any explicit choice from Settings. With
+ * `VITE_DRYPT_TRANSPORT=wasm` (or the wasm transport in Settings) the node
+ * runs in the page instead; if the bundle is missing the portal falls back to
+ * HTTP rather than failing.
  */
 async function boot(): Promise<void> {
+  const preferences = loadSettings();
   // The desktop sidecar is spawned with a per-launch bearer token; send it
   // before the first request, or every node call would be a 401.
   try {
@@ -216,7 +313,9 @@ async function boot(): Promise<void> {
   try {
     const settings = await desktopSettings();
     if (settings) setEndpoint(settings.node_endpoint);
-    if (import.meta.env.VITE_DRYPT_TRANSPORT === "wasm") {
+    if (preferences.nodeEndpoint) setEndpoint(preferences.nodeEndpoint);
+    if (preferences.nodeToken) setAuthToken(preferences.nodeToken);
+    if (preferences.transport === "wasm" || import.meta.env.VITE_DRYPT_TRANSPORT === "wasm") {
       try {
         if (await loadWasmNode()) setTransport("wasm");
       } catch {
