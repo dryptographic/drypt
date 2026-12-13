@@ -6,18 +6,20 @@
 //! the chain id, the producer seal and the issuance rule are checked exactly
 //! as they are for a block that arrives over HTTP - a peer is never trusted.
 //!
-//! Discovery is a seed list plus the addresses peers exchange: the book is
-//! persisted beside the chain and dialed on the next start. A node follows the
-//! first branch it catches up with; fork choice has no finality yet, and a
-//! reorg is not implemented, which is why a public network is documented as a
-//! testnet.
+//! Discovery is a seed list plus the addresses peers exchange. Every learned
+//! address is persisted in the book beside the chain and handed to a dial
+//! queue, so a peer discovered while running is dialed now, not on the next
+//! start; the book bounds how many peers one node keeps. A node follows the
+//! first branch it catches up with; fork choice has no finality in the node
+//! yet, and a reorg is not implemented, which is why a public network is
+//! documented as a testnet.
 
 use std::{
     collections::BTreeSet,
     fs,
     net::{SocketAddr, TcpListener},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     thread,
     time::Duration,
 };
@@ -29,6 +31,11 @@ use crate::ServeState;
 
 /// The peer book file inside a node data directory.
 pub const PEERS_FILE: &str = "peers.txt";
+
+/// Most addresses one node keeps. A peer can suggest addresses freely, so the
+/// book and the dialers it feeds are bounded: past this, suggestions are
+/// ignored. It is generous for a testnet and small enough to dial.
+pub const MAX_PEERS: usize = 256;
 
 /// An idle link waits this long before announcing our tip again; a read that
 /// takes longer than twice this drops the link.
@@ -73,10 +80,18 @@ impl PeerBook {
     }
 
     /// Records an address and persists the book. True when it was new.
+    ///
+    /// A full book refuses new addresses (returning false, not an error): a
+    /// suggestion is a hint, and a peer must never be able to grow this
+    /// node's state without bound.
     pub fn add(&mut self, address: SocketAddr) -> Result<bool, String> {
-        if !self.addresses.insert(address) {
+        if self.addresses.contains(&address) {
             return Ok(false);
         }
+        if self.addresses.len() >= MAX_PEERS {
+            return Ok(false);
+        }
+        self.addresses.insert(address);
         let Some(path) = &self.path else {
             return Ok(true);
         };
@@ -125,16 +140,25 @@ fn chain_id(state: &Shared) -> [u8; 32] {
         .unwrap_or([0u8; 32])
 }
 
+/// Everything a link or a dialer shares.
+#[derive(Clone)]
+struct Net {
+    state: Shared,
+    book: Arc<Mutex<PeerBook>>,
+    /// Addresses a link learned, drained by the supervisor.
+    dials: mpsc::Sender<SocketAddr>,
+}
+
 /// Runs one link to completion: a handshake, then sync until it closes.
-fn link(mut conn: Connection, state: Shared, book: Arc<Mutex<PeerBook>>) -> Result<(), String> {
+fn link(mut conn: Connection, net: Net) -> Result<(), String> {
     conn.set_timeout(Some(IO_TIMEOUT))
         .map_err(|error| error.to_string())?;
-    let mut sync = Sync::new(chain_id(&state));
-    conn.send(&sync.hello(local_head(&state)))
+    let mut sync = Sync::new(chain_id(&net.state));
+    conn.send(&sync.hello(local_head(&net.state)))
         .map_err(|error| error.to_string())?;
     // Share what we know once per link; the receiver persists it for the next
     // start rather than dialing from inside the loop.
-    let known = book.lock().map(|book| book.list()).unwrap_or_default();
+    let known = net.book.lock().map(|book| book.list()).unwrap_or_default();
     if !known.is_empty() {
         conn.send(&Message::Peers(known))
             .map_err(|error| error.to_string())?;
@@ -149,7 +173,7 @@ fn link(mut conn: Connection, state: Shared, book: Arc<Mutex<PeerBook>>) -> Resu
                 if error.kind() == std::io::ErrorKind::WouldBlock
                     || error.kind() == std::io::ErrorKind::TimedOut =>
             {
-                conn.send(&Message::Head(local_head(&state)))
+                conn.send(&Message::Head(local_head(&net.state)))
                     .map_err(|error| error.to_string())?;
                 continue;
             }
@@ -157,7 +181,8 @@ fn link(mut conn: Connection, state: Shared, book: Arc<Mutex<PeerBook>>) -> Resu
         };
         // Answering a range is the one thing a link does on the serving side.
         if let Message::GetBlocks { from } = message {
-            let blocks = state
+            let blocks = net
+                .state
                 .lock()
                 .map(|state| state.node.blocks_from(from, MAX_SYNC_BATCH))
                 .unwrap_or_default();
@@ -165,7 +190,7 @@ fn link(mut conn: Connection, state: Shared, book: Arc<Mutex<PeerBook>>) -> Resu
                 .map_err(|error| error.to_string())?;
             continue;
         }
-        for action in sync.on_message(message, local_head(&state)) {
+        for action in sync.on_message(message, local_head(&net.state)) {
             match action {
                 SyncAction::Send(message) => conn
                     .send(&message)
@@ -173,12 +198,13 @@ fn link(mut conn: Connection, state: Shared, book: Arc<Mutex<PeerBook>>) -> Resu
                 SyncAction::Drop(fault) => return Err(fault.to_string()),
                 SyncAction::Apply(block) => {
                     let raw = hex::encode(block.encode());
-                    let answer = state
+                    let answer = net
+                        .state
                         .lock()
                         .map(|mut state| state.node.handle(Request::Submit { block: raw }));
                     match answer {
                         Ok(Response::Submitted { .. }) => {
-                            for next in sync.on_local_head(local_head(&state)) {
+                            for next in sync.on_local_head(local_head(&net.state)) {
                                 if let SyncAction::Send(message) = next {
                                     conn.send(&message).map_err(|error| error.to_string())?;
                                 }
@@ -196,52 +222,91 @@ fn link(mut conn: Connection, state: Shared, book: Arc<Mutex<PeerBook>>) -> Resu
                 }
             }
         }
+        // The book is the supervisor's: a link only reports what it heard, so
+        // persistence and dialing happen in one place.
         for address in sync.take_learned() {
-            if let Ok(mut book) = book.lock() {
-                let _ = book.add(address);
-            }
+            let _ = net.dials.send(address);
         }
     }
 }
 
 /// Accepts links forever on `listener`.
-fn accept(listener: TcpListener, state: Shared, book: Arc<Mutex<PeerBook>>) {
+fn accept(listener: TcpListener, net: Net) {
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
-        let state = Arc::clone(&state);
-        let book = Arc::clone(&book);
+        let net = net.clone();
         thread::spawn(move || {
             if let Ok(conn) = Connection::new(stream) {
-                let _ = link(conn, state, book);
+                let _ = link(conn, net);
             }
         });
     }
 }
 
 /// Dials one address forever, reconnecting with a fixed backoff.
-fn dial(address: SocketAddr, state: Shared, book: Arc<Mutex<PeerBook>>) {
+fn dial(address: SocketAddr, net: Net) {
     loop {
         if let Ok(conn) = Connection::connect(address) {
             // A link ends for a reason worth retrying: the peer restarted.
-            let _ = link(conn, Arc::clone(&state), Arc::clone(&book));
+            let _ = link(conn, net.clone());
         }
         thread::sleep(RECONNECT);
     }
 }
 
-/// Starts the network: a listener when `p2p` is set, and one dialer for every
-/// address in the book (seeds included).
-pub fn spawn(p2p: Option<TcpListener>, state: Shared, book: Arc<Mutex<PeerBook>>) {
-    if let Some(listener) = p2p {
-        let state = Arc::clone(&state);
-        let book = Arc::clone(&book);
-        thread::spawn(move || accept(listener, state, book));
+/// Drains the dial queue: every reported address is persisted, and a new one
+/// gets a dialer immediately.
+///
+/// `dial` is a parameter so the decision can be tested without a socket: the
+/// supervisor's job is exactly "persist once, dial once".
+fn supervise(
+    queue: mpsc::Receiver<SocketAddr>,
+    book: Arc<Mutex<PeerBook>>,
+    mut dial: impl FnMut(SocketAddr),
+) {
+    for address in queue {
+        let fresh = book
+            .lock()
+            .map(|mut book| book.add(address).unwrap_or(false))
+            .unwrap_or(false);
+        if fresh {
+            dial(address);
+        }
     }
-    let addresses = book.lock().map(|book| book.list()).unwrap_or_default();
+}
+
+/// Starts the network: a listener when `p2p` is set, one dialer for every
+/// address already in the book (seeds included), and a supervisor that dials
+/// what links learn while running.
+pub fn spawn(p2p: Option<TcpListener>, state: Shared, book: Arc<Mutex<PeerBook>>) {
+    let (dials, queue) = mpsc::channel();
+    {
+        let net = Net {
+            state: Arc::clone(&state),
+            book: Arc::clone(&book),
+            dials: dials.clone(),
+        };
+        let supervised = Arc::clone(&book);
+        thread::spawn(move || {
+            supervise(queue, supervised, move |address| {
+                let net = net.clone();
+                thread::spawn(move || dial(address, net));
+            });
+        });
+    }
+    let net = Net {
+        state,
+        book,
+        dials: dials.clone(),
+    };
+    if let Some(listener) = p2p {
+        let net = net.clone();
+        thread::spawn(move || accept(listener, net));
+    }
+    let addresses = net.book.lock().map(|book| book.list()).unwrap_or_default();
     for address in addresses {
-        let state = Arc::clone(&state);
-        let book = Arc::clone(&book);
-        thread::spawn(move || dial(address, state, book));
+        let net = net.clone();
+        thread::spawn(move || dial(address, net));
     }
 }
 
@@ -292,6 +357,56 @@ mod tests {
     }
 
     #[test]
+    fn the_dial_queue_persists_once_and_dials_once() {
+        let dir = std::env::temp_dir().join(format!("drypt-dials-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join(PEERS_FILE);
+        let book = Arc::new(Mutex::new(PeerBook::open(Some(path))));
+
+        let (dials, queue) = mpsc::channel();
+        let dialed = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&dialed);
+        let supervised = Arc::clone(&book);
+        let supervisor = std::thread::spawn(move || {
+            supervise(queue, supervised, move |address| {
+                recorded.lock().expect("record").push(address);
+            });
+        });
+
+        let first: SocketAddr = "127.0.0.1:9100".parse().expect("address");
+        let second: SocketAddr = "127.0.0.1:9200".parse().expect("address");
+        dials.send(first).expect("send");
+        dials.send(first).expect("send again");
+        dials.send(second).expect("send");
+        drop(dials);
+        supervisor.join().expect("supervisor");
+
+        assert_eq!(*dialed.lock().expect("read"), vec![first, second]);
+        assert_eq!(
+            *book.lock().expect("book").list(),
+            vec![first, second],
+            "the book persisted both"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_peer_book_is_bounded() {
+        let mut book = PeerBook::default();
+        for port in 0..MAX_PEERS as u16 {
+            let address: SocketAddr = format!("127.0.0.1:{port}").parse().expect("address");
+            assert!(book.add(address).expect("add"));
+        }
+        let extra: SocketAddr = "127.0.0.1:65535".parse().expect("address");
+        assert!(
+            !book.add(extra).expect("refuse"),
+            "a full book ignores new addresses instead of growing"
+        );
+        assert_eq!(book.list().len(), MAX_PEERS);
+    }
+
+    #[test]
     fn a_follower_catches_up_over_a_real_link() {
         let mut source = crate::serve_state(None, None).expect("source");
         draft_and_submit(&mut source, 1);
@@ -305,7 +420,15 @@ mod tests {
         let server = std::thread::spawn(move || {
             let (stream, _) = listener.accept().expect("accept");
             let conn = Connection::new(stream).expect("connection");
-            link(conn, serving, Arc::new(Mutex::new(PeerBook::default())))
+            let (dials, _) = mpsc::channel();
+            link(
+                conn,
+                Net {
+                    state: serving,
+                    book: Arc::new(Mutex::new(PeerBook::default())),
+                    dials,
+                },
+            )
         });
 
         let mut conn = Connection::connect(address).expect("connect");

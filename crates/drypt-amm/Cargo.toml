@@ -8,5 +8,7 @@ description = "Private constant-product exchange for drypt"
 
 [dependencies]
 drypt-asset = { path = "../drypt-asset" }
+drypt-crypto = { workspace = true }
+drypt-note = { workspace = true }
 drypt-stable = { workspace = true }
 thiserror = { workspace = true }

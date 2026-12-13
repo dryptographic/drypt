@@ -1,0 +1,500 @@
+//! Attestation-based finality.
+//!
+//! Fork choice alone can always be rewritten by a longer branch. Finality is
+//! the opposite promise: once a quorum of the validator set has signed a
+//! block, no honest node may switch away from it, even to a longer chain.
+//!
+//! An [`Attestation`] is one validator's signature over the chain id and a
+//! block id - the same identity the producer seal uses, so finality speaks
+//! about exactly the blocks the network already produces. A [`Certificate`]
+//! is a set of distinct attestations for one block that reaches a strict
+//! two-thirds quorum. [`Finality`] collects attestations and yields the
+//! certificate the moment the quorum is met; [`crate::Chain`] then refuses to
+//! reorg away from the finalized block.
+//!
+//! Attestation signatures are ML-DSA-65, so they are large (3.3 KiB each) and
+//! expensive to verify: a certificate is trimmed to the quorum it needs, and a
+//! tracker keeps at most one attestation per validator per block.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use drypt_crypto::{dsa_sign, dsa_verify, dsa_verifying_key, hash_parts};
+use drypt_ledger::Node;
+use thiserror::Error;
+
+use crate::BlockId;
+
+/// Domain for the bytes a validator signs.
+pub const DOMAIN_ATTESTATION: &[u8] = b"drypt/consensus/attestation/v0";
+/// Domain for the validator commitment.
+///
+/// It is the producer commitment (`drypt_node::producer_commitment`): finality
+/// and block production name validators the same way. A test pins the two.
+pub const DOMAIN_VALIDATOR: &[u8] = b"drypt/consensus/producer/v0";
+
+/// Number of distinct validators that form a quorum: strictly more than two
+/// thirds of the set.
+///
+/// An empty set has no quorum that can ever be satisfied by a valid
+/// attestation, because there is no key to verify against.
+pub fn quorum(size: usize) -> usize {
+    size.saturating_mul(2) / 3 + 1
+}
+
+/// The commitment of a validator's ML-DSA-65 verifying key.
+pub fn validator_commitment(verifying_key: &[u8]) -> Node {
+    hash_parts(DOMAIN_VALIDATOR, &[verifying_key])
+}
+
+/// One validator's signed statement that it has seen `block` at `height`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attestation {
+    pub chain_id: Node,
+    pub block: BlockId,
+    pub height: u64,
+    /// The commitment of the signing key.
+    pub validator: Node,
+    pub signature: Vec<u8>,
+}
+
+impl Attestation {
+    /// The exact bytes a validator signs: the domain, the chain id and the
+    /// block id. The height is bound because the block id commits to it.
+    pub fn message(chain_id: &Node, block: &BlockId) -> Vec<u8> {
+        let mut out = Vec::with_capacity(DOMAIN_ATTESTATION.len() + 64);
+        out.extend_from_slice(DOMAIN_ATTESTATION);
+        out.extend_from_slice(chain_id);
+        out.extend_from_slice(block);
+        out
+    }
+
+    /// Signs an attestation with a validator's ML-DSA-65 seed.
+    pub fn sign(chain_id: Node, block: BlockId, height: u64, seed: &[u8; 32]) -> Self {
+        let verifying_key = dsa_verifying_key(seed);
+        Self {
+            chain_id,
+            block,
+            height,
+            validator: validator_commitment(&verifying_key),
+            signature: dsa_sign(seed, &Self::message(&chain_id, &block)),
+        }
+    }
+
+    /// Checks the chain id, the validator commitment and the signature.
+    pub fn verify(&self, chain_id: &Node, verifying_key: &[u8]) -> bool {
+        self.chain_id == *chain_id
+            && self.validator == validator_commitment(verifying_key)
+            && dsa_verify(
+                verifying_key,
+                &Self::message(&self.chain_id, &self.block),
+                &self.signature,
+            )
+    }
+}
+
+/// Why a certificate is not valid.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum CertificateError {
+    #[error("the certificate has no attestations")]
+    Empty,
+    #[error("an attestation names a different block or height")]
+    Mismatch,
+    #[error("a validator attested twice")]
+    Duplicate,
+    #[error("an attestation is not signed by a member of the set")]
+    UnknownValidator,
+    #[error("an attestation's signature does not verify")]
+    BadSignature,
+    #[error("{} of {} attestations is short of the quorum {}", .have, .size, .need)]
+    NoQuorum { have: usize, need: usize, size: usize },
+}
+
+/// A quorum of attestations for one block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Certificate {
+    pub block: BlockId,
+    pub height: u64,
+    /// Distinct attestations, sorted by validator commitment.
+    pub attestations: Vec<Attestation>,
+}
+
+impl Certificate {
+    /// Builds the certificate for `(block, height)` from whatever valid
+    /// attestations the iterator holds, trimmed to exactly the quorum.
+    ///
+    /// Deterministic: attestations are sorted by validator and the first
+    /// `quorum` are kept, so two nodes with the same set build the same
+    /// certificate.
+    pub fn new(
+        block: BlockId,
+        height: u64,
+        attestations: impl IntoIterator<Item = Attestation>,
+        validators: &[Vec<u8>],
+        chain_id: &Node,
+    ) -> Result<Self, CertificateError> {
+        let mut seen: BTreeMap<Node, Attestation> = BTreeMap::new();
+        for attestation in attestations {
+            if attestation.block != block || attestation.height != height {
+                return Err(CertificateError::Mismatch);
+            }
+            let Some(key) = validators
+                .iter()
+                .find(|key| validator_commitment(key) == attestation.validator)
+            else {
+                return Err(CertificateError::UnknownValidator);
+            };
+            if !attestation.verify(chain_id, key) {
+                return Err(CertificateError::BadSignature);
+            }
+            if seen.insert(attestation.validator, attestation).is_some() {
+                return Err(CertificateError::Duplicate);
+            }
+        }
+        let need = quorum(validators.len());
+        if seen.len() < need {
+            return Err(CertificateError::NoQuorum {
+                have: seen.len(),
+                need,
+                size: validators.len(),
+            });
+        }
+        let mut attestations: Vec<Attestation> = seen.into_values().collect();
+        attestations.truncate(need);
+        Ok(Self {
+            block,
+            height,
+            attestations,
+        })
+    }
+
+    /// Checks every attestation and the quorum after the fact.
+    ///
+    /// This is what a node does with a certificate a peer sent: nothing in it
+    /// is trusted, including the count.
+    pub fn verify(&self, validators: &[Vec<u8>], chain_id: &Node) -> bool {
+        if self.attestations.is_empty() {
+            return false;
+        }
+        let mut seen = BTreeSet::new();
+        for attestation in &self.attestations {
+            if attestation.block != self.block || attestation.height != self.height {
+                return false;
+            }
+            if !seen.insert(attestation.validator) {
+                return false;
+            }
+            let Some(key) = validators
+                .iter()
+                .find(|key| validator_commitment(key) == attestation.validator)
+            else {
+                return false;
+            };
+            if !attestation.verify(chain_id, key) {
+                return false;
+            }
+        }
+        self.attestations.len() >= quorum(validators.len())
+    }
+}
+
+/// How many blocks a tracker holds attestations for.
+pub const MAX_PENDING_BLOCKS: usize = 64;
+
+/// Collects attestations and reports the highest finalized block.
+///
+/// Finality only moves forward: an attestation at or below the finalized
+/// height is ignored, and a certificate can never lower it.
+#[derive(Clone, Debug, Default)]
+pub struct Finality {
+    finalized: Option<(BlockId, u64)>,
+    pending: BTreeMap<BlockId, BTreeMap<Node, Attestation>>,
+}
+
+impl Finality {
+    /// The finalized block and its height, if any.
+    pub fn finalized(&self) -> Option<(BlockId, u64)> {
+        self.finalized
+    }
+
+    /// Observes one attestation, returning the certificate once its block has
+    /// a quorum.
+    pub fn observe(
+        &mut self,
+        attestation: Attestation,
+        validators: &[Vec<u8>],
+        chain_id: &Node,
+    ) -> Option<Certificate> {
+        if attestation.chain_id != *chain_id {
+            return None;
+        }
+        if let Some((_, height)) = self.finalized {
+            if attestation.height <= height {
+                return None;
+            }
+        }
+        let key = validators
+            .iter()
+            .find(|key| validator_commitment(key) == attestation.validator)?;
+        if !attestation.verify(chain_id, key) {
+            return None;
+        }
+        let block = attestation.block;
+        let height = attestation.height;
+        self.pending
+            .entry(block)
+            .or_default()
+            .insert(attestation.validator, attestation);
+        self.cap_pending();
+
+        let collected: Vec<Attestation> = self
+            .pending
+            .get(&block)?
+            .values()
+            .cloned()
+            .collect();
+        let certificate = Certificate::new(block, height, collected, validators, chain_id).ok()?;
+        self.advance(block, height);
+        Some(certificate)
+    }
+
+    /// Observes a certificate, e.g. one a peer relayed.
+    ///
+    /// Returns whether it advanced the finalized block.
+    pub fn observe_certificate(
+        &mut self,
+        certificate: &Certificate,
+        validators: &[Vec<u8>],
+        chain_id: &Node,
+    ) -> bool {
+        if !certificate.verify(validators, chain_id) {
+            return false;
+        }
+        if let Some((_, height)) = self.finalized {
+            if certificate.height <= height {
+                return false;
+            }
+        }
+        self.advance(certificate.block, certificate.height);
+        true
+    }
+
+    fn advance(&mut self, block: BlockId, height: u64) {
+        self.finalized = Some((block, height));
+        // Attestations at or below the finalized height are settled; higher
+        // ones may still form the next certificate.
+        self.pending
+            .retain(|_, attestations| attestations.values().all(|a| a.height > height));
+    }
+
+    /// Keeps the pending map bounded: one entry per validator per block, and
+    /// at most [`MAX_PENDING_BLOCKS`] blocks. The lowest block is dropped
+    /// first, which is deterministic across nodes.
+    fn cap_pending(&mut self) {
+        while self.pending.len() > MAX_PENDING_BLOCKS {
+            let lowest = self
+                .pending
+                .iter()
+                .min_by_key(|(block, attestations)| {
+                    let height = attestations
+                        .values()
+                        .map(|attestation| attestation.height)
+                        .min()
+                        .unwrap_or(0);
+                    (height, **block)
+                })
+                .map(|(block, _)| *block);
+            match lowest {
+                Some(block) => {
+                    self.pending.remove(&block);
+                }
+                None => break,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CHAIN: Node = [1u8; 32];
+
+    fn validators(count: u8) -> Vec<Vec<u8>> {
+        (0..count)
+            .map(|index| dsa_verifying_key(&[index + 1; 32]))
+            .collect()
+    }
+
+    fn block(byte: u8) -> BlockId {
+        [byte; 32]
+    }
+
+    #[test]
+    fn quorum_is_strictly_more_than_two_thirds() {
+        assert_eq!(quorum(1), 1);
+        assert_eq!(quorum(2), 2);
+        assert_eq!(quorum(3), 3);
+        assert_eq!(quorum(4), 3);
+        assert_eq!(quorum(6), 5);
+        assert_eq!(quorum(7), 5);
+    }
+
+    #[test]
+    fn validator_commitment_is_the_producer_commitment() {
+        // Finality and production must name a validator the same way.
+        for seed in [[3u8; 32], [9u8; 32]] {
+            let key = dsa_verifying_key(&seed);
+            assert_eq!(
+                validator_commitment(&key),
+                drypt_node::producer_commitment(&key)
+            );
+        }
+    }
+
+    #[test]
+    fn an_attestation_binds_chain_block_and_key() {
+        let seeds = validators(1);
+        let key = &seeds[0];
+        let attestation = Attestation::sign(CHAIN, block(2), 2, &[1u8; 32]);
+        assert!(attestation.verify(&CHAIN, key));
+        // Another network, another block, another key: all refused.
+        assert!(!attestation.verify(&[9u8; 32], key));
+        let mut other_block = attestation.clone();
+        other_block.block = block(3);
+        assert!(!other_block.verify(&CHAIN, key));
+        assert!(!attestation.verify(&CHAIN, &dsa_verifying_key(&[2u8; 32])));
+        // A tampered signature is refused.
+        let mut forged = attestation;
+        forged.signature[0] ^= 1;
+        assert!(!forged.verify(&CHAIN, key));
+    }
+
+    #[test]
+    fn a_certificate_needs_a_quorum_and_counts_each_validator_once() {
+        let keys = validators(4);
+        let attestations: Vec<Attestation> = (1..=4)
+            .map(|seed| Attestation::sign(CHAIN, block(5), 5, &[seed; 32]))
+            .collect();
+
+        // Two of four is not enough (quorum is three).
+        assert_eq!(
+            Certificate::new(block(5), 5, attestations[..2].to_vec(), &keys, &CHAIN),
+            Err(CertificateError::NoQuorum {
+                have: 2,
+                need: 3,
+                size: 4
+            })
+        );
+        let certificate =
+            Certificate::new(block(5), 5, attestations, &keys, &CHAIN).expect("certificate");
+        assert_eq!(certificate.attestations.len(), 3, "trimmed to the quorum");
+        assert!(certificate.verify(&keys, &CHAIN));
+
+        // A duplicated validator does not count twice.
+        let duplicate = vec![
+            Attestation::sign(CHAIN, block(5), 5, &[1u8; 32]),
+            Attestation::sign(CHAIN, block(5), 5, &[1u8; 32]),
+            Attestation::sign(CHAIN, block(5), 5, &[2u8; 32]),
+        ];
+        assert_eq!(
+            Certificate::new(block(5), 5, duplicate, &keys, &CHAIN),
+            Err(CertificateError::Duplicate)
+        );
+    }
+
+    #[test]
+    fn a_certificate_does_not_verify_against_another_set_or_network() {
+        let keys = validators(3);
+        let attestations: Vec<Attestation> = (1..=3)
+            .map(|seed| Attestation::sign(CHAIN, block(5), 5, &[seed; 32]))
+            .collect();
+        let certificate =
+            Certificate::new(block(5), 5, attestations, &keys, &CHAIN).expect("certificate");
+        assert!(!certificate.verify(&keys, &[9u8; 32]));
+        // Three signatures are still a quorum of a four-member set...
+        assert!(certificate.verify(&validators(4), &CHAIN));
+        // ...but a set that omits a signer cannot verify the certificate.
+        assert!(!certificate.verify(&validators(2), &CHAIN));
+        let mut tampered = certificate;
+        tampered.block = block(6);
+        assert!(!tampered.verify(&keys, &CHAIN));
+    }
+
+    #[test]
+    fn finality_advances_only_forward() {
+        let keys = validators(3);
+        let mut finality = Finality::default();
+        assert_eq!(finality.finalized(), None);
+
+        for seed in [1u8, 2u8, 3u8] {
+            let attestation = Attestation::sign(CHAIN, block(5), 5, &[seed; 32]);
+            let certificate = finality.observe(attestation, &keys, &CHAIN);
+            if seed < 3 {
+                assert_eq!(certificate, None);
+            } else {
+                assert!(certificate.is_some());
+            }
+        }
+        assert_eq!(finality.finalized(), Some((block(5), 5)));
+
+        // A later certificate for an older block cannot lower it.
+        let old = Certificate::new(
+            block(4),
+            4,
+            (1..=3).map(|seed| Attestation::sign(CHAIN, block(4), 4, &[seed; 32])),
+            &keys,
+            &CHAIN,
+        )
+        .expect("old certificate");
+        assert!(!finality.observe_certificate(&old, &keys, &CHAIN));
+        assert_eq!(finality.finalized(), Some((block(5), 5)));
+
+        // A valid higher certificate advances it.
+        let next = Certificate::new(
+            block(6),
+            6,
+            (1..=3).map(|seed| Attestation::sign(CHAIN, block(6), 6, &[seed; 32])),
+            &keys,
+            &CHAIN,
+        )
+        .expect("next certificate");
+        assert!(finality.observe_certificate(&next, &keys, &CHAIN));
+        assert_eq!(finality.finalized(), Some((block(6), 6)));
+    }
+
+    #[test]
+    fn a_forged_or_foreign_attestation_is_ignored() {
+        let keys = validators(1);
+        let mut finality = Finality::default();
+        let mut forged = Attestation::sign(CHAIN, block(1), 1, &[1u8; 32]);
+        forged.signature[0] ^= 1;
+        assert_eq!(finality.observe(forged, &keys, &CHAIN), None);
+        let foreign = Attestation::sign([9u8; 32], block(1), 1, &[1u8; 32]);
+        assert_eq!(finality.observe(foreign, &keys, &CHAIN), None);
+        let stranger = Attestation::sign(CHAIN, block(1), 1, &[7u8; 32]);
+        assert_eq!(finality.observe(stranger, &keys, &CHAIN), None);
+        assert_eq!(finality.finalized(), None);
+    }
+
+    #[test]
+    fn pending_blocks_are_bounded() {
+        // Three validators mean a quorum of three, so one attestation per
+        // block stays pending and the map grows until the cap drops the
+        // lowest blocks.
+        let keys = validators(3);
+        let mut finality = Finality::default();
+        for height in 1..=(MAX_PENDING_BLOCKS as u64 + 10) {
+            let attestation = Attestation::sign(CHAIN, block(height as u8), height, &[1u8; 32]);
+            assert_eq!(finality.observe(attestation, &keys, &CHAIN), None);
+        }
+        assert_eq!(finality.pending.len(), MAX_PENDING_BLOCKS);
+        assert_eq!(finality.finalized(), None);
+        let kept_lowest = finality
+            .pending
+            .values()
+            .map(|attestations| attestations.values().next().unwrap().height)
+            .min()
+            .unwrap();
+        assert_eq!(kept_lowest, 11, "the ten lowest blocks were dropped");
+    }
+}

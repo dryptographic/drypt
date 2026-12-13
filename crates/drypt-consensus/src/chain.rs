@@ -32,6 +32,12 @@ pub enum ChainError {
     /// The block does not apply to its parent's ledger state.
     #[error("block is invalid: {0}")]
     Invalid(#[from] LedgerError),
+    /// The block conflicts with one that is already final.
+    #[error("block {candidate:?} conflicts with finalized block {finalized:?}")]
+    Finalized {
+        finalized: BlockId,
+        candidate: BlockId,
+    },
 }
 
 /// What inserting a block did to the tree.
@@ -56,6 +62,9 @@ pub struct Chain {
     best: BlockId,
     /// Ledger state at `best`, kept so extending the tip never replays history.
     best_ledger: Ledger<Blake3Hasher>,
+    /// The highest block a quorum signed off. No branch that does not descend
+    /// from it may ever become the tip again.
+    finalized: Option<BlockId>,
 }
 
 impl Default for Chain {
@@ -76,6 +85,7 @@ impl Chain {
             children: BTreeMap::new(),
             best: genesis,
             best_ledger,
+            finalized: None,
         }
     }
 
@@ -106,6 +116,11 @@ impl Chain {
     /// Whether `id` is in the tree (the genesis tip always is).
     pub fn contains(&self, id: &BlockId) -> bool {
         *id == self.genesis || self.blocks.contains_key(id)
+    }
+
+    /// The finalized block, once a quorum has signed one off.
+    pub fn finalized(&self) -> Option<BlockId> {
+        self.finalized
     }
 
     pub fn block(&self, id: &BlockId) -> Option<&Block> {
@@ -185,6 +200,16 @@ impl Chain {
                 found: block.header.height,
             });
         }
+        // Finality outranks fork choice: a block that does not descend from
+        // the finalized one is not even kept as a side branch.
+        if let Some(finalized) = self.finalized {
+            if !self.is_ancestor(&finalized, &parent) {
+                return Err(ChainError::Finalized {
+                    finalized,
+                    candidate: id,
+                });
+            }
+        }
 
         // Validate against the parent's state before the tree can adopt it.
         let mut candidate = if parent == self.best {
@@ -208,6 +233,66 @@ impl Chain {
         } else {
             Ok(Insert::Side(id))
         }
+    }
+
+    /// Marks `id` final: no later tip may leave its branch.
+    ///
+    /// Finality only moves forward - a block that does not descend from the
+    /// already-finalized one is refused. If the current tip is on another
+    /// branch, finality wins over fork choice: the tip moves to the best
+    /// descendant of `id` and its ledger is replayed. Returns whether the tip
+    /// moved.
+    pub fn finalize(&mut self, id: BlockId) -> Result<bool, ChainError> {
+        if !self.contains(&id) {
+            return Err(ChainError::UnknownBlock(id));
+        }
+        if let Some(current) = self.finalized {
+            if current != id && !self.is_ancestor(&current, &id) {
+                return Err(ChainError::Finalized {
+                    finalized: current,
+                    candidate: id,
+                });
+            }
+        }
+        self.finalized = Some(id);
+        if self.is_ancestor(&id, &self.best) {
+            return Ok(false);
+        }
+        let best = self.best_descendant(&id);
+        if best == self.best {
+            return Ok(false);
+        }
+        self.best_ledger = self.ledger_at(&best)?;
+        self.best = best;
+        Ok(true)
+    }
+
+    /// Whether `ancestor` is on the path from genesis to `descendant`.
+    fn is_ancestor(&self, ancestor: &BlockId, descendant: &BlockId) -> bool {
+        let mut cursor = *descendant;
+        loop {
+            if cursor == *ancestor {
+                return true;
+            }
+            if cursor == self.genesis {
+                return false;
+            }
+            let Some(block) = self.blocks.get(&cursor) else {
+                return false;
+            };
+            cursor = block.header.prev;
+        }
+    }
+
+    /// The best block whose branch contains `id`, by fork choice.
+    fn best_descendant(&self, id: &BlockId) -> BlockId {
+        let mut best = *id;
+        for candidate in self.blocks.keys() {
+            if self.is_ancestor(id, candidate) && self.is_better(candidate, &best) {
+                best = *candidate;
+            }
+        }
+        best
     }
 
     /// Higher height wins; at equal height the smaller id wins. The rule is
@@ -375,6 +460,62 @@ mod tests {
         ));
         assert!(chain.is_empty());
         assert_eq!(chain.best_height(), 0);
+    }
+
+    #[test]
+    fn a_finalized_block_cannot_be_replaced() {
+        let base = Ledger::new(Blake3Hasher);
+        let (a1, la1) = extend(&base, 1);
+        let (a2, _) = extend(&la1, 2);
+        let (b1, lb1) = extend(&base, 3);
+        let (b2, lb2) = extend(&lb1, 4);
+        let (b3, lb3) = extend(&lb2, 5);
+        let a2_id = a2.header.id(&Blake3Hasher);
+        let b3_id = b3.header.id(&Blake3Hasher);
+
+        let mut chain = Chain::new();
+        chain.insert(a1).unwrap();
+        chain.insert(a2).unwrap();
+        chain.insert(b1).unwrap();
+        chain.insert(b2).unwrap();
+        chain.insert(b3).unwrap();
+        assert_eq!(chain.best(), b3_id, "the longer branch wins");
+        assert_eq!(chain.finalized(), None);
+
+        // Finalizing the shorter branch pulls the tip back to it.
+        assert!(chain.finalize(a2_id).unwrap());
+        assert_eq!(chain.best(), a2_id);
+        assert_eq!(chain.finalized(), Some(a2_id));
+
+        // A block on the abandoned branch is refused outright.
+        let (b4, _) = extend(&lb3, 6);
+        assert!(matches!(
+            chain.insert(b4),
+            Err(ChainError::Finalized { finalized, .. }) if finalized == a2_id
+        ));
+        // And a conflicting block cannot be finalized.
+        assert!(matches!(
+            chain.finalize(b3_id),
+            Err(ChainError::Finalized { finalized, candidate })
+                if finalized == a2_id && candidate == b3_id
+        ));
+
+        // Extending the finalized branch still works and moves the tip.
+        let (a3, _) = extend(chain.ledger(), 7);
+        let a3_id = a3.header.id(&Blake3Hasher);
+        chain.insert(a3).unwrap();
+        assert_eq!(chain.best(), a3_id);
+        assert!(!chain.finalize(a3_id).unwrap(), "the tip is already on it");
+        assert_eq!(chain.finalized(), Some(a3_id));
+    }
+
+    #[test]
+    fn finalizing_an_unknown_block_is_an_error() {
+        let mut chain = Chain::new();
+        assert_eq!(
+            chain.finalize([4u8; 32]),
+            Err(ChainError::UnknownBlock([4u8; 32]))
+        );
     }
 
     #[test]

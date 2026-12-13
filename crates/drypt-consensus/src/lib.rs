@@ -19,6 +19,7 @@
 
 mod beacon;
 mod chain;
+mod finality;
 mod peer;
 mod sync;
 mod wire;
@@ -27,6 +28,9 @@ pub use beacon::{
     Beacon, BeaconError, Epoch, Status as BeaconStatus, commitment as beacon_commitment,
 };
 pub use chain::{BlockId, Chain, ChainError, Insert};
+pub use finality::{
+    Attestation, Certificate, CertificateError, Finality, quorum, validator_commitment,
+};
 pub use peer::{Action, Consensus, Fault, Head, MAX_SYNC_BATCH, Message, Peer, PeerId, PeerSet};
 pub use sync::{Sync, SyncAction, batch};
 pub use wire::{

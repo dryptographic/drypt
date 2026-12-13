@@ -10,6 +10,9 @@
 
 #![forbid(unsafe_code)]
 
+/// Program-owned note custody for a minted pool.
+pub mod custody;
+
 use std::collections::BTreeMap;
 
 use drypt_asset::AssetId;

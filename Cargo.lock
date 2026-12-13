@@ -242,6 +242,8 @@ name = "drypt-amm"
 version = "0.0.1"
 dependencies = [
  "drypt-asset",
+ "drypt-crypto",
+ "drypt-note",
  "drypt-stable",
  "thiserror",
 ]
