@@ -8,16 +8,30 @@
 
 :root {
   color-scheme: dark;
-  --ink: #0a0814;
-  --text: #e9edf7;
-  --muted: #8b93ad;
-  --accent: #6581b8;
-  --accent-bright: #9baad1;
+  /* Material: one canvas, three surfaces, one light. Value (money) is warm
+     ivory; the accent is protocol light and never paints a surface. */
+  --ink: #070610;
+  --panel: #0c0b18;
+  --plate: #100f1f;
+  --text: #ece9f3;
+  --muted: #8d8aa2;
+  --faint: #5c5972;
+  --accent: #6b84bd;
+  --accent-bright: #a9bae1;
   --sky: #8fa8dd;
+  --value: #ece7d9;
   --danger: #ff8f7a;
-  --warn: #f2c879;
-  --hairline: rgba(155, 170, 209, 0.16);
+  --warn: #e9c37e;
+  --ok: #8fd6b4;
+  --hairline: rgba(169, 186, 225, 0.14);
+  --hairline-strong: rgba(169, 186, 225, 0.28);
   --radius: 0;
+  --engrave: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-panel: 0 32px 80px -24px rgba(0, 0, 0, 0.85);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --fast: 120ms;
+  --base: 200ms;
+  --slow: 360ms;
   /* STALPH is the voice of the app, but it ships one 400 cut over 83
      glyphs: letters, digits and basic punctuation only. Missing glyphs -
      < > [ ] _ and the typographic marks - fall through to a sans, never a
@@ -46,9 +60,9 @@ body {
   font-family: var(--font-sans);
   color: var(--text);
   background:
-    radial-gradient(1200px 800px at 85% -10%, rgba(61, 90, 153, 0.35), transparent 60%),
-    radial-gradient(900px 700px at -10% 30%, rgba(42, 58, 110, 0.45), transparent 55%),
-    radial-gradient(700px 500px at 50% 110%, rgba(22, 33, 62, 0.6), transparent 60%),
+    radial-gradient(1100px 720px at 80% -12%, rgba(61, 90, 153, 0.28), transparent 62%),
+    radial-gradient(820px 620px at -8% 28%, rgba(40, 52, 104, 0.36), transparent 58%),
+    radial-gradient(900px 620px at 50% 112%, rgba(18, 26, 54, 0.66), transparent 62%),
     var(--ink);
   /* One cut exists: a synthesized bold or italic would be a different face. */
   font-synthesis: none;
@@ -64,8 +78,8 @@ body::before {
   z-index: -1;
   pointer-events: none;
   background:
-    conic-gradient(from 210deg at 30% 40%, transparent 0deg, rgba(101, 129, 184, 0.07) 40deg, transparent 90deg),
-    conic-gradient(from 20deg at 70% 60%, transparent 0deg, rgba(143, 168, 221, 0.06) 50deg, transparent 110deg);
+    conic-gradient(from 210deg at 30% 40%, transparent 0deg, rgba(107, 132, 189, 0.05) 40deg, transparent 90deg),
+    conic-gradient(from 20deg at 70% 60%, transparent 0deg, rgba(169, 186, 225, 0.04) 50deg, transparent 110deg);
   filter: blur(28px);
   animation: drift 26s ease-in-out infinite alternate;
 }
@@ -93,15 +107,18 @@ body::before {
   display: flex;
   align-items: center;
   gap: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--hairline);
 }
 
 .brand {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  font-weight: 700;
-  font-size: 1.05rem;
-  letter-spacing: 0.01em;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 1.15rem;
+  letter-spacing: 0.02em;
   color: var(--text);
   text-decoration: none;
 }
@@ -111,28 +128,31 @@ body::before {
   display: inline-flex;
   width: 22px;
   height: 22px;
-  color: var(--accent);
+  color: var(--accent-bright);
+  filter: drop-shadow(0 0 10px rgba(169, 186, 225, 0.3));
 }
 
 .tabs {
   margin-left: auto;
   display: flex;
-  gap: 4px;
-  padding: 4px;
+  gap: 2px;
+  padding: 3px;
   border: 1px solid var(--hairline);
   border-radius: 0;
-  background: rgba(13, 16, 32, 0.5);
+  background: rgba(8, 7, 18, 0.55);
   backdrop-filter: blur(10px);
+  box-shadow: var(--engrave);
 }
 
 .tab {
-  padding: 8px 16px;
+  padding: 7px 15px;
   border-radius: 0;
   color: var(--muted);
   text-decoration: none;
-  font-size: 0.9rem;
+  font-size: 0.86rem;
   font-weight: 600;
-  transition: color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+  letter-spacing: 0.01em;
+  transition: color var(--fast) var(--ease), background var(--fast) var(--ease);
 }
 
 .tab:hover {
@@ -140,28 +160,35 @@ body::before {
 }
 
 .tab[aria-current="page"] {
-  color: #0a0e1c;
-  background: var(--accent-bright);
+  color: var(--ink);
+  background: var(--value);
 }
 
 .badge {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--muted);
   border: 1px solid var(--hairline);
   border-radius: 0;
-  padding: 4px 10px;
+  padding: 4px 9px;
 }
 
 .screen {
   display: grid;
-  gap: 22px;
+  gap: clamp(18px, 3vw, 26px);
   align-content: start;
   min-width: 0;
 }
 
+/* The skip link and programmatic focus land here; the ring would be noise. */
+.screen:focus {
+  outline: none;
+}
+
 .screen > * {
-  animation: rise 340ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: rise var(--slow) var(--ease) both;
 }
 
 .screen > *:nth-child(2) {
@@ -179,23 +206,37 @@ body::before {
 @keyframes rise {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(8px);
   }
 }
 
 .head {
   display: grid;
-  gap: 8px;
-  max-width: 620px;
+  gap: 10px;
+  max-width: 640px;
 }
 
+/* A specimen caption: mono capitals, preceded by the one rule that marks
+   every section in the app. The rule is a pseudo-element, not a glyph. */
 .eyebrow {
   margin: 0;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.16em;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: var(--accent);
+  color: var(--muted);
+}
+
+.eyebrow::before {
+  content: "";
+  display: inline-block;
+  width: 14px;
+  height: 1px;
+  margin-right: 8px;
+  vertical-align: middle;
+  background: var(--accent);
+  opacity: 0.8;
 }
 
 h1 {
@@ -207,14 +248,15 @@ h1 {
   font-size: clamp(2rem, 4.4vw, 3rem);
   line-height: 1.02;
   letter-spacing: -0.02em;
+  color: var(--text);
 }
 
 .lede {
   margin: 0;
   color: var(--muted);
-  font-size: 1rem;
-  line-height: 1.5;
-  max-width: 56ch;
+  font-size: 0.98rem;
+  line-height: 1.55;
+  max-width: 58ch;
 }
 
 /* An expandable lede: one sentence, then the glossary behind a toggle. */
@@ -226,7 +268,7 @@ h1 {
 .what-toggle {
   appearance: none;
   border: 0;
-  border-bottom: 1px dotted rgba(155, 170, 209, 0.4);
+  border-bottom: 1px dotted rgba(169, 186, 225, 0.4);
   background: none;
   padding: 0 0 1px;
   color: var(--accent);
@@ -261,33 +303,40 @@ h1 {
   font-weight: 650;
 }
 
+/* An engraved plate: a hairline, a faint top light, and darkness beneath.
+   Nothing floats - the material is the hierarchy. */
 .card {
   position: relative;
   padding: clamp(18px, 3vw, 26px);
   border-radius: 0;
   border: 1px solid var(--hairline);
-  background: rgba(255, 255, 255, 0.03);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.028), rgba(255, 255, 255, 0) 42%),
+    linear-gradient(180deg, rgba(14, 13, 30, 0.72), rgba(8, 7, 18, 0.82));
+  box-shadow: var(--engrave);
 }
 
 .card h2 {
   margin: 0 0 6px;
-  font-size: 1.02rem;
-  font-weight: 650;
+  font-family: var(--font-display);
+  font-size: 1.12rem;
+  font-weight: 400;
   letter-spacing: 0.01em;
 }
 
 .card h3 {
   margin: 6px 0 0;
-  font-size: 0.9rem;
-  font-weight: 650;
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  font-weight: 400;
   letter-spacing: 0.01em;
 }
 
 .card-note {
   margin: 0 0 16px;
   color: var(--muted);
-  font-size: 0.88rem;
-  line-height: 1.5;
+  font-size: 0.9rem;
+  line-height: 1.55;
 }
 
 .card-actions {
@@ -308,12 +357,14 @@ h1 {
   gap: 16px;
 }
 
+/* Value is the only light in the app: money is ivory, never the accent. */
 .hero-number {
   margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(3rem, 9vw, 4.6rem);
-  line-height: 0.9;
-  letter-spacing: -0.03em;
+  font-size: clamp(2.8rem, 8vw, 4.4rem);
+  line-height: 0.92;
+  letter-spacing: -0.035em;
+  color: var(--value);
   font-variant-numeric: tabular-nums lining-nums;
 }
 
@@ -330,9 +381,10 @@ h1 {
 }
 
 .pair dt {
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.12em;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--muted);
 }
@@ -340,7 +392,8 @@ h1 {
 .pair dd {
   margin: 0;
   font-family: var(--font-mono);
-  font-size: 0.92rem;
+  font-size: 0.9rem;
+  color: var(--text);
 }
 
 .roots {
@@ -362,9 +415,11 @@ h1 {
 
 .root-label {
   min-width: 110px;
-  font-size: 0.78rem;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
   color: var(--muted);
 }
 
@@ -379,41 +434,44 @@ h1 {
   border: 1px solid var(--hairline);
   background: transparent;
   color: var(--muted);
-  font: inherit;
-  font-size: 0.72rem;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
-  padding: 5px 10px;
+  padding: 5px 9px;
   border-radius: 0;
   cursor: pointer;
-  transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
+  transition: color var(--fast) var(--ease), border-color var(--fast) var(--ease), background var(--fast) var(--ease);
 }
 
 .copy:hover {
   color: var(--text);
-  border-color: rgba(155, 170, 209, 0.4);
-  background: rgba(155, 170, 209, 0.06);
+  border-color: var(--hairline-strong);
+  background: rgba(169, 186, 225, 0.06);
 }
 
+/* The primary action is the one lit surface: a warm plate, not blue paint. */
 .button {
   appearance: none;
   display: inline-block;
-  border: 1px solid transparent;
+  border: 1px solid rgba(255, 255, 255, 0.24);
   border-radius: 0;
-  padding: 10px 18px;
+  padding: 11px 20px;
   text-decoration: none;
   font: inherit;
+  font-size: 0.9rem;
   font-weight: 600;
-  letter-spacing: 0.01em;
-  color: #0a0e1c;
-  background: var(--accent-bright);
+  letter-spacing: 0.02em;
+  color: #0a0912;
+  background: linear-gradient(180deg, #f3efe3, #d9d3c2);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.7);
   cursor: pointer;
-  transition: transform 140ms ease, filter 140ms ease, opacity 140ms ease;
+  transition: filter var(--fast) var(--ease), transform var(--fast) var(--ease), opacity var(--fast) var(--ease), background var(--fast) var(--ease), border-color var(--fast) var(--ease), color var(--fast) var(--ease);
 }
 
 .button:hover {
-  filter: brightness(1.06);
+  filter: brightness(1.04);
 }
 
 .button:active {
@@ -429,12 +487,12 @@ h1 {
   background: transparent;
   color: var(--text);
   border-color: var(--hairline);
-  box-shadow: none;
+  box-shadow: var(--engrave);
 }
 
 .button.ghost:hover {
-  border-color: rgba(155, 170, 209, 0.4);
-  background: rgba(155, 170, 209, 0.06);
+  border-color: var(--hairline-strong);
+  background: rgba(169, 186, 225, 0.05);
 }
 
 /* The destructive variant: outlined, never filled, so it cannot be mistaken
@@ -443,6 +501,7 @@ h1 {
   background: transparent;
   color: var(--danger);
   border-color: rgba(255, 143, 122, 0.38);
+  box-shadow: none;
 }
 
 .button.danger:hover {
@@ -460,12 +519,19 @@ textarea,
 select {
   font: inherit;
   color: var(--text);
-  background: rgba(14, 19, 37, 0.55);
+  background: rgba(5, 4, 12, 0.55);
   border: 1px solid var(--hairline);
   border-radius: 0;
   padding: 12px 14px;
   width: 100%;
-  transition: border-color 140ms ease, box-shadow 140ms ease;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
+  transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+  opacity: 0.7;
 }
 
 textarea {
@@ -479,7 +545,8 @@ textarea:focus-visible,
 select:focus-visible {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(101, 129, 184, 0.18);
+  background: rgba(5, 4, 12, 0.8);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4), 0 0 0 3px rgba(107, 132, 189, 0.16);
 }
 
 button:focus-visible,
@@ -506,9 +573,10 @@ summary:focus-visible {
 }
 
 .field span {
-  font-size: 0.78rem;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.14em;
   color: var(--muted);
   font-weight: 600;
 }
@@ -556,9 +624,10 @@ summary:focus-visible {
 
 .action-label {
   margin: 0;
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.12em;
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--muted);
 }
@@ -575,7 +644,7 @@ summary:focus-visible {
 }
 
 .feedback[data-tone="ok"] {
-  color: var(--accent);
+  color: var(--ok);
 }
 
 .lookup {
@@ -604,7 +673,14 @@ summary:focus-visible {
   padding: 12px 14px;
   border: 1px solid var(--hairline);
   border-radius: 0;
-  background: rgba(13, 18, 34, 0.4);
+  background: rgba(8, 7, 18, 0.55);
+  box-shadow: var(--engrave);
+  transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+
+.note-row:hover {
+  border-color: var(--hairline-strong);
+  background: rgba(12, 11, 26, 0.7);
 }
 
 .note-row code {
@@ -617,7 +693,9 @@ summary:focus-visible {
 }
 
 .note-status {
-  font-size: 0.8rem;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.04em;
   color: var(--muted);
 }
 
@@ -631,11 +709,12 @@ summary:focus-visible {
 
 .empty {
   padding: 26px;
-  border: 1px dashed rgba(155, 170, 209, 0.25);
+  border: 1px solid var(--hairline);
   border-radius: 0;
+  background: rgba(255, 255, 255, 0.015);
   color: var(--muted);
   text-align: center;
-  font-size: 0.92rem;
+  font-size: 0.9rem;
 }
 
 .vault-card,
@@ -654,17 +733,19 @@ summary:focus-visible {
 
 .gauge {
   position: relative;
-  height: 10px;
+  height: 8px;
   border-radius: 0;
-  background: rgba(155, 170, 209, 0.12);
+  border: 1px solid var(--hairline);
+  background: rgba(169, 186, 225, 0.08);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
   overflow: hidden;
 }
 
 .gauge-fill {
   height: 100%;
   border-radius: 0;
-  background: linear-gradient(90deg, var(--accent), #9baad1);
-  transition: width 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  background: linear-gradient(90deg, var(--accent), var(--value));
+  transition: width var(--slow) var(--ease);
 }
 
 .gauge-fill.warn {
@@ -676,7 +757,7 @@ summary:focus-visible {
 }
 
 .gauge-fill.idle {
-  background: rgba(155, 170, 209, 0.3);
+  background: rgba(169, 186, 225, 0.3);
 }
 
 .gauge-tick {
@@ -694,37 +775,53 @@ summary:focus-visible {
   font-family: var(--font-mono);
 }
 
+/* The chip is a state lamp: a square of currentColor and a mono caption,
+   never a filled pill. */
 .chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   border-radius: 0;
-  padding: 4px 10px;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  border: 1px solid var(--hairline);
+  background: rgba(169, 186, 225, 0.04);
+  padding: 4px 9px;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
   white-space: nowrap;
+  color: var(--muted);
+}
+
+.chip::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  background: currentColor;
 }
 
 .chip.ok {
-  color: #a9bbdd;
-  background: rgba(101, 129, 184, 0.12);
+  color: var(--ok);
+  background: rgba(143, 214, 180, 0.06);
+  border-color: rgba(143, 214, 180, 0.22);
 }
 
 .chip.warn {
   color: var(--warn);
-  background: rgba(242, 200, 121, 0.12);
+  background: rgba(233, 195, 126, 0.06);
+  border-color: rgba(233, 195, 126, 0.24);
 }
 
 .chip.danger {
   color: var(--danger);
-  background: rgba(255, 143, 122, 0.14);
+  background: rgba(255, 143, 122, 0.07);
+  border-color: rgba(255, 143, 122, 0.3);
 }
 
 .chip.idle {
   color: var(--muted);
-  background: rgba(155, 170, 209, 0.1);
+  background: rgba(169, 186, 225, 0.04);
 }
 
 .notice {
@@ -735,6 +832,7 @@ summary:focus-visible {
   padding: 14px 16px;
   border-radius: 0;
   border: 1px solid var(--hairline);
+  background: rgba(255, 255, 255, 0.015);
   font-size: 0.92rem;
 }
 
@@ -754,12 +852,12 @@ summary:focus-visible {
 
 .notice-error {
   border-color: rgba(255, 143, 122, 0.35);
-  background: rgba(255, 143, 122, 0.07);
+  background: rgba(255, 143, 122, 0.06);
 }
 
 .notice-ok {
-  border-color: rgba(101, 129, 184, 0.35);
-  background: rgba(101, 129, 184, 0.07);
+  border-color: rgba(143, 214, 180, 0.3);
+  background: rgba(143, 214, 180, 0.05);
 }
 
 .loading {
@@ -767,21 +865,24 @@ summary:focus-visible {
   align-items: center;
   gap: 10px;
   color: var(--muted);
-  font-size: 0.92rem;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .pulse {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
   border-radius: 0;
-  background: var(--accent);
-  box-shadow: 0 0 0 0 rgba(101, 129, 184, 0.5);
+  background: var(--accent-bright);
+  box-shadow: 0 0 0 0 rgba(169, 186, 225, 0.45);
   animation: pulse 1.6s ease-out infinite;
 }
 
 @keyframes pulse {
   to {
-    box-shadow: 0 0 0 12px rgba(101, 129, 184, 0);
+    box-shadow: 0 0 0 12px rgba(169, 186, 225, 0);
   }
 }
 
@@ -791,10 +892,21 @@ summary:focus-visible {
 }
 
 .foot {
-  color: var(--muted);
-  font-size: 0.76rem;
-  letter-spacing: 0.08em;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
+}
+
+.foot-state {
+  color: var(--muted);
 }
 
 @media (max-width: 640px) {
@@ -883,7 +995,7 @@ summary:focus-visible {
 
 .window-button:hover {
   color: var(--text);
-  background: rgba(155, 170, 209, 0.08);
+  background: rgba(169, 186, 225, 0.08);
 }
 
 .window-button:last-child:hover {
@@ -1079,11 +1191,11 @@ summary:focus-visible {
   width: min(420px, 86vw);
   display: grid;
   gap: 12px;
-  padding: 16px;
-  border: 1px solid var(--hairline);
-  background: rgba(13, 16, 32, 0.97);
+  padding: 18px;
+  border: 1px solid var(--hairline-strong);
+  background: linear-gradient(180deg, rgba(16, 15, 31, 0.98), rgba(8, 7, 18, 0.99));
   backdrop-filter: blur(14px);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-panel), var(--engrave);
 }
 
 .node-row {
@@ -1164,12 +1276,15 @@ summary:focus-visible {
   width: 30px;
   height: 30px;
   border: 1px solid var(--hairline);
+  background: transparent;
   color: var(--muted);
-  font-size: 0.82rem;
-  font-weight: 700;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
   list-style: none;
   cursor: pointer;
-  transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
+  box-shadow: var(--engrave);
+  transition: color var(--fast) var(--ease), border-color var(--fast) var(--ease), background var(--fast) var(--ease);
 }
 
 .help-summary::-webkit-details-marker {
@@ -1178,8 +1293,8 @@ summary:focus-visible {
 
 .help-summary:hover {
   color: var(--text);
-  border-color: rgba(155, 170, 209, 0.4);
-  background: rgba(155, 170, 209, 0.06);
+  border-color: rgba(169, 186, 225, 0.4);
+  background: rgba(169, 186, 225, 0.06);
 }
 
 .help-panel {
@@ -1187,13 +1302,13 @@ summary:focus-visible {
   top: calc(100% + 12px);
   right: 0;
   z-index: 30;
-  width: 220px;
+  width: 230px;
   display: grid;
   padding: 6px;
-  border: 1px solid var(--hairline);
-  background: rgba(13, 16, 32, 0.97);
+  border: 1px solid var(--hairline-strong);
+  background: linear-gradient(180deg, rgba(16, 15, 31, 0.98), rgba(8, 7, 18, 0.99));
   backdrop-filter: blur(14px);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-panel), var(--engrave);
 }
 
 .help-entry {
@@ -1209,7 +1324,7 @@ summary:focus-visible {
 }
 
 .help-entry:hover {
-  background: rgba(155, 170, 209, 0.08);
+  background: rgba(169, 186, 225, 0.08);
 }
 
 /* First-run tour and glossary: full-screen modals over the shell. */
@@ -1221,7 +1336,7 @@ summary:focus-visible {
   display: grid;
   place-items: center;
   padding: clamp(16px, 4vw, 40px);
-  background: rgba(8, 9, 20, 0.82);
+  background: rgba(4, 3, 10, 0.84);
   backdrop-filter: blur(10px);
 }
 
@@ -1238,9 +1353,9 @@ summary:focus-visible {
   display: grid;
   gap: clamp(18px, 3vw, 28px);
   padding: clamp(20px, 4vw, 36px);
-  border: 1px solid var(--hairline);
-  background: linear-gradient(160deg, rgba(26, 34, 64, 0.96), rgba(10, 11, 24, 0.98));
-  box-shadow: 0 40px 120px rgba(0, 0, 0, 0.6);
+  border: 1px solid var(--hairline-strong);
+  background: linear-gradient(180deg, rgba(18, 17, 34, 0.98), rgba(8, 7, 18, 0.99));
+  box-shadow: var(--shadow-panel), var(--engrave);
 }
 
 .onboarding-head,
@@ -1280,8 +1395,9 @@ summary:focus-visible {
   place-items: center;
   aspect-ratio: 1;
   border: 1px solid var(--hairline);
-  color: var(--accent);
-  background: radial-gradient(circle at 50% 40%, rgba(101, 129, 184, 0.12), transparent 70%);
+  color: var(--accent-bright);
+  background: radial-gradient(circle at 50% 40%, rgba(107, 132, 189, 0.14), transparent 70%);
+  box-shadow: var(--engrave);
 }
 
 .onboarding-copy {
@@ -1330,7 +1446,7 @@ summary:focus-visible {
 .dot {
   width: 18px;
   height: 2px;
-  background: rgba(155, 170, 209, 0.25);
+  background: rgba(169, 186, 225, 0.25);
   transition: background 160ms ease;
 }
 
@@ -1353,13 +1469,13 @@ summary:focus-visible {
   color: var(--text);
   font: inherit;
   cursor: pointer;
-  transition: border-color 140ms ease, background 140ms ease;
+  transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
 }
 
 .onboarding-path:hover,
 .onboarding-path:focus-visible {
-  border-color: rgba(155, 170, 209, 0.45);
-  background: rgba(155, 170, 209, 0.06);
+  border-color: rgba(169, 186, 225, 0.45);
+  background: rgba(169, 186, 225, 0.06);
 }
 
 .onboarding-path span {
@@ -1384,10 +1500,10 @@ summary:focus-visible {
   padding-top: 14px;
   border-top: 1px solid var(--hairline);
   font-family: var(--font-mono);
-  font-size: 0.82rem;
-  letter-spacing: 0.08em;
+  font-size: 0.7rem;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--accent);
+  color: var(--accent-bright);
 }
 
 .glossary-list dt:first-child {
@@ -1420,37 +1536,80 @@ summary:focus-visible {
   place-items: center;
   padding: clamp(16px, 4vw, 40px);
   background:
-    radial-gradient(900px 600px at 50% 0%, rgba(61, 90, 153, 0.28), transparent 60%),
-    rgba(8, 9, 20, 0.94);
+    radial-gradient(900px 620px at 50% -6%, rgba(61, 90, 153, 0.26), transparent 62%),
+    radial-gradient(700px 500px at 50% 110%, rgba(20, 26, 54, 0.5), transparent 60%),
+    #05040b;
   backdrop-filter: blur(12px);
 }
 
+/* The door's seam: one hairline of light down the middle of the dark. */
+.gate::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: linear-gradient(180deg, transparent, rgba(169, 186, 225, 0.14) 30%, rgba(169, 186, 225, 0.14) 70%, transparent);
+  pointer-events: none;
+}
+
 .gate-panel {
-  width: min(440px, 100%);
+  position: relative;
+  width: min(460px, 100%);
   display: grid;
   justify-items: start;
-  gap: 16px;
-  padding: clamp(22px, 4vw, 34px);
-  border: 1px solid var(--hairline);
-  background: linear-gradient(160deg, rgba(26, 34, 64, 0.96), rgba(10, 11, 24, 0.98));
-  box-shadow: 0 40px 120px rgba(0, 0, 0, 0.6);
+  gap: 18px;
+  padding: clamp(24px, 4vw, 40px);
+  border: 1px solid var(--hairline-strong);
+  background: linear-gradient(180deg, rgba(18, 17, 34, 0.98), rgba(8, 7, 18, 0.99));
+  box-shadow: var(--shadow-panel), var(--engrave);
 }
 
 .gate-panel h1 {
-  font-size: clamp(1.7rem, 4vw, 2.4rem);
+  font-size: clamp(1.7rem, 4vw, 2.3rem);
 }
 
 .gate-panel h1:focus-visible {
   outline: none;
 }
 
+/* The seal: the droplet inside two engraved rings, like a vault wheel. */
 .gate-art {
-  color: var(--accent);
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 96px;
+  height: 96px;
+  color: var(--accent-bright);
+}
+
+.gate-art::before {
+  content: "";
+  position: absolute;
+  inset: -12px;
+  border: 1px solid var(--hairline);
+  border-radius: 50%;
+}
+
+.gate-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid rgba(169, 186, 225, 0.22);
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 42%, rgba(107, 132, 189, 0.16), transparent 68%);
+}
+
+.gate-art svg {
+  position: relative;
+  z-index: 1;
+  filter: drop-shadow(0 0 14px rgba(169, 186, 225, 0.28));
 }
 
 .gate-form {
   display: grid;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
 }
 
@@ -1477,6 +1636,8 @@ summary:focus-visible {
   display: flex;
   width: 100%;
   border: 1px solid var(--hairline);
+  background: rgba(5, 4, 12, 0.5);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
 }
 
 .gate-choice .tab {
@@ -1486,9 +1647,12 @@ summary:focus-visible {
   background: transparent;
   color: var(--muted);
   font: inherit;
-  letter-spacing: 0.02em;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
   cursor: pointer;
-  transition: background 140ms ease, color 140ms ease;
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
 }
 
 .gate-choice .tab + .tab {
@@ -1496,12 +1660,12 @@ summary:focus-visible {
 }
 
 .gate-choice .tab[aria-selected="true"] {
-  background: rgba(155, 170, 209, 0.1);
+  background: var(--value);
   color: var(--ink);
 }
 
 .gate-choice .tab:hover {
-  color: var(--ink);
+  color: var(--text);
 }
 
 .gate-choice .tab:focus-visible {
@@ -1517,7 +1681,8 @@ summary:focus-visible {
   padding: 14px 16px;
   list-style: none;
   border: 1px solid var(--hairline);
-  background: rgba(13, 16, 32, 0.45);
+  background: rgba(5, 4, 12, 0.45);
+  box-shadow: var(--engrave);
 }
 
 .phrase-words li {
@@ -1561,47 +1726,6 @@ summary:focus-visible {
   text-transform: uppercase;
 }
 
-/* The droplet: a calm caustic mark that opens into the network. */
-.home-hero {
-  display: grid;
-  place-items: center;
-  padding: clamp(18px, 4vw, 30px);
-  overflow: hidden;
-}
-
-.home-node {
-  display: grid;
-  gap: 20px;
-}
-
-.home-action {
-  display: block;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--hairline);
-  text-decoration: none;
-  transition: border-color 140ms ease;
-}
-
-.home-action:last-child {
-  border-bottom: 0;
-}
-
-.home-action h2 {
-  margin: 2px 0 4px;
-}
-
-.home-action .card-note {
-  margin: 0;
-}
-
-.home-action:hover {
-  border-color: rgba(155, 170, 209, 0.4);
-}
-
-.home-action:hover h2 {
-  color: var(--accent);
-}
-
 .droplet {
   display: grid;
   gap: 18px;
@@ -1637,7 +1761,7 @@ summary:focus-visible {
   z-index: -1;
   border-radius: 50%;
   background:
-    conic-gradient(from 210deg, transparent 0deg, rgba(101, 129, 184, 0.22) 60deg, transparent 140deg),
+    conic-gradient(from 210deg, transparent 0deg, rgba(107, 132, 189, 0.22) 60deg, transparent 140deg),
     radial-gradient(circle at 42% 38%, rgba(143, 168, 221, 0.3), transparent 62%);
   filter: blur(12px);
   animation: caustic 14s ease-in-out infinite alternate;
@@ -1707,22 +1831,6 @@ summary:focus-visible {
   height: 110px;
 }
 
-/* The trust surface: what is true about this build, said plainly. */
-.trust {
-  border-color: rgba(242, 200, 121, 0.3);
-  background: rgba(242, 200, 121, 0.04);
-}
-
-.trust h2 {
-  margin: 0 0 6px;
-  font-size: 1.02rem;
-  font-weight: 650;
-}
-
-.trust .card-note {
-  margin-bottom: 4px;
-}
-
 /* ---- Guided surfaces: steps, choices, marks, the market ---- */
 
 .steps {
@@ -1785,12 +1893,12 @@ summary:focus-visible {
 }
 
 .choice-option:hover {
-  border-color: rgba(155, 170, 209, 0.4);
+  border-color: rgba(169, 186, 225, 0.4);
 }
 
 .choice-option:has(input:checked) {
   border-color: var(--accent);
-  background: rgba(101, 129, 184, 0.12);
+  background: rgba(107, 132, 189, 0.12);
 }
 
 .choice-option input {
@@ -2002,7 +2110,7 @@ summary:focus-visible {
 
 .market-table td {
   padding: 10px;
-  border-bottom: 1px solid rgba(155, 170, 209, 0.08);
+  border-bottom: 1px solid rgba(169, 186, 225, 0.08);
   vertical-align: middle;
 }
 
@@ -2016,7 +2124,7 @@ summary:focus-visible {
 }
 
 .market-table tbody tr.selected {
-  background: rgba(101, 129, 184, 0.14);
+  background: rgba(107, 132, 189, 0.14);
 }
 
 .market-table td.symbol {
@@ -2166,7 +2274,8 @@ summary:focus-visible {
   top: clamp(18px, 4vw, 36px);
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 26px;
+  padding-top: 4px;
 }
 
 .rail-group {
@@ -2175,53 +2284,73 @@ summary:focus-visible {
 }
 
 .rail-label {
-  margin: 0 0 4px 11px;
+  margin: 0 0 6px 12px;
   font-family: var(--font-mono);
-  font-size: 0.66rem;
-  letter-spacing: 0.16em;
+  font-size: 0.6rem;
+  letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--faint);
 }
 
 .rail-link {
-  padding: 7px 11px;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 12px;
   border-left: 1px solid transparent;
   color: var(--muted);
-  font-size: 0.92rem;
+  font-size: 0.88rem;
   font-weight: 600;
   text-decoration: none;
-  transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
+  transition: color var(--fast) var(--ease), border-color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+
+.rail-index {
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  letter-spacing: 0.08em;
+  color: var(--faint);
+  transition: color var(--fast) var(--ease);
 }
 
 .rail-link:hover {
   color: var(--text);
-  background: rgba(155, 170, 209, 0.06);
+  background: rgba(169, 186, 225, 0.04);
 }
 
 .rail-link[aria-current="page"] {
+  color: var(--text);
+  border-left-color: var(--accent-bright);
+  background: linear-gradient(90deg, rgba(169, 186, 225, 0.1), transparent 80%);
+}
+
+.rail-link[aria-current="page"] .rail-index {
   color: var(--accent-bright);
-  border-left-color: var(--accent);
-  background: linear-gradient(90deg, rgba(101, 129, 184, 0.16), transparent);
 }
 
 .palette-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   margin-left: auto;
-  padding: 7px 10px 7px 12px;
+  padding: 7px 8px 7px 12px;
   border: 1px solid var(--hairline);
-  background: rgba(13, 16, 32, 0.5);
+  background: rgba(8, 7, 18, 0.5);
   color: var(--muted);
   font: inherit;
-  font-size: 0.85rem;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   cursor: pointer;
-  transition: color 140ms ease, border-color 140ms ease;
+  box-shadow: var(--engrave);
+  transition: color var(--fast) var(--ease), border-color var(--fast) var(--ease), background var(--fast) var(--ease);
 }
 
 .palette-trigger:hover {
   color: var(--text);
-  border-color: rgba(155, 170, 209, 0.3);
+  border-color: var(--hairline-strong);
+  background: rgba(12, 11, 26, 0.7);
 }
 
 .palette-trigger kbd {
@@ -2229,7 +2358,7 @@ summary:focus-visible {
   border: 1px solid var(--hairline);
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 0.7rem;
+  font-size: 0.66rem;
 }
 
 .custody-banner {
@@ -2258,33 +2387,35 @@ summary:focus-visible {
   display: grid;
   justify-items: center;
   align-content: start;
-  padding-top: 14vh;
-  background: rgba(4, 8, 18, 0.55);
-  backdrop-filter: blur(6px);
+  padding-top: 12vh;
+  background: rgba(3, 3, 8, 0.62);
+  backdrop-filter: blur(8px);
 }
 
 .palette-panel {
-  width: min(560px, 92vw);
-  padding: 10px;
-  border: 1px solid var(--hairline);
-  background: rgba(10, 12, 26, 0.97);
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5);
+  width: min(580px, 92vw);
+  padding: 0;
+  border: 1px solid var(--hairline-strong);
+  background: linear-gradient(180deg, rgba(16, 15, 31, 0.99), rgba(8, 7, 18, 0.99));
+  box-shadow: var(--shadow-panel), var(--engrave);
 }
 
 .palette-panel input {
   width: 100%;
-  padding: 12px;
-  border: 1px solid var(--hairline);
-  background: rgba(4, 8, 18, 0.6);
+  padding: 18px 20px;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  background: transparent;
   color: var(--text);
-  font: inherit;
-  font-size: 1rem;
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  box-shadow: none;
 }
 
 .palette-list {
   list-style: none;
-  margin: 8px 0 0;
-  padding: 0;
+  margin: 0;
+  padding: 6px;
   max-height: 46vh;
   overflow: auto;
 }
@@ -2294,16 +2425,17 @@ summary:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 9px 11px;
+  padding: 10px 12px;
   border-left: 1px solid transparent;
   color: var(--muted);
+  font-size: 0.9rem;
   cursor: pointer;
 }
 
 .palette-item-active {
   color: var(--text);
-  border-left-color: var(--accent);
-  background: rgba(101, 129, 184, 0.14);
+  border-left-color: var(--accent-bright);
+  background: rgba(169, 186, 225, 0.08);
 }
 
 .palette-hint {
@@ -2397,7 +2529,8 @@ summary:focus-visible {
   .rail-group {
     display: contents;
   }
-  .rail-label {
+  .rail-label,
+  .rail-index {
     display: none;
   }
   .rail-link {
@@ -2455,7 +2588,7 @@ summary:focus-visible {
 
 .chip.state-sandbox {
   color: var(--warn);
-  border-color: rgba(242, 200, 121, 0.4);
+  border-color: rgba(233, 195, 126, 0.4);
 }
 
 .chip.state-readonly {
@@ -2471,4 +2604,364 @@ summary:focus-visible {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
+}
+
+/* ---- Home: the account line, the ledger, the index, the seal ---- */
+
+.account {
+  display: grid;
+  gap: 10px;
+}
+
+.account-line {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.account-name {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: clamp(2.2rem, 5vw, 3.4rem);
+  line-height: 1;
+  letter-spacing: -0.025em;
+}
+
+.account-address {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.account-key {
+  font-size: 0.56rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+  opacity: 0.8;
+}
+
+.account .lede {
+  max-width: 54ch;
+}
+
+/* The seal plate: the droplet alone, lit from above. */
+.home-hero {
+  display: grid;
+  place-items: center;
+  padding: clamp(20px, 4vw, 34px);
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  background:
+    radial-gradient(420px 260px at 50% 30%, rgba(107, 132, 189, 0.12), transparent 70%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.02), transparent),
+    rgba(8, 7, 18, 0.5);
+  box-shadow: var(--engrave);
+}
+
+.activity-card {
+  display: grid;
+  gap: 16px;
+}
+
+.card-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.card-head h2 {
+  margin: 2px 0 0;
+}
+
+.card-aside {
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.activity-slot {
+  min-height: 72px;
+}
+
+.activity-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  border-top: 1px solid var(--hairline);
+}
+
+.activity-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: center;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.activity-row:last-child {
+  border-bottom: 0;
+}
+
+.activity-lamp {
+  width: 5px;
+  height: 5px;
+  background: var(--accent);
+}
+
+.activity-row[data-kind="receive"] .activity-lamp {
+  background: var(--ok);
+}
+
+.activity-row[data-kind="mint"] .activity-lamp {
+  background: var(--value);
+}
+
+.activity-body {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.activity-verb {
+  font-size: 0.88rem;
+  letter-spacing: 0.01em;
+}
+
+.activity-meta {
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-amount {
+  font-family: var(--font-mono);
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--value);
+  white-space: nowrap;
+}
+
+.activity-sign {
+  margin-right: 2px;
+  color: var(--muted);
+}
+
+.activity-unit {
+  margin-left: 6px;
+  font-size: 0.6rem;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.activity-empty {
+  display: grid;
+  gap: 6px;
+  padding: 18px 0 6px;
+  border-top: 1px solid var(--hairline);
+}
+
+.activity-empty p {
+  margin: 0;
+}
+
+.quiet-link {
+  justify-self: start;
+  color: var(--accent-bright);
+  text-decoration: none;
+  font-size: 0.82rem;
+  letter-spacing: 0.02em;
+  border-bottom: 1px solid transparent;
+}
+
+.quiet-link:hover {
+  border-bottom-color: currentColor;
+}
+
+.index {
+  display: grid;
+  border-top: 1px solid var(--hairline);
+}
+
+.index-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--hairline);
+  color: inherit;
+  text-decoration: none;
+  transition: background var(--fast) var(--ease), padding var(--fast) var(--ease);
+}
+
+.index-row:hover {
+  background: linear-gradient(90deg, rgba(169, 186, 225, 0.05), transparent 70%);
+  padding-left: 8px;
+}
+
+.index-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.index-number {
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.12em;
+  color: var(--faint);
+}
+
+.index-body {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.index-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  letter-spacing: -0.01em;
+}
+
+.index-note {
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.index-arrow {
+  color: var(--faint);
+  font-family: var(--font-mono);
+  transition: color var(--fast) var(--ease), transform var(--fast) var(--ease);
+}
+
+.index-row:hover .index-arrow {
+  color: var(--accent-bright);
+  transform: translateX(3px);
+}
+
+.seal {
+  display: grid;
+  gap: 8px;
+  padding: 18px 0 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.seal-line {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--warn);
+}
+
+.seal-lamp {
+  width: 6px;
+  height: 6px;
+  background: var(--warn);
+  box-shadow: 0 0 12px rgba(233, 195, 126, 0.45);
+}
+
+.seal .card-note {
+  margin: 0;
+  max-width: 72ch;
+}
+
+/* Keyboard users get the screen without a route change. */
+.skip-link {
+  position: fixed;
+  left: -9999px;
+  top: 12px;
+  z-index: 80;
+  padding: 10px 14px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--plate);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.skip-link:focus {
+  left: 12px;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* A file picker is a control, not a browser artifact. */
+input[type="file"] {
+  padding: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+input[type="file"]::file-selector-button {
+  margin-right: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--hairline);
+  background: rgba(169, 186, 225, 0.06);
+  color: var(--text);
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease);
+}
+
+input[type="file"]::file-selector-button:hover {
+  border-color: var(--hairline-strong);
+  background: rgba(169, 186, 225, 0.1);
+}
+
+/* Checkboxes are squares of light, like the state lamps - not OS widgets. */
+input[type="checkbox"] {
+  appearance: none;
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 1px solid var(--hairline-strong);
+  background: rgba(5, 4, 12, 0.6);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
+  cursor: pointer;
+}
+
+input[type="checkbox"]:checked {
+  border-color: var(--accent-bright);
+  background: var(--accent-bright);
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+
+input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }

@@ -17,9 +17,9 @@ type Ring = { label: string; radius: number; nodes: number; color: string };
 
 /** Fraction of the available radius, so the rings scale with the stage. */
 const RINGS: Ring[] = [
-  { label: "notes", radius: 0.34, nodes: 10, color: "rgba(95, 227, 207, 0.9)" },
-  { label: "nullifiers", radius: 0.62, nodes: 16, color: "rgba(127, 212, 255, 0.85)" },
-  { label: "assets · issuers", radius: 0.9, nodes: 22, color: "rgba(143, 179, 177, 0.8)" },
+  { label: "notes", radius: 0.34, nodes: 10, color: "rgba(236, 231, 217, 0.9)" },
+  { label: "nullifiers", radius: 0.62, nodes: 16, color: "rgba(169, 186, 225, 0.85)" },
+  { label: "assets · issuers", radius: 0.9, nodes: 22, color: "rgba(141, 138, 162, 0.8)" },
 ];
 
 const AMBIENT_MS = 3_500;
@@ -123,7 +123,7 @@ export function mountDroplet(host: HTMLElement, options: DropletOptions = {}): (
       const radius = max * ring.radius;
       context.beginPath();
       context.arc(cx, cy, radius, 0, Math.PI * 2);
-      context.strokeStyle = "rgba(159, 216, 210, 0.14)";
+      context.strokeStyle = "rgba(169, 186, 225, 0.16)";
       context.lineWidth = 1;
       context.stroke();
 
@@ -135,7 +135,7 @@ export function mountDroplet(host: HTMLElement, options: DropletOptions = {}): (
         context.fillRect(x - 1.5, y - 1.5, 3, 3);
       }
 
-      context.fillStyle = "rgba(143, 179, 177, 0.85)";
+      context.fillStyle = "rgba(141, 138, 162, 0.85)";
       context.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
       context.textAlign = "center";
       context.fillText(ring.label, cx, cy - radius - 6);
@@ -147,7 +147,7 @@ export function mountDroplet(host: HTMLElement, options: DropletOptions = {}): (
       const angle = pulse.t * Math.PI * 2;
       context.beginPath();
       context.arc(cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius, 2.4, 0, Math.PI * 2);
-      context.fillStyle = "rgba(165, 243, 229, 0.95)";
+      context.fillStyle = "rgba(236, 231, 217, 0.95)";
       context.fill();
     }
   }
@@ -234,13 +234,13 @@ function staticNetwork(): SVGSVGElement {
     circle.setAttribute("cy", String(cy));
     circle.setAttribute("r", String(max * ring.radius));
     circle.setAttribute("fill", "none");
-    circle.setAttribute("stroke", "rgba(159, 216, 210, 0.28)");
+    circle.setAttribute("stroke", "rgba(169, 186, 225, 0.3)");
     svg.append(circle);
     const label = document.createElementNS(SVG_NS, "text");
     label.setAttribute("x", String(cx));
     label.setAttribute("y", String(cy - max * ring.radius - 5));
     label.setAttribute("text-anchor", "middle");
-    label.setAttribute("fill", "rgba(143, 179, 177, 0.9)");
+    label.setAttribute("fill", "rgba(141, 138, 162, 0.9)");
     label.setAttribute("font-family", "ui-monospace, SFMono-Regular, Menlo, monospace");
     label.setAttribute("font-size", "9");
     label.textContent = ring.label;

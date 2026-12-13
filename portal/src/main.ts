@@ -123,12 +123,18 @@ for (const screen of screens) {
     railGroups.set(screen.group, group);
     rail.append(group);
   }
-  const link = el("a", { class: "rail-link", href: `#/${screen.id}` }, screen.label);
+  const number = String(screens.indexOf(screen) + 1).padStart(2, "0");
+  const link = el(
+    "a",
+    { class: "rail-link", href: `#/${screen.id}` },
+    el("span", { class: "rail-index", "aria-hidden": "true" }, number),
+    screen.label,
+  );
   railLinks.set(screen.id, link);
   group.append(link);
 }
 
-const screenRoot = el("main", { id: "screen", class: "screen" });
+const screenRoot = el("main", { id: "screen", class: "screen", tabindex: "-1" });
 const nodeHost = el("div", { class: "node-host" });
 const helpHost = el("div", { class: "help-host" });
 const lockButton = el(
@@ -153,9 +159,17 @@ const palette = mountPalette(
   },
 );
 
+// Keyboard users land on the screen, not the header: a real button, because
+// a hash link would go through the router and navigate.
+const skip = el("button", { class: "skip-link", type: "button" }, "Skip to content");
+skip.addEventListener("click", () => {
+  screenRoot.focus();
+});
+
 const shell = el(
   "div",
   { class: "shell" },
+  skip,
   bannerHost,
   el(
     "header",
@@ -180,7 +194,8 @@ const shell = el(
   el(
     "footer",
     { class: "foot" },
-    `post-quantum monetary substrate · local node · v${__APP_VERSION__} · unaudited devnet`,
+    el("span", {}, "post-quantum monetary substrate"),
+    el("span", { class: "foot-state" }, `local node · v${__APP_VERSION__} · unaudited devnet`),
   ),
   palette.element,
 );
