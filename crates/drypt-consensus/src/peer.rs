@@ -28,6 +28,9 @@ pub struct Head {
 }
 
 /// What peers exchange.
+// One message is alive at a time per link; boxing the block would only add
+// an allocation to the path that carries them.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Message {
     /// The sender's current tip.
@@ -36,18 +39,37 @@ pub enum Message {
     Get(BlockId),
     /// A full block, requested or not.
     Block(Block),
+    /// The sender's network and tip: always the first message on a link.
+    Hello { chain_id: Node, head: Head },
+    /// Ask for up to [`MAX_SYNC_BATCH`] blocks starting at a height.
+    GetBlocks { from: u64 },
+    /// A batch answer to [`Message::GetBlocks`], in chain order.
+    Blocks(Vec<Block>),
+    /// Addresses the sender knows, for discovery.
+    Peers(Vec<SocketAddr>),
 }
 
+/// Most blocks one sync answer carries: a frame stays far from the limit.
+pub const MAX_SYNC_BATCH: usize = 64;
+
 /// Why a peer was dropped.
+// A fault is built once, when a link is dropped; the size is not worth an
+// allocation or an indirection through `Box`.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum Fault {
     #[error("peer is not registered")]
     UnknownPeer,
+    #[error("peer is on another network: {found:?} is not {expected:?}")]
+    WrongChain { expected: Node, found: Node },
     #[error("peer sent a block that does not verify: {0}")]
     InvalidBlock(#[source] ChainError),
 }
 
 /// An effect for the transport to carry out.
+// Actions are produced and consumed one at a time, so the widest variant is
+// not worth boxing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     /// Ask a peer for a block.
@@ -201,6 +223,12 @@ impl Consensus {
             Message::Head(head) => self.on_head(from, head),
             Message::Get(id) => self.on_get(from, id),
             Message::Block(block) => self.on_block(from, block),
+            // The handshake, range sync and discovery belong to the link, not
+            // to fork choice: [`crate::sync`] handles them before this brain.
+            Message::Hello { .. }
+            | Message::GetBlocks { .. }
+            | Message::Blocks(_)
+            | Message::Peers(_) => Vec::new(),
         }
     }
 
@@ -319,6 +347,7 @@ mod tests {
             let block = ledger
                 .draft(
                     vec![[salt.wrapping_add(i as u8); 32]],
+                    Vec::new(),
                     Vec::new(),
                     Vec::new(),
                 )

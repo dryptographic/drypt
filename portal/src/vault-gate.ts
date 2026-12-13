@@ -12,11 +12,13 @@ import {
   flushCustody,
   installCustody,
   openCustody,
-  readVaultRecord,
-  releaseCustody,
-  VAULT_KEY,
-  type CustodyCipher,
-  type CustodyStorage,
+	readVaultRecord,
+	releaseCustody,
+	VAULT_KEY,
+	VAULT_SCHEMA,
+	type CustodyCipher,
+	type CustodyStorage,
+	type VaultRecord,
 } from "./custody.ts";
 import {
   deleteSecret,
@@ -265,11 +267,14 @@ export function mountVaultGate(): Promise<void> {
             }
             const kit = parsed as { kind?: unknown; vault?: unknown };
             if (kit.kind !== "drypt-recovery") throw new Error("That is not a drypt recovery kit.");
-            const vault = kit.vault as { version?: unknown; token?: unknown } | undefined;
-            if (!vault || vault.version !== 1 || typeof vault.token !== "string") {
-              throw new Error("The kit has no readable vault record.");
-            }
-            localStorage.setItem(VAULT_KEY, JSON.stringify({ version: 1, token: vault.token }));
+			const vault = kit.vault as { version?: unknown; schema?: unknown; token?: unknown } | undefined;
+			if (!vault || vault.version !== 1 || typeof vault.token !== "string") {
+				throw new Error("The kit has no readable vault record.");
+			}
+			// The kit carries the schema it was exported from: a kit from a
+			// pre-identity vault restores as one, and the hard reset still gates it.
+			const schema = typeof vault.schema === "number" ? vault.schema : 1;
+			localStorage.setItem(VAULT_KEY, JSON.stringify({ version: 1, schema, token: vault.token }));
             location.reload();
           } catch (error) {
             note.textContent = message(error);
@@ -395,8 +400,76 @@ export function mountVaultGate(): Promise<void> {
       void run();
     });
 
-    async function prepare(): Promise<void> {
-      if (isDesktop()) {
+	    /**
+	     * The one-way door: a vault written before wallet identities existed.
+	     * It cannot gain an @handle in place, so it is exported (web) and reset.
+	     */
+	    function showHardReset(record: VaultRecord): void {
+	      title.textContent = "This vault predates wallet identities";
+	      lede.textContent =
+	        "drypt now starts every account with an @handle, and an older vault cannot be upgraded in place. Download its recovery kit first if you may need those notes later, then reset it.";
+	      const confirmation = el("input", {
+	        name: "reset",
+	        placeholder: "type RESET",
+	        autocomplete: "off",
+	        spellcheck: "false",
+	        "aria-label": "Type RESET to confirm the hard reset",
+	      });
+	      const reset = el("button", { class: "button danger", type: "button" }, "Reset this vault");
+	      const note = el("p", { class: "feedback", "aria-live": "polite" });
+	      reset.addEventListener("click", () => {
+	        if (confirmation.value.trim() !== "RESET") {
+	          note.textContent = "Type RESET to confirm.";
+	          note.dataset.tone = "error";
+	          return;
+	        }
+	        void (async () => {
+	          localStorage.removeItem(VAULT_KEY);
+	          if (isDesktop()) await deleteSecret("vault.master");
+	          location.reload();
+	        })();
+	      });
+	      form.append(
+	        el(
+	          "div",
+	          { class: "form-row" },
+	          el("label", { class: "field" }, el("span", {}, "Confirmation"), confirmation),
+	        ),
+	        reset,
+	      );
+	      panel.append(note);
+	      if (!isDesktop()) {
+	        const exportKit = el("button", { class: "button ghost", type: "button" }, "Download recovery kit");
+	        exportKit.addEventListener("click", () => {
+	          const kit = {
+	            version: 1,
+	            kind: "drypt-recovery",
+	            exportedAt: new Date().toISOString(),
+	            vault: record,
+	          };
+	          const blob = new Blob([JSON.stringify(kit, null, 2)], { type: "application/json" });
+	          const url = URL.createObjectURL(blob);
+	          const link = el("a", {
+	            href: url,
+	            download: `drypt-recovery-${new Date().toISOString().slice(0, 10)}.json`,
+	          });
+	          link.click();
+	          URL.revokeObjectURL(url);
+	          note.textContent = "Kit downloaded. Restoring it needs the same passphrase.";
+	          note.dataset.tone = "ok";
+	        });
+	        panel.append(el("div", { class: "actions" }, exportKit));
+	      }
+	      confirmation.focus();
+	    }
+
+	    async function prepare(): Promise<void> {
+	      const record = readVaultRecord(storage());
+	      if (record && record.schema < VAULT_SCHEMA) {
+	        showHardReset(record);
+	        return;
+	      }
+	      if (isDesktop()) {
         const status = await vaultStatus();
         if (!status) throw new Error("The desktop bridge did not answer.");
         if (status.initialized) {

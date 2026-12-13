@@ -49,6 +49,14 @@ export type SignedMint = { mint: string; asset: string; issuer_key: string };
 /** An issuer's signature over a sealed mint mark. */
 export type SignedMark = { asset: string; issuer_key: string; signature: string };
 
+/** An issuer's signed record ending an asset's mint, ready for `renounce`. */
+export type SignedRenounce = { renounce: string; asset: string; issuer_key: string };
+
+export type SignRenounceRequest = {
+  seed: string;
+  descriptor: { name: string; symbol: string; decimals: number; issuer: string };
+};
+
 export type SignMarkRequest = { seed: string; asset: string; sealed: string };
 
 /** A receive card signed in the page: where to pay, who, and when. */
@@ -85,11 +93,16 @@ type WasmGlue = {
   issuer_commitment: (seed: string) => string;
   sign_mint: (request: string) => string;
   sign_mark?: (request: string) => string;
+  /** Signs an issuer's renunciation; absent until the bundle is rebuilt. */
+  sign_renounce?: (request: string) => string;
   /** Checks a signed receive card; absent until the bundle is rebuilt. */
   verify_receive?: (card: string) => string;
   vault_key?: VaultGlue["vault_key"];
   vault_seal?: VaultGlue["vault_seal"];
   vault_open?: VaultGlue["vault_open"];
+  /** Recovery-phrase helpers; absent until the bundle is rebuilt. */
+  new_phrase?: (entropy: string) => string;
+  check_phrase?: (phrase: string) => string;
 };
 
 let glue: WasmGlue | null = null;
@@ -252,6 +265,29 @@ export async function signMark(
 }
 
 /**
+ * Signs the end of an asset's mint with the issuer seed in the page. Null
+ * means the wasm bundle predates the helper (rebuild with `pnpm wasm`).
+ */
+export async function signRenounce(
+  request: SignRenounceRequest,
+  url = "/wasm/drypt_wasm.js",
+): Promise<SignedRenounce | null> {
+  const loaded = await loadGlue(url);
+  if (!loaded?.sign_renounce) return null;
+  const answer = object(JSON.parse(loaded.sign_renounce(JSON.stringify(request))), "renounce");
+  if ("error" in answer) {
+    exact(answer, "renounce", ["error"]);
+    throw new Error(text(answer.error, "renounce error"));
+  }
+  exact(answer, "renounce", ["asset", "issuer_key", "renounce"]);
+  return {
+    renounce: text(answer.renounce, "renounce.renounce"),
+    asset: text(answer.asset, "renounce.asset"),
+    issuer_key: text(answer.issuer_key, "renounce.issuer_key"),
+  };
+}
+
+/**
  * Signs a receive card with the unlocked wallet. Null means the bundle
  * predates cards (rebuild with `pnpm wasm`); the keys stay in the page.
  */
@@ -325,6 +361,48 @@ export async function loadVaultGlue(url = "/wasm/drypt_wasm.js"): Promise<VaultG
     vault_seal: loaded.vault_seal,
     vault_open: loaded.vault_open,
   };
+}
+
+/**
+ * Turns 32 bytes of entropy (hex) into a 24-word recovery phrase in the page.
+ * Null means the bundle predates the helper (rebuild with `pnpm wasm`).
+ */
+export async function newPhrase(
+  entropy: string,
+  url = "/wasm/drypt_wasm.js",
+): Promise<string | null> {
+  const loaded = await loadGlue(url);
+  if (!loaded?.new_phrase) return null;
+  const answer = object(JSON.parse(loaded.new_phrase(entropy)), "phrase");
+  if ("error" in answer) {
+    exact(answer, "phrase", ["error"]);
+    throw new Error(text(answer.error, "phrase error"));
+  }
+  exact(answer, "phrase", ["phrase"]);
+  return text(answer.phrase, "phrase.phrase");
+}
+
+/** A typed phrase's verdict: a reason means it looks mistyped. */
+export type PhraseCheck = { ok: boolean; reason: string | null };
+
+/**
+ * Checks a typed phrase for a wordlist or checksum mistake. Null means the
+ * bundle predates the check. Any text derives a wallet, so a failed check is
+ * a warning, never a refusal: older phrases were not written this way.
+ */
+export async function checkPhrase(
+  phrase: string,
+  url = "/wasm/drypt_wasm.js",
+): Promise<PhraseCheck | null> {
+  const loaded = await loadGlue(url);
+  if (!loaded?.check_phrase) return null;
+  const answer = object(JSON.parse(loaded.check_phrase(phrase)), "phrase check");
+  if (answer.ok === true) {
+    exact(answer, "phrase check", ["ok"]);
+    return { ok: true, reason: null };
+  }
+  exact(answer, "phrase check", ["ok", "reason"]);
+  return { ok: false, reason: text(answer.reason, "phrase check.reason") };
 }
 
 /** True once `loadWasmNode` has succeeded. */

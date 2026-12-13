@@ -1,0 +1,11 @@
+# TLS in front of the node: the portal talks HTTPS, the node speaks HTTP on
+# loopback. TLS 1.3 only, and the P2P port is deliberately not proxied.
+node.drypt.network {
+	encode zstd gzip
+	tls {
+		protocols tls1.3
+	}
+	reverse_proxy 127.0.0.1:8787
+}
+
+# Seed nodes serve P2P only; keep 8788 open in the firewall, never here.

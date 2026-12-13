@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
@@ -22,7 +22,8 @@ use drypt_agent::{
 };
 use drypt_amm::{Amm, Pair, Pools, Quote, Side, min_out as amm_min_out};
 use drypt_asset::{
-    AssetId, Descriptor, Mint, NATIVE_ASSET, Registry as AssetRegistry, issuer_key, mark_message,
+    AssetId, Descriptor, Mint, NATIVE_ASSET, Registry as AssetRegistry, Renounce, issuer_key,
+    mark_message,
 };
 use drypt_connectors::{Claim, Registry, challenge, thaypley};
 use drypt_consensus::{Beacon, beacon_commitment};
@@ -30,13 +31,15 @@ use drypt_crypto::{
     Blake3Hasher, MlKem768Kem, NotePlaintext, dsa_sign, dsa_verify, dsa_verifying_key, hash_parts,
     kem_keypair, open, scan, seal,
 };
-use drypt_ledger::{Ledger, Mmr, verify as verify_inclusion};
+use drypt_ledger::{Ledger, Mmr, network_id, verify as verify_inclusion};
 use drypt_node::Node as RpcNode;
 use drypt_note::{Address, Kem};
 use drypt_rpc::{
     API_LEVEL, PROTOCOL_VERSION, Request, Response, handle_claim_message, normalize_handle,
 };
 use drypt_stable::{Params, StableEngine, WAD, mul_div, mul_wad};
+
+mod p2p;
 
 const RULE: usize = 68;
 
@@ -56,13 +59,25 @@ pub fn run() -> ExitCode {
         Some("serve") => {
             let env_dir = std::env::var_os("DRYPT_DATA_DIR").map(PathBuf::from);
             match serve_options(args, env_dir) {
-                Ok((addr, data_dir, peers)) => match run_serve(&addr, data_dir, peers) {
+                Ok(options) => match run_serve(options) {
                     Ok(()) => ExitCode::SUCCESS,
                     Err(error) => {
                         eprintln!("drypt: {error}");
                         ExitCode::FAILURE
                     }
                 },
+                Err(error) => {
+                    eprintln!("drypt: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("producer") => {
+            match producer_key(args.next().as_deref()) {
+                Ok(text) => {
+                    print!("{text}");
+                    ExitCode::SUCCESS
+                }
                 Err(error) => {
                     eprintln!("drypt: {error}");
                     ExitCode::FAILURE
@@ -88,32 +103,113 @@ pub fn run() -> ExitCode {
     }
 }
 
-/// Parses `serve` arguments: an optional `addr`, `--data-dir PATH`, and
-/// repeatable `--peer http://host:port` peers to follow.
+/// What one `serve` invocation asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ServeOptions {
+    addr: String,
+    data_dir: Option<PathBuf>,
+    peers: Vec<String>,
+    /// The network name; its chain id is derived from it.
+    chain: String,
+    /// Validator verifying keys (hex): blocks must be sealed by one of them.
+    producers: Vec<String>,
+    /// This node's producing seed (hex), when it is one of them.
+    producer_seed: Option<String>,
+    /// The address the peer-to-peer listener binds, when networking is on.
+    p2p: Option<String>,
+    /// Seed peers (`host:port`), resolved through DNS on every start.
+    seeds: Vec<String>,
+}
+
+/// Parses `serve` arguments: an optional `addr`, `--data-dir PATH`,
+/// repeatable `--peer http://host:port` peers to follow, and `--chain-id NAME`
+/// naming the network.
 ///
 /// `env_data_dir` is the fallback from `DRYPT_DATA_DIR`; an explicit flag wins.
 fn serve_options(
     args: impl Iterator<Item = String>,
     env_data_dir: Option<PathBuf>,
-) -> Result<(String, Option<PathBuf>, Vec<String>), String> {
-    let mut addr = "127.0.0.1:8787".to_owned();
-    let mut data_dir = env_data_dir;
-    let mut peers = Vec::new();
+) -> Result<ServeOptions, String> {
+    let mut options = ServeOptions {
+        addr: "127.0.0.1:8787".to_owned(),
+        data_dir: env_data_dir,
+        peers: Vec::new(),
+        chain: "devnet".to_owned(),
+        producers: Vec::new(),
+        producer_seed: std::env::var("DRYPT_PRODUCER_SEED")
+            .ok()
+            .filter(|seed| !seed.is_empty()),
+        p2p: None,
+        seeds: Vec::new(),
+    };
     let mut args = args;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--data-dir" => {
                 let path = args.next().ok_or("--data-dir needs a path")?;
-                data_dir = Some(PathBuf::from(path));
+                options.data_dir = Some(PathBuf::from(path));
             }
             "--peer" => {
                 let peer = args.next().ok_or("--peer needs a URL")?;
-                peers.push(peer);
+                options.peers.push(peer);
             }
-            other => addr = other.to_owned(),
+            "--chain-id" => {
+                let chain = args.next().ok_or("--chain-id needs a name")?;
+                if chain.is_empty() || chain.chars().any(char::is_whitespace) {
+                    return Err("--chain-id needs a non-empty name without spaces".to_owned());
+                }
+                options.chain = chain;
+            }
+            "--producer" => {
+                let key = args.next().ok_or("--producer needs a verifying key")?;
+                options.producers.push(key);
+            }
+            "--producer-seed" => {
+                options.producer_seed = Some(args.next().ok_or("--producer-seed needs a seed")?);
+            }
+            "--p2p" => {
+                options.p2p = Some(args.next().ok_or("--p2p needs an address")?);
+            }
+            "--seed" => {
+                options.seeds.push(args.next().ok_or("--seed needs host:port")?);
+            }
+            other => options.addr = other.to_owned(),
         }
     }
-    Ok((addr, data_dir, peers))
+    Ok(options)
+}
+
+/// Prints a producer's verifying key for a seed, or a fresh pair.
+///
+/// The key is what `serve --producer` restricts production to; the seed is
+/// what `serve --producer-seed` (or `DRYPT_PRODUCER_SEED`) holds. The seed is
+/// a secret: it is printed only when it was just generated.
+fn producer_key(seed: Option<&str>) -> Result<String, String> {
+    let (seed, fresh) = match seed {
+        Some(raw) => {
+            let bytes = hex::decode(raw).map_err(|_| "seed is not hex".to_owned())?;
+            let seed: [u8; 32] = bytes
+                .as_slice()
+                .try_into()
+                .map_err(|_| "seed must be 32 bytes".to_owned())?;
+            (seed, false)
+        }
+        None => {
+            let mut seed = [0u8; 32];
+            getrandom::fill(&mut seed).map_err(|_| "the OS random number generator failed".to_owned())?;
+            (seed, true)
+        }
+    };
+    let key = dsa_verifying_key(&seed);
+    Ok(if fresh {
+        format!(
+            "seed  {}\nkey   {}\n\nKeep the seed secret: it signs every block you produce.\n",
+            hex::encode(seed),
+            hex::encode(key)
+        )
+    } else {
+        format!("key   {}\n", hex::encode(key))
+    })
 }
 
 fn print_help() {
@@ -121,10 +217,15 @@ fn print_help() {
     println!();
     println!("usage:");
     println!("  drypt demo [phrase]   walk the protocol end to end");
-    println!("  drypt serve [addr] [--data-dir PATH] [--peer URL]...");
+    println!("  drypt serve [addr] [--data-dir PATH] [--peer URL]... [--chain-id NAME]");
+    println!("              [--producer KEY]... [--producer-seed SEED] [--p2p ADDR] [--seed HOST:PORT]...");
     println!("                        the node contract over HTTP (default 127.0.0.1:8787);");
     println!("                        with a data dir the chain survives restarts;");
-    println!("                        each --peer follows another node's chain");
+    println!("                        each --peer follows another node's chain;");
+    println!("                        --chain-id names the network (default devnet);");
+    println!("                        --producer restricts block production to the named keys,");
+    println!("                        --producer-seed is this node's key (or DRYPT_PRODUCER_SEED)");
+    println!("  drypt producer [seed] print a producer key (or generate a fresh seed and key)");
     println!("  drypt bench           measure the primitives (run with --release)");
     println!("  drypt --help          this text");
 }
@@ -232,7 +333,7 @@ fn run_demo(phrase: &str) -> Result<(), String> {
     let commitment = note.commitment(&hasher);
     let mut ledger = Ledger::new(Blake3Hasher);
     let block = ledger
-        .draft(vec![commitment], vec![], vec![])
+        .draft(vec![commitment], vec![], vec![], vec![])
         .map_err(|error| error.to_string())?;
     ledger.apply(&block).map_err(|error| error.to_string())?;
     row(
@@ -262,7 +363,7 @@ fn run_demo(phrase: &str) -> Result<(), String> {
     section("05 · spend");
     let nullifier = note.nullifier(&receiver_keys.nullifier_key, &hasher);
     let spend_block = ledger
-        .draft(vec![], vec![nullifier], vec![])
+        .draft(vec![], vec![nullifier], vec![], vec![])
         .map_err(|error| error.to_string())?;
     ledger
         .apply(&spend_block)
@@ -275,12 +376,12 @@ fn run_demo(phrase: &str) -> Result<(), String> {
             spend_block.nullifiers.len()
         ),
     );
-    match ledger.draft(vec![], vec![nullifier], vec![]) {
+    match ledger.draft(vec![], vec![nullifier], vec![], vec![]) {
         Err(error) => row("double spend", format!("rejected · {error}")),
         Ok(_) => return Err("double spend was accepted".into()),
     }
     let mut tampered = ledger
-        .draft(vec![[7u8; 32]], vec![], vec![])
+        .draft(vec![[7u8; 32]], vec![], vec![], vec![])
         .map_err(|error| error.to_string())?;
     tampered.header.notes_root[0] ^= 1;
     match ledger.apply(&tampered) {
@@ -1156,6 +1257,7 @@ fn asset_state(
                 "decimals": asset.descriptor.decimals,
                 "minted": asset.minted.to_string(),
                 "issuer": asset.descriptor.issuer.map(hex::encode),
+                "renounced": asset.renounced,
                 "mark": marks.get(&asset.id).map(|mark| serde_json::json!({
                     "sealed": mark.sealed,
                     "issuer_key": mark.issuer_key,
@@ -1196,7 +1298,7 @@ pub fn handle_asset(state: &mut ServeState, body: &str, replay: bool) -> String 
     // and submits it to the node, so it is journaled only once the node holds
     // the note. A crash can then under-count `minted`, but a restart can never
     // claim a note that does not exist.
-    if !replay && action != "mint" {
+    if !replay && action != "mint" && action != "renounce" {
         if let Err(error) = record_if_mutating(state, "asset", body) {
             return asset_state(state.node.assets(), &state.marks, None, None, Some(error));
         }
@@ -1217,6 +1319,7 @@ pub fn handle_asset(state: &mut ServeState, body: &str, replay: bool) -> String 
         "register" => register_asset(state, &request),
         "mark" => set_mark(state, &request),
         "mint" => mint_asset(state, &request, body, replay, &mut minted),
+        "renounce" => renounce_asset(state, &request),
         other => Err(format!("unknown action {other:?}")),
     };
     match outcome {
@@ -1324,11 +1427,14 @@ pub fn handle_directory(state: &mut ServeState, body: &str, replay: bool) -> Str
         "status" => Ok(String::new()),
         "lookup" => lookup_handle(state, &request, &mut entry),
         "register" => register_handle(state, &request, &mut entry),
-        "reset" => {
-            state.handles.clear();
-            Ok("directory reset".into())
-        }
-        other => Err(format!("unknown action {other:?}")),
+		// Clearing every claimed handle is a journal-replay hook, not a
+		// public action: a stranger must not be able to erase the directory.
+		"reset" if replay => {
+			state.handles.clear();
+			Ok("directory reset".into())
+		}
+		"reset" => Err("\"reset\" is not a public action".into()),
+		other => Err(format!("unknown action {other:?}")),
     };
     match outcome {
         Ok(event) => directory_state(&state.handles, entry.as_ref(), Some(event), None),
@@ -1382,11 +1488,16 @@ fn register_handle(
     ) {
         return Err("the handle claim is not signed by its key".into());
     }
-    if let Some(existing) = state.handles.get(&handle) {
-        if existing.verifying_key != verifying_key {
-            return Err(format!("@{handle} is already claimed by another key"));
-        }
-    } else if state.handles.len() >= MAX_HANDLES {
+	    if let Some(existing) = state.handles.get(&handle) {
+	        if existing.verifying_key != verifying_key {
+	            return Err(format!("@{handle} is already claimed by another key"));
+	        }
+	        // Same key, different address: a handle names one wallet for good.
+	        // Rebinding it would silently redirect everyone who trusts the name.
+	        if existing.view_pk != view_pk || existing.spend_pk != spend_pk {
+	            return Err(format!("@{handle} cannot be moved to another address"));
+	        }
+	    } else if state.handles.len() >= MAX_HANDLES {
         return Err(format!("the directory is full ({MAX_HANDLES} handles)"));
     }
     let claimed = HandleEntry {
@@ -1446,6 +1557,51 @@ fn issuer_seed(request: &serde_json::Value) -> Result<[u8; 32], String> {
         .ok_or("issuer_seed is required to mint an issued asset")?;
     let bytes = hex::decode(raw).map_err(|_| "issuer_seed is not hex")?;
     <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| "issuer_seed must be 32 bytes".to_owned())
+}
+
+/// Ends an asset's mint for good by carrying the issuer's renunciation in a
+/// block. The record is signed in the page; the node only checks that it names
+/// the asset it is applied to and lets the registry verify the signature.
+fn renounce_asset(state: &mut ServeState, request: &serde_json::Value) -> Result<String, String> {
+    let asset = asset_field(request, "asset")?;
+    let raw = request["renounce"].as_str().ok_or("renounce is required")?;
+    let record = hex::decode(raw).map_err(|_| "renounce is not hex")?;
+    let renounce = Renounce::decode(&record).map_err(|error| error.to_string())?;
+    if renounce.asset != asset {
+        return Err("the renunciation names a different asset".into());
+    }
+    let symbol = state
+        .node
+        .assets()
+        .get(&asset)
+        .map(|entry| entry.descriptor.symbol.clone())
+        .ok_or_else(|| format!("asset {} is not registered", hex::encode(asset)))?;
+    if state
+        .node
+        .assets()
+        .get(&asset)
+        .is_some_and(|entry| entry.renounced)
+    {
+        return Err(format!("{symbol} is already renounced"));
+    }
+    let block = match state.node.handle(Request::Draft {
+        notes: Vec::new(),
+        nullifiers: Vec::new(),
+        mints: Vec::new(),
+        renounces: vec![raw.to_owned()],
+    }) {
+        Response::Drafted { block, .. } => block,
+        Response::Error(error) => return Err(error.message),
+        other => return Err(format!("unexpected draft answer: {other:?}")),
+    };
+    match state.node.handle(Request::Submit { block }) {
+        Response::Submitted { block_id } => Ok(format!(
+            "{symbol} is renounced: its supply is fixed · block {}",
+            &block_id[..12.min(block_id.len())]
+        )),
+        Response::Error(error) => Err(error.message),
+        other => Err(format!("unexpected submit answer: {other:?}")),
+    }
 }
 
 fn mint_asset(
@@ -1544,6 +1700,7 @@ fn mint_asset(
         notes: vec![hex::encode(commitment)],
         nullifiers: Vec::new(),
         mints,
+        renounces: Vec::new(),
     }) {
         Response::Drafted { block, .. } => block,
         Response::Error(error) => return Err(error.message),
@@ -1715,7 +1872,19 @@ fn spawn_peer_sync(peers: Vec<String>, state: Arc<Mutex<ServeState>>) {
 /// With a data directory the node's chain and the sandbox engines are
 /// replayed at boot, and every accepted block or sandbox action is written
 /// durably before the client hears about it.
-fn run_serve(addr: &str, data_dir: Option<PathBuf>, peers: Vec<String>) -> Result<(), String> {
+fn run_serve(options: ServeOptions) -> Result<(), String> {
+    let ServeOptions {
+        addr,
+        data_dir,
+        peers,
+        chain,
+        producers,
+        producer_seed,
+        p2p,
+        seeds,
+    } = options;
+    let addr = addr.as_str();
+    let chain_id = network_id(&Blake3Hasher, &chain);
     let listener = TcpListener::bind(addr).map_err(|error| format!("bind {addr}: {error}"))?;
     let local = listener.local_addr().map_err(|error| error.to_string())?;
     let token = std::env::var("DRYPT_SERVE_TOKEN")
@@ -1727,7 +1896,8 @@ fn run_serve(addr: &str, data_dir: Option<PathBuf>, peers: Vec<String>) -> Resul
     println!("  POST /amm     the ownerless pool sandbox");
     println!("  POST /asset   the fungible asset sandbox");
     println!("  POST /directory  the signed @handle directory");
-    println!("  GET  /health  liveness and protocol version");
+    println!("  GET  /health  liveness, protocol version and chain id");
+    println!("  network       {chain} · {}", hex::encode(chain_id));
     if let Some(dir) = &data_dir {
         println!("  data          {} (chain and sandboxes survive restarts)", dir.display());
     } else {
@@ -1739,7 +1909,41 @@ fn run_serve(addr: &str, data_dir: Option<PathBuf>, peers: Vec<String>) -> Resul
     if !peers.is_empty() {
         println!("  peers         following {}", peers.join(", "));
     }
-    let state = Arc::new(Mutex::new(serve_state(data_dir.as_deref(), token)?));
+    let state = Arc::new(Mutex::new(serve_state_on(
+        data_dir.as_deref(),
+        token,
+        chain_id,
+        &producers,
+        producer_seed.as_deref(),
+    )?));
+    // The peer listener is optional; the book persists beside the chain and is
+    // seeded from DNS names, so a network needs no hard-coded addresses.
+    let peer_listener = match &p2p {
+        Some(addr) => Some(
+            TcpListener::bind(addr).map_err(|error| format!("bind p2p {addr}: {error}"))?,
+        ),
+        None => None,
+    };
+    let book_path = data_dir.as_ref().map(|dir| dir.join(p2p::PEERS_FILE));
+    let mut book = p2p::PeerBook::open(book_path);
+    for seed in &seeds {
+        let addresses = seed
+            .to_socket_addrs()
+            .map_err(|error| format!("resolve seed {seed:?}: {error}"))?;
+        let mut any = false;
+        for address in addresses {
+            any = true;
+            book.add(address)?;
+        }
+        if !any {
+            return Err(format!("seed {seed:?} resolved to no addresses"));
+        }
+    }
+    if let Some(peer_listener) = &peer_listener {
+        let local = peer_listener.local_addr().map_err(|error| error.to_string())?;
+        println!("  p2p           {local} · {} known peer(s)", book.list().len());
+    }
+    p2p::spawn(peer_listener, Arc::clone(&state), Arc::new(Mutex::new(book)));
     if !peers.is_empty() {
         spawn_peer_sync(peers, Arc::clone(&state));
     }
@@ -1758,10 +1962,37 @@ fn run_serve(addr: &str, data_dir: Option<PathBuf>, peers: Vec<String>) -> Resul
 /// Builds the served state: the node (durable with a data dir) plus the two
 /// sandbox engines, replayed from their journal when one exists.
 fn serve_state(data_dir: Option<&Path>, token: Option<String>) -> Result<ServeState, String> {
+    serve_state_on(data_dir, token, network_id(&Blake3Hasher, "devnet"), &[], None)
+}
+
+/// Opens the node's state on the network `chain_id` names, then applies the
+/// network's production policy to the whole stored chain.
+fn serve_state_on(
+    data_dir: Option<&Path>,
+    token: Option<String>,
+    chain_id: [u8; 32],
+    producers: &[String],
+    producer_seed: Option<&str>,
+) -> Result<ServeState, String> {
     let node = match data_dir {
-        Some(dir) => RpcNode::open(dir).map_err(|error| error.to_string())?,
-        None => RpcNode::new(),
+        Some(dir) => RpcNode::open_with_chain(dir, chain_id).map_err(|error| error.to_string())?,
+        None => RpcNode::new_with_chain(chain_id),
     };
+    let mut node = node;
+    let mut keys = Vec::with_capacity(producers.len());
+    for raw in producers {
+        keys.push(hex::decode(raw).map_err(|_| format!("--producer {raw:?} is not hex"))?);
+    }
+    node.set_producers(keys);
+    if let Some(raw) = producer_seed {
+        let seed: [u8; 32] = hex::decode(raw)
+            .map_err(|_| "--producer-seed is not hex".to_owned())?
+            .as_slice()
+            .try_into()
+            .map_err(|_| "--producer-seed must be 32 bytes".to_owned())?;
+        node.set_producer_seed(Some(seed));
+    }
+    node.verify_producers()?;
     let engine = StableEngine::new(Params::default()).map_err(|error| error.to_string())?;
     let (actions, journal) = match data_dir {
         Some(dir) => {
@@ -1948,15 +2179,21 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
                 )
             }
         }
-        ("GET", "/health") => respond(
-            reader.get_mut(),
-            cors.as_deref(),
-            "200 OK",
-            "application/json",
-            &format!(
-                "{{\"status\":\"ok\",\"protocol\":\"{PROTOCOL_VERSION}\",\"api\":{API_LEVEL}}}"
-            ),
-        ),
+        ("GET", "/health") => {
+            let chain = match state.lock() {
+                Ok(state) => hex::encode(state.node.ledger().chain_id()),
+                Err(_) => "unavailable".to_owned(),
+            };
+            respond(
+                reader.get_mut(),
+                cors.as_deref(),
+                "200 OK",
+                "application/json",
+                &format!(
+                    "{{\"status\":\"ok\",\"protocol\":\"{PROTOCOL_VERSION}\",\"api\":{API_LEVEL},\"chain_id\":\"{chain}\"}}"
+                ),
+            )
+        }
         ("POST", "/rpc") => {
             let response = {
                 let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
@@ -2340,11 +2577,15 @@ mod tests {
     #[test]
     fn serve_options_defaults_to_the_env_dir_and_prefers_the_flag() {
         let none = serve_options(std::iter::empty(), None).expect("defaults");
-        assert_eq!(none, ("127.0.0.1:8787".to_owned(), None, Vec::new()));
+        assert_eq!(none.addr, "127.0.0.1:8787");
+        assert_eq!(none.data_dir, None);
+        assert_eq!(none.peers, Vec::<String>::new());
+        assert_eq!(none.chain, "devnet");
+        assert_eq!(none.producers, Vec::<String>::new());
 
         let env = Some(PathBuf::from("/from/env"));
         let from_env = serve_options(std::iter::empty(), env.clone()).expect("env");
-        assert_eq!(from_env.1, env);
+        assert_eq!(from_env.data_dir, env);
 
         let args = [
             "0.0.0.0:9000",
@@ -2352,18 +2593,29 @@ mod tests {
             "/from/flag",
             "--peer",
             "http://127.0.0.1:9001",
+            "--chain-id",
+            "testnet",
+            "--producer",
+            "abcd",
+            "--producer-seed",
+            "00ff",
         ]
         .into_iter()
         .map(String::from);
         let parsed = serve_options(args, Some(PathBuf::from("/from/env"))).expect("flag");
-        assert_eq!(parsed.0, "0.0.0.0:9000");
-        assert_eq!(parsed.1, Some(PathBuf::from("/from/flag")));
-        assert_eq!(parsed.2, vec!["http://127.0.0.1:9001".to_owned()]);
+        assert_eq!(parsed.addr, "0.0.0.0:9000");
+        assert_eq!(parsed.data_dir, Some(PathBuf::from("/from/flag")));
+        assert_eq!(parsed.peers, vec!["http://127.0.0.1:9001".to_owned()]);
+        assert_eq!(parsed.chain, "testnet");
+        assert_eq!(parsed.producers, vec!["abcd".to_owned()]);
+        assert_eq!(parsed.producer_seed.as_deref(), Some("00ff"));
 
         let missing = ["--data-dir"].into_iter().map(String::from);
         assert!(serve_options(missing, None).is_err());
         let missing_peer = ["--peer"].into_iter().map(String::from);
         assert!(serve_options(missing_peer, None).is_err());
+        let missing_chain = ["--chain-id"].into_iter().map(String::from);
+        assert!(serve_options(missing_chain, None).is_err());
     }
 
     #[test]
@@ -2382,7 +2634,7 @@ mod tests {
         };
         let raw = hex::encode(
             Ledger::new(Blake3Hasher)
-                .draft(vec![[9u8; 32]], Vec::new(), Vec::new())
+                .draft(vec![[9u8; 32]], Vec::new(), Vec::new(), Vec::new())
                 .expect("draft")
                 .encode(),
         );
@@ -2410,6 +2662,7 @@ mod tests {
             notes: vec![hex::encode([5u8; 32])],
             nullifiers: Vec::new(),
             mints: Vec::new(),
+            renounces: Vec::new(),
         }) {
             Response::Drafted { block, .. } => block,
             other => panic!("expected draft, got {other:?}"),
@@ -3025,6 +3278,93 @@ mod tests {
     }
 
     #[test]
+    fn a_renunciation_is_chain_state_and_ends_the_mint() {
+        let dir = std::env::temp_dir().join(format!("drypt-renounce-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let seed = [3u8; 32];
+        let issuer = issuer_key(&dsa_verifying_key(&seed));
+        let mut state = serve_state(Some(&dir), None).expect("open");
+
+        let registered = handle_asset(
+            &mut state,
+            &serde_json::json!({
+                "action": "register",
+                "name": "Solar",
+                "symbol": "SOLR",
+                "decimals": 6,
+                "issuer": hex::encode(issuer),
+            })
+            .to_string(),
+            false,
+        );
+        assert!(registered.contains("registered SOLR"), "{registered}");
+        let descriptor = state
+            .node
+            .assets()
+            .list()
+            .find(|asset| asset.descriptor.symbol == "SOLR")
+            .expect("registered")
+            .descriptor
+            .clone();
+        let id = descriptor.id();
+
+        let view = kem_keypair(&[7u8; 64]);
+        let spend = kem_keypair(&[9u8; 64]);
+        let mint_body = serde_json::json!({
+            "action": "mint",
+            "asset": hex::encode(id),
+            "amount": "40",
+            "issuer_seed": hex::encode(seed),
+            "address": {
+                "view_pk": hex::encode(&view.public_key),
+                "spend_pk": hex::encode(&spend.public_key),
+            },
+        })
+        .to_string();
+        let minted = handle_asset(&mut state, &mint_body, false);
+        assert!(minted.contains("\"minted\":\"40\""), "{minted}");
+
+        let renounce_body = |record: &Renounce| {
+            serde_json::json!({
+                "action": "renounce",
+                "asset": hex::encode(id),
+                "renounce": hex::encode(record.encode()),
+            })
+            .to_string()
+        };
+
+        // A record for another asset is refused before it can touch this one.
+        let other = Descriptor::issued("Other", "OTHR", 6, issuer).expect("descriptor");
+        let wrong = handle_asset(&mut state, &renounce_body(&Renounce::authorize(&seed, other)), false);
+        assert!(wrong.contains("names a different asset"), "{wrong}");
+
+        // A foreign key cannot renounce, and the supply stays mintable.
+        let forged = Renounce::authorize(&[9u8; 32], descriptor.clone());
+        let refused = handle_asset(&mut state, &renounce_body(&forged), false);
+        assert!(refused.contains("not the issuer"), "{refused}");
+        assert!(!state.node.assets().get(&id).expect("asset").renounced);
+
+        // The issuer's renunciation lands in a block.
+        let done = handle_asset(
+            &mut state,
+            &renounce_body(&Renounce::authorize(&seed, descriptor.clone())),
+            false,
+        );
+        assert!(done.contains("supply is fixed"), "{done}");
+        assert!(state.node.assets().get(&id).expect("asset").renounced);
+
+        // A later mint is refused, and a reopen keeps both facts: the block is
+        // the record, so a restart cannot un-renounce.
+        let later = handle_asset(&mut state, &mint_body, false);
+        assert!(later.contains("renounced"), "{later}");
+        let reopened = serve_state(Some(&dir), None).expect("reopen");
+        let asset = reopened.node.assets().get(&id).expect("asset");
+        assert!(asset.renounced);
+        assert_eq!(asset.minted, 40);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_failed_mint_is_never_replayed() {
         let dir = std::env::temp_dir().join(format!("drypt-mint-replay-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -3100,12 +3440,21 @@ mod tests {
         assert!(registered.contains("\"handle\":\"alice\""), "{registered}");
         assert!(registered.contains("@alice is yours"), "{registered}");
 
-        // The same key may refresh its address under the same name.
+        let other_view = kem_keypair(&[11u8; 64]);
+
+        // The same key re-registering the same address is a no-op refresh.
         let again = handle_directory(&mut state, &claim("alice", &seed, &view.public_key, &spend.public_key), false);
         assert!(again.contains("@alice is yours"), "{again}");
 
+        // The same key cannot move a claimed name to a different address.
+        let moved = handle_directory(&mut state, &claim("alice", &seed, &other_view.public_key, &spend.public_key), false);
+        assert!(moved.contains("cannot be moved to another address"), "{moved}");
+
+        // Clearing the directory is not a public action.
+        let cleared = handle_directory(&mut state, r#"{"action":"reset"}"#, false);
+        assert!(cleared.contains("not a public action"), "{cleared}");
+
         // Another key cannot take a claimed handle, even with a valid signature.
-        let other_view = kem_keypair(&[11u8; 64]);
         let stolen = handle_directory(&mut state, &claim("alice", &[6u8; 32], &other_view.public_key, &spend.public_key), false);
         assert!(stolen.contains("already claimed by another key"), "{stolen}");
 

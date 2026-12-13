@@ -1,0 +1,38 @@
+[Unit]
+Description=drypt node (public testnet)
+Documentation=https://github.com/thaypley/drypt
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=drypt
+Group=drypt
+# DRYPT_SERVE_TOKEN and DRYPT_PRODUCER_SEED live here, root-readable only.
+EnvironmentFile=/etc/drypt/node.env
+ExecStart=/usr/local/bin/drypt serve 127.0.0.1:8787 \
+    --data-dir /var/lib/drypt \
+    --chain-id testnet \
+    --p2p 0.0.0.0:8788 \
+    --seed seed1.drypt.network:8788 \
+    --seed seed2.drypt.network:8788 \
+    --producer ${DRYPT_PRODUCER_KEY}
+Restart=on-failure
+RestartSec=5
+
+# Hardening: the node needs one directory and one port, nothing else.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/drypt
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

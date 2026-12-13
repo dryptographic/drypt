@@ -10,6 +10,7 @@ import test from "node:test";
 import {
   LEGACY_KEYS,
   VAULT_KEY,
+  VAULT_SCHEMA,
   activeProfile,
   createProfile,
   custodyValue,
@@ -69,6 +70,7 @@ const LEGACY: Record<Slot, string> = {
     view_key: "ab".repeat(64),
     address: { view_pk: "cd".repeat(32), spend_pk: "ef".repeat(32) },
   }),
+  identity: JSON.stringify({ handle: "alice" }),
 };
 
 function seedLegacy(storage: MemoryStorage): void {
@@ -149,6 +151,18 @@ test("without a vault the stores fall back to legacy storage", () => {
   releaseCustody();
   assert.equal(custodyValue("notes"), null);
   assert.equal(setCustodyValue("notes", "[]"), false);
+});
+
+test("the record carries the schema, and a record without one reads as legacy", async () => {
+  const storage = new MemoryStorage();
+  installCustody(storage, cipher(), empty());
+  await flushCustody();
+  assert.equal(readVaultRecord(storage)?.schema, VAULT_SCHEMA);
+  releaseCustody();
+
+  // What a build before wallet identities wrote: no schema field at all.
+  storage.setItem(VAULT_KEY, JSON.stringify({ version: 1, token: "k1:{}" }));
+  assert.equal(readVaultRecord(storage)?.schema, 1, "a record without a schema is legacy");
 });
 
 test("a malformed vault record is ignored", async () => {

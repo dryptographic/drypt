@@ -125,6 +125,7 @@ const assetState = {
       minted: "0",
       issuer: null,
       mark: null,
+      renounced: false,
     },
     {
       id: "ab".repeat(32),
@@ -134,6 +135,7 @@ const assetState = {
       minted: "1000",
       issuer: "cd".repeat(32),
       mark: { sealed: "00ff", issuer_key: "cd".repeat(32) },
+      renounced: true,
     },
   ],
   minted: {

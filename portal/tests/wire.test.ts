@@ -52,7 +52,7 @@ test("request builders match the Rust contract", () => {
     fixture.requests.asset,
   );
   assert.deepEqual(
-    JSON.parse(encodeRequest(draftRequest(["11".repeat(32)], ["22".repeat(32)], ["33".repeat(4)]))),
+    JSON.parse(encodeRequest(draftRequest(["11".repeat(32)], ["22".repeat(32)], ["33".repeat(4)], ["44".repeat(5)]))),
     fixture.requests.draft,
   );
   assert.deepEqual(JSON.parse(encodeRequest(submitRequest("0102"))), fixture.requests.submit);

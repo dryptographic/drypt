@@ -189,7 +189,13 @@ function failed(envelope: { error: RpcError }): Error {
 export const NODE_API = 2;
 
 /** Liveness (`GET /health`), plus the wire protocol and API level. */
-export async function fetchHealth(): Promise<{ status: string; protocol: string; api: number }> {
+export async function fetchHealth(): Promise<{
+  status: string;
+  protocol: string;
+  api: number;
+  /** The network the node serves; empty on a build that predates it. */
+  chain_id: string;
+}> {
   const response = await request(`${endpoint}/health`, { headers: authHeaders() });
   if (!response.ok) {
     throw new NodeError(endpoint, `Node answered ${response.status} for /health.`);
@@ -203,7 +209,7 @@ export async function fetchHealth(): Promise<{ status: string; protocol: string;
   if (typeof body !== "object" || body === null) {
     throw new NodeError(endpoint, "Node sent a malformed /health response.");
   }
-  const record = body as { status?: unknown; protocol?: unknown; api?: unknown };
+  const record = body as { status?: unknown; protocol?: unknown; api?: unknown; chain_id?: unknown };
   if (typeof record.status !== "string") {
     throw new NodeError(endpoint, "Node sent a malformed /health response.");
   }
@@ -211,6 +217,7 @@ export async function fetchHealth(): Promise<{ status: string; protocol: string;
     status: record.status,
     protocol: typeof record.protocol === "string" ? record.protocol : "",
     api: typeof record.api === "number" && Number.isSafeInteger(record.api) ? record.api : 0,
+    chain_id: typeof record.chain_id === "string" ? record.chain_id : "",
   };
 }
 
@@ -276,8 +283,11 @@ export async function draftBlock(
   notes: string[],
   nullifiers: string[],
   mints: string[] = [],
+  renounces: string[] = [],
 ): Promise<{ block: string; height: number }> {
-  const response = decodeResponse(await post("/rpc", draftRequest(notes, nullifiers, mints)));
+  const response = decodeResponse(
+    await post("/rpc", draftRequest(notes, nullifiers, mints, renounces)),
+  );
   if ("error" in response) throw failed(response);
   if (!("drafted" in response)) throw new Error("Unexpected response to draft.");
   return response.drafted;

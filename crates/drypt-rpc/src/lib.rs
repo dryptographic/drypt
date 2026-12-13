@@ -128,6 +128,7 @@ pub enum Request {
         notes: Vec<String>,
         nullifiers: Vec<String>,
         mints: Vec<String>,
+        renounces: Vec<String>,
     },
     /// Submit an encoded block.
     Submit { block: String },
@@ -159,6 +160,8 @@ pub struct Status {
     pub notes_root: String,
     pub nullifier_root: String,
     pub tip: String,
+    /// Which network answered: nodes on different networks never merge.
+    pub chain_id: String,
 }
 
 /// One note commitment as seen by a client.
@@ -233,6 +236,8 @@ pub struct AssetView {
     pub decimals: u8,
     pub minted: String,
     pub issuer: Option<String>,
+    /// The issuer ended the mint: `minted` can never grow again.
+    pub renounced: bool,
 }
 
 /// Structured failure.
@@ -315,6 +320,7 @@ mod tests {
                 notes: vec!["aa".into()],
                 nullifiers: vec!["bb".into()],
                 mints: vec!["cc".into()],
+                renounces: vec!["dd".into()],
             },
             Request::Submit {
                 block: "0102".into(),
@@ -336,6 +342,7 @@ mod tests {
                 notes_root: "aa".into(),
                 nullifier_root: "bb".into(),
                 tip: "cc".into(),
+                chain_id: "dd".into(),
             }),
             Response::Note(None),
             Response::Note(Some(NoteView {
@@ -374,6 +381,7 @@ mod tests {
                 decimals: 0,
                 minted: "42".into(),
                 issuer: None,
+                renounced: false,
             }]),
             Response::Asset(None),
             Response::Drafted {

@@ -6,11 +6,11 @@
 
 #![forbid(unsafe_code)]
 
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
-use drypt_asset::{Asset, AssetError, AssetId, Mint, Registry};
-use drypt_crypto::Blake3Hasher;
-use drypt_ledger::{Block, Ledger};
+use drypt_asset::{Asset, AssetError, AssetId, Mint, Registry, Renounce};
+use drypt_crypto::{Blake3Hasher, dsa_sign, dsa_verify, dsa_verifying_key, hash_parts};
+use drypt_ledger::{Block, Ledger, NodeHasher, network_id};
 use drypt_rpc::{
     AssetView, BlockHead, BlockView, BlockWindow, MAX_BLOCK_WINDOW, NoteView, NullifierView,
     PROTOCOL_VERSION, Request, Response, RpcError, Status, decode_request, encode_response,
@@ -19,6 +19,14 @@ use drypt_rpc::{
 mod store;
 use store::BlockLog;
 pub use store::{BLOCKS_FILE, StoreError};
+
+/// Domain for a producer's key commitment, which the header carries.
+pub const DOMAIN_PRODUCER: &[u8] = b"drypt/consensus/producer/v0";
+
+/// The commitment a header carries for a producer's verifying key.
+pub fn producer_commitment(verifying_key: &[u8]) -> [u8; 32] {
+    hash_parts(DOMAIN_PRODUCER, &[verifying_key])
+}
 
 /// One applied block as the contract's client view.
 fn block_view(block: &Block) -> BlockView {
@@ -53,6 +61,7 @@ fn asset_view(asset: &Asset) -> AssetView {
         decimals: asset.descriptor.decimals,
         minted: asset.minted.to_string(),
         issuer: asset.descriptor.issuer.map(hex::encode),
+        renounced: asset.renounced,
     }
 }
 
@@ -88,6 +97,19 @@ fn apply_mints(
     Ok(())
 }
 
+/// Enforces the renunciation rule over a block's renounce records.
+///
+/// Every record must decode, be signed by the issuer named in its own
+/// descriptor, and name a registered asset: a renounce can only ever end a
+/// real mint, never create one.
+fn apply_renounces(assets: &mut Registry, records: &[Vec<u8>]) -> Result<(), AssetError> {
+    for raw in records {
+        let renounce = Renounce::decode(raw)?;
+        assets.apply_renounce(&renounce)?;
+    }
+    Ok(())
+}
+
 /// A running node: chain state plus the commitment index clients query.
 #[derive(Clone, Debug)]
 pub struct Node {
@@ -103,6 +125,11 @@ pub struct Node {
     store: Option<BlockLog>,
     /// Every applied block in order: the chain a client can browse.
     blocks: Vec<Block>,
+    /// The validator set a restricted network accepts blocks from, as key
+    /// commitments. Empty is the open devnet, where anyone may extend.
+    producers: BTreeSet<[u8; 32]>,
+    /// This node's producing key, when it is one of them.
+    producer_seed: Option<[u8; 32]>,
 }
 
 impl Default for Node {
@@ -112,14 +139,21 @@ impl Default for Node {
 }
 
 impl Node {
-    /// Fresh in-memory node at genesis.
+    /// Fresh in-memory node at genesis on the devnet's chain id.
     pub fn new() -> Self {
+        Self::new_with_chain(network_id(&Blake3Hasher, "devnet"))
+    }
+
+    /// Fresh in-memory node at genesis on the network `chain_id` names.
+    pub fn new_with_chain(chain_id: [u8; 32]) -> Self {
         Self {
-            ledger: Ledger::new(Blake3Hasher),
+            ledger: Ledger::with_chain(Blake3Hasher, chain_id),
             commitments: BTreeMap::new(),
             assets: Registry::new(),
             store: None,
             blocks: Vec::new(),
+            producers: BTreeSet::new(),
+            producer_seed: None,
         }
     }
 
@@ -130,14 +164,25 @@ impl Node {
     /// that no longer applies means the log and this build disagree - that is
     /// reported as corruption, never skipped.
     pub fn open(dir: impl AsRef<Path>) -> Result<Self, StoreError> {
+        Self::open_with_chain(dir, network_id(&Blake3Hasher, "devnet"))
+    }
+
+    /// Opens a data directory on the network `chain_id` names. A directory
+    /// from another network fails closed: its first block names that network.
+    pub fn open_with_chain(
+        dir: impl AsRef<Path>,
+        chain_id: [u8; 32],
+    ) -> Result<Self, StoreError> {
         let (blocks, log) = BlockLog::open(dir.as_ref())?;
         let path = log.path().to_path_buf();
         let mut node = Self {
-            ledger: Ledger::new(Blake3Hasher),
+            ledger: Ledger::with_chain(Blake3Hasher, chain_id),
             commitments: BTreeMap::new(),
             assets: Registry::new(),
             store: Some(log),
             blocks: Vec::new(),
+            producers: BTreeSet::new(),
+            producer_seed: None,
         };
         for (index, block) in blocks.iter().enumerate() {
             if let Err(error) = node.apply(block) {
@@ -156,9 +201,11 @@ impl Node {
     /// The issuance rule runs first on a registry copy, so a block that the
     /// ledger accepts can never leave an unverified mint behind.
     fn apply(&mut self, block: &Block) -> Result<(), String> {
+        self.check_producer(block)?;
         let first = self.ledger.note_count();
         let mut assets = self.assets.clone();
         apply_mints(&mut assets, &block.notes, &block.mints).map_err(|error| error.to_string())?;
+        apply_renounces(&mut assets, &block.renounces).map_err(|error| error.to_string())?;
         self.ledger.apply(block).map_err(|error| error.to_string())?;
         self.assets = assets;
         self.index_notes(block, first);
@@ -173,6 +220,80 @@ impl Node {
                 .entry(*note)
                 .or_insert(first + offset as u64);
         }
+    }
+
+    /// Restricts block production to `keys` (verifying keys). Empty reopens
+    /// the devnet, where any peer may extend the chain.
+    pub fn set_producers(&mut self, keys: impl IntoIterator<Item = Vec<u8>>) {
+        self.producers = keys.into_iter().map(|key| producer_commitment(&key)).collect();
+    }
+
+    /// This node's producing key, or None when it only follows.
+    pub fn set_producer_seed(&mut self, seed: Option<[u8; 32]>) {
+        self.producer_seed = seed;
+    }
+
+    /// Whether a block may extend this chain.
+    ///
+    /// On an open devnet: always. On a restricted network: the header's
+    /// producer commitment must be a member's, the carried key must hash to
+    /// it, and the seal must be that key's signature over the header's seal
+    /// message - which names the chain id, so a seal never crosses networks.
+    fn check_producer(&self, block: &Block) -> Result<(), String> {
+        if self.producers.is_empty() {
+            // On an open network a seal means nothing, and an uncommitted
+            // field could be rewritten by a relay without changing the block
+            // id. The only canonical form is no producer fields at all.
+            if !block.producer_key.is_empty() || !block.seal.is_empty() {
+                return Err("this network is open: a block carries no producer fields".to_owned());
+            }
+            if block.header.producer != Blake3Hasher.empty() {
+                return Err("this network is open: a block names no producer".to_owned());
+            }
+            return Ok(());
+        }
+        if block.producer_key.is_empty() || block.seal.is_empty() {
+            return Err("the block is not sealed by a producer".to_owned());
+        }
+        let commitment = producer_commitment(&block.producer_key);
+        if block.header.producer != commitment {
+            return Err("the block's producer key does not match its header".to_owned());
+        }
+        if !self.producers.contains(&commitment) {
+            return Err("the block is not produced by a known validator".to_owned());
+        }
+        if !dsa_verify(
+            &block.producer_key,
+            &block.header.seal_message(&Blake3Hasher),
+            &block.seal,
+        ) {
+            return Err("the block seal is not signed by its producer".to_owned());
+        }
+        Ok(())
+    }
+
+    /// Re-checks every stored block against the configured producer set.
+    ///
+    /// A data directory is opened before the network's policy is known, so a
+    /// node that restricts production verifies its whole chain once the set
+    /// is configured - and refuses to serve a directory from another network.
+    pub fn verify_producers(&self) -> Result<(), String> {
+        for block in &self.blocks {
+            self.check_producer(block)?;
+        }
+        Ok(())
+    }
+
+    /// The chain from `from` (1-based height), at most `count` blocks.
+    ///
+    /// This is the peer-sync window: a follower asks by height, not by id,
+    /// because it does not know the ids of the branch it is missing.
+    pub fn blocks_from(&self, from: u64, count: usize) -> Vec<Block> {
+        if from == 0 {
+            return Vec::new();
+        }
+        let start = usize::try_from(from - 1).unwrap_or(usize::MAX);
+        self.blocks.iter().skip(start).take(count).cloned().collect()
     }
 
     /// The chain state.
@@ -198,7 +319,9 @@ impl Node {
         let mut assets = Registry::new();
         for block in &self.blocks {
             // Stored blocks passed this rule when they were applied.
-            if apply_mints(&mut assets, &block.notes, &block.mints).is_err() {
+            if apply_mints(&mut assets, &block.notes, &block.mints).is_err()
+                || apply_renounces(&mut assets, &block.renounces).is_err()
+            {
                 debug_assert!(false, "a stored block failed the issuance rule");
             }
         }
@@ -219,7 +342,8 @@ impl Node {
                 notes,
                 nullifiers,
                 mints,
-            } => self.draft(&notes, &nullifiers, &mints),
+                renounces,
+            } => self.draft(&notes, &nullifiers, &mints, &renounces),
             Request::Submit { block } => self.submit(&block),
         }
     }
@@ -248,6 +372,7 @@ impl Node {
             notes_root: hex::encode(self.ledger.notes_root()),
             nullifier_root: hex::encode(self.ledger.nullifier_root()),
             tip: hex::encode(self.ledger.tip()),
+            chain_id: hex::encode(self.ledger.chain_id()),
         }
     }
 
@@ -307,7 +432,13 @@ impl Node {
 
     /// Assembles the next block without applying it. The header is computed
     /// from the current tip, so a client never reimplements the MMR.
-    fn draft(&self, notes: &[String], nullifiers: &[String], mints: &[String]) -> Response {
+    fn draft(
+        &self,
+        notes: &[String],
+        nullifiers: &[String],
+        mints: &[String],
+        renounces: &[String],
+    ) -> Response {
         let mut parsed_notes = Vec::with_capacity(notes.len());
         for (index, raw) in notes.iter().enumerate() {
             match node(raw, &format!("note {index}")) {
@@ -329,23 +460,78 @@ impl Node {
                 Err(error) => return Response::Error(error),
             }
         }
+        let mut parsed_renounces = Vec::with_capacity(renounces.len());
+        for (index, raw) in renounces.iter().enumerate() {
+            match bytes(raw, &format!("renounce {index}")) {
+                Ok(raw) => parsed_renounces.push(raw),
+                Err(error) => return Response::Error(error),
+            }
+        }
         // A draft is never a block this node would reject: run the issuance
         // rule before assembling it.
         let mut assets = self.assets.clone();
         if let Err(error) = apply_mints(&mut assets, &parsed_notes, &parsed_mints) {
             return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error.to_string()));
         }
+        if let Err(error) = apply_renounces(&mut assets, &parsed_renounces) {
+            return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error.to_string()));
+        }
         match self
             .ledger
-            .draft(parsed_notes, parsed_nullifiers, parsed_mints)
+            .draft(parsed_notes, parsed_nullifiers, parsed_mints, parsed_renounces)
         {
-            Ok(block) => Response::Drafted {
-                height: block.header.height,
-                block: hex::encode(block.encode()),
+            Ok(block) => match self.seal(block) {
+                Ok(block) => Response::Drafted {
+                    height: block.header.height,
+                    block: hex::encode(block.encode()),
+                },
+                Err(error) => {
+                    Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error))
+                }
             },
             Err(error) => {
                 Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error.to_string()))
             }
+        }
+    }
+
+    /// Whose turn it is at `height`: validators rotate in sorted order.
+    ///
+    /// A member produces only in its turn, so two validators never race for the
+    /// same height - at the cost that an offline member stalls the chain until
+    /// it returns or the set changes. That is the honest limit of a fixed-set
+    /// PoA without time in the header.
+    fn turn(&self, height: u64) -> Option<[u8; 32]> {
+        if self.producers.is_empty() {
+            return None;
+        }
+        let index = (height % self.producers.len() as u64) as usize;
+        self.producers.iter().nth(index).copied()
+    }
+
+    /// Signs a drafted block when this node holds a producing key, and
+    /// refuses to draft on a restricted network without one: an unsealed
+    /// block could never be applied.
+    fn seal(&self, mut block: Block) -> Result<Block, String> {
+        match &self.producer_seed {
+            Some(seed) => {
+                let key = dsa_verifying_key(seed);
+                let commitment = producer_commitment(&key);
+                if let Some(turn) = self.turn(block.header.height) {
+                    if turn != commitment {
+                        return Err(format!(
+                            "height {} belongs to another validator",
+                            block.header.height
+                        ));
+                    }
+                }
+                block.header.producer = commitment;
+                block.seal = dsa_sign(seed, &block.header.seal_message(&Blake3Hasher));
+                block.producer_key = key;
+                Ok(block)
+            }
+            None if self.producers.is_empty() => Ok(block),
+            None => Err("this node follows a restricted network: it has no producer key to seal with".to_owned()),
         }
     }
 
@@ -359,12 +545,18 @@ impl Node {
                 return Response::Error(RpcError::new(RpcError::PARSE_ERROR, err.to_string()));
             }
         };
+        if let Err(error) = self.check_producer(&block) {
+            return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error));
+        }
         let block_id = hex::encode(block.header.id(&Blake3Hasher));
         // Validate on copies and persist before committing: memory can never
         // run ahead of the log, so a restart cannot lose an acknowledged block.
         let first = self.ledger.note_count();
         let mut assets = self.assets.clone();
         if let Err(error) = apply_mints(&mut assets, &block.notes, &block.mints) {
+            return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error.to_string()));
+        }
+        if let Err(error) = apply_renounces(&mut assets, &block.renounces) {
             return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error.to_string()));
         }
         let mut ledger = self.ledger.clone();
@@ -398,7 +590,7 @@ mod tests {
     ) -> String {
         hex::encode(
             ledger
-                .draft(notes, nullifiers, Vec::new())
+                .draft(notes, nullifiers, Vec::new(), Vec::new())
                 .expect("draft")
                 .encode(),
         )
@@ -409,6 +601,136 @@ mod tests {
             Response::Status(status) => status,
             other => panic!("expected status, got {other:?}"),
         }
+    }
+
+    fn draft_raw(node: &mut Node) -> String {
+        match node.handle(Request::Draft {
+            notes: vec![hex::encode([7u8; 32])],
+            nullifiers: Vec::new(),
+            mints: Vec::new(),
+            renounces: Vec::new(),
+        }) {
+            Response::Drafted { block, .. } => block,
+            other => panic!("expected draft, got {other:?}"),
+        }
+    }
+
+    fn rejection(node: &mut Node, block: &str) -> String {
+        match node.handle(Request::Submit {
+            block: block.to_owned(),
+        }) {
+            Response::Error(error) => error.message,
+            other => panic!("expected a rejection, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_restricted_network_only_accepts_sealed_blocks() {
+        let seed = [3u8; 32];
+        let key = dsa_verifying_key(&seed);
+
+        // A node with the validator set but no key cannot produce at all.
+        let mut follower = Node::new();
+        follower.set_producers(vec![key.clone()]);
+        assert!(matches!(
+            follower.handle(Request::Draft {
+                notes: Vec::new(),
+                nullifiers: Vec::new(),
+                mints: Vec::new(),
+                renounces: Vec::new(),
+            }),
+            Response::Error(_)
+        ));
+
+        // An unsealed block is refused.
+        let mut open = Node::new();
+        let unsealed = draft_raw(&mut open);
+        let mut restricted = Node::new();
+        restricted.set_producers(vec![key.clone()]);
+        assert!(rejection(&mut restricted, &unsealed).contains("not sealed"));
+
+        // A seal from a key outside the set is refused.
+        let mut stranger = Node::new();
+        stranger.set_producer_seed(Some([9u8; 32]));
+        let foreign = draft_raw(&mut stranger);
+        let mut restricted = Node::new();
+        restricted.set_producers(vec![key.clone()]);
+        assert!(rejection(&mut restricted, &foreign).contains("known validator"));
+
+        // The sequencer's own block is accepted, and a tampered seal is not.
+        let mut sequencer = Node::new();
+        sequencer.set_producers(vec![key.clone()]);
+        sequencer.set_producer_seed(Some(seed));
+        let sealed = draft_raw(&mut sequencer);
+        assert!(matches!(
+            restricted.handle(Request::Submit {
+                block: sealed.clone()
+            }),
+            Response::Submitted { .. }
+        ));
+
+        let mut tampered = sealed.into_bytes();
+        let last = tampered.len() - 1;
+        tampered[last] = if tampered[last] == b'0' { b'1' } else { b'0' };
+        let tampered = String::from_utf8(tampered).expect("hex stays utf-8");
+        let mut restricted = Node::new();
+        restricted.set_producers(vec![key]);
+        assert!(rejection(&mut restricted, &tampered).contains("seal"));
+    }
+
+    #[test]
+    fn validators_produce_in_rotation() {
+        let first = dsa_verifying_key(&[1u8; 32]);
+        let second = dsa_verifying_key(&[2u8; 32]);
+        let set = vec![first.clone(), second.clone()];
+        // Turns follow the sorted commitments: the smaller one produces even
+        // heights (height % 2 == 0), the larger one odd heights.
+        let mut sorted = set.clone();
+        sorted.sort();
+        let (low_seed, high_seed) = if producer_commitment(&first).to_vec() == sorted[0] {
+            ([1u8; 32], [2u8; 32])
+        } else {
+            ([2u8; 32], [1u8; 32])
+        };
+
+        let mut low = Node::new();
+        low.set_producers(set.clone());
+        low.set_producer_seed(Some(low_seed));
+        let mut high = Node::new();
+        high.set_producers(set.clone());
+        high.set_producer_seed(Some(high_seed));
+
+        // Height 1 is the larger commitment's turn.
+        assert!(matches!(
+            low.handle(Request::Draft {
+                notes: Vec::new(),
+                nullifiers: Vec::new(),
+                mints: Vec::new(),
+                renounces: Vec::new(),
+            }),
+            Response::Error(_)
+        ));
+        let first_block = draft_raw(&mut high);
+        for node in [&mut high, &mut low] {
+            assert!(matches!(
+                node.handle(Request::Submit {
+                    block: first_block.clone()
+                }),
+                Response::Submitted { .. }
+            ));
+        }
+
+        // Height 2 is the smaller one's, and the larger one now refuses.
+        assert!(matches!(
+            high.handle(Request::Draft {
+                notes: Vec::new(),
+                nullifiers: Vec::new(),
+                mints: Vec::new(),
+                renounces: Vec::new(),
+            }),
+            Response::Error(_)
+        ));
+        let _ = draft_raw(&mut low);
     }
 
     #[test]
@@ -455,6 +777,7 @@ mod tests {
             notes: vec![hex::encode(note)],
             nullifiers: vec![hex::encode(nullifier)],
             mints: Vec::new(),
+            renounces: Vec::new(),
         }) {
             Response::Drafted { block, .. } => block,
             other => panic!("expected draft, got {other:?}"),
@@ -638,6 +961,7 @@ mod tests {
             notes: vec![hex::encode(note)],
             nullifiers: vec![hex::encode(nullifier)],
             mints: Vec::new(),
+            renounces: Vec::new(),
         }) {
             Response::Drafted { block, height } => {
                 assert_eq!(height, 1);
@@ -647,7 +971,7 @@ mod tests {
         };
         let expected = hex::encode(
             Ledger::new(Blake3Hasher)
-                .draft(vec![note], vec![nullifier], Vec::new())
+                .draft(vec![note], vec![nullifier], Vec::new(), Vec::new())
                 .expect("draft")
                 .encode(),
         );
@@ -666,6 +990,7 @@ mod tests {
             notes: Vec::new(),
             nullifiers: vec![hex::encode(nullifier)],
             mints: Vec::new(),
+            renounces: Vec::new(),
         }) {
             Response::Error(err) => assert_eq!(err.code, RpcError::BLOCK_REJECTED),
             other => panic!("expected rejection, got {other:?}"),
@@ -683,6 +1008,7 @@ mod tests {
                 notes,
                 nullifiers,
                 mints: Vec::new(),
+                renounces: Vec::new(),
             }) {
                 Response::Error(err) => assert_eq!(err.code, RpcError::PARSE_ERROR),
                 other => panic!("expected parse error, got {other:?}"),
@@ -832,7 +1158,7 @@ mod tests {
         // Well-formed but on a foreign chain: it decodes, then fails to apply.
         let side = Ledger::new(Blake3Hasher);
         let mut tampered = side
-            .draft(vec![[51u8; 32]], Vec::new(), Vec::new())
+            .draft(vec![[51u8; 32]], Vec::new(), Vec::new(), Vec::new())
             .expect("draft");
         tampered.header.prev = [9u8; 32];
         std::fs::create_dir_all(&dir).expect("dir");
@@ -866,6 +1192,7 @@ mod tests {
             notes: vec![hex::encode(mint.commitment)],
             nullifiers: Vec::new(),
             mints: vec![hex::encode(mint.encode())],
+            renounces: Vec::new(),
         }) {
             Response::Drafted { block, .. } => block,
             other => panic!("expected draft, got {other:?}"),
@@ -918,7 +1245,7 @@ mod tests {
         let forged = Mint::authorize(&[9u8; 32], descriptor.clone(), 10, [2u8; 32]);
         let forged_block = node
             .ledger()
-            .draft(vec![forged.commitment], Vec::new(), vec![forged.encode()])
+            .draft(vec![forged.commitment], Vec::new(), vec![forged.encode()], Vec::new())
             .expect("draft");
         match node.handle(Request::Submit {
             block: hex::encode(forged_block.encode()),
@@ -937,7 +1264,7 @@ mod tests {
         let mint = Mint::authorize(&seed, issued(&seed), 5, [4u8; 32]);
         let block = node
             .ledger()
-            .draft(Vec::new(), Vec::new(), vec![mint.encode()])
+            .draft(Vec::new(), Vec::new(), vec![mint.encode()], Vec::new())
             .expect("draft");
         match node.handle(Request::Submit {
             block: hex::encode(block.encode()),
@@ -960,7 +1287,7 @@ mod tests {
 
         let again = node
             .ledger()
-            .draft(vec![mint.commitment], Vec::new(), vec![mint.encode()])
+            .draft(vec![mint.commitment], Vec::new(), vec![mint.encode()], Vec::new())
             .expect("draft");
         match node.handle(Request::Submit {
             block: hex::encode(again.encode()),

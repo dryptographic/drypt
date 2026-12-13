@@ -35,6 +35,9 @@
         ],
         "nullifiers": [
           "2222222222222222222222222222222222222222222222222222222222222222"
+        ],
+        "renounces": [
+          "4444444444"
         ]
       }
     },
@@ -71,6 +74,7 @@
         "issuer": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
         "minted": "1000",
         "name": "Solar",
+        "renounced": true,
         "symbol": "SOLR"
       }
     },
@@ -82,6 +86,7 @@
           "issuer": null,
           "minted": "42",
           "name": "Drypt",
+          "renounced": false,
           "symbol": "DRYPT"
         }
       ]
@@ -148,6 +153,7 @@
     },
     "status": {
       "status": {
+        "chain_id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
         "height": 7,
         "notes": 12,
         "notes_root": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

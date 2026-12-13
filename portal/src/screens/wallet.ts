@@ -29,16 +29,9 @@ import {
 } from "../address-book.ts";
 import { loadHistory, record, saveHistory, type HistoryEntry } from "../history.ts";
 import { custodyValue, setCustodyValue } from "../custody.ts";
+import { loadIdentity as storedIdentity, sameAddress } from "../identity.ts";
 import { exact, object, text, wad } from "../json.ts";
-import {
-  directory,
-  draftBlock,
-  fetchAssets,
-  fetchNote,
-  submitBlock,
-  type HandleEntry,
-  type NoteView,
-} from "../rpc";
+import { draftBlock, fetchAssets, fetchNote, submitBlock, type NoteView } from "../rpc";
 import {
   lockSession,
   subscribeSession,
@@ -215,7 +208,6 @@ function walletCards(
   const unlockFeedback = el("p", { class: "feedback", "aria-live": "polite" });
   const sessionSlot = el("div", { class: "slot" });
   const holdingsSlot = el("div", { class: "slot" });
-  const handleSlot = el("div", { class: "slot" });
 
   const notesList = el("ul", { class: "notes" });
   const importInput = el("textarea", {
@@ -290,7 +282,6 @@ function walletCards(
   let contacts: Contact[] = loadContacts();
   let activity: HistoryEntry[] = loadHistory();
   let registry = new Map<string, AssetMeta>();
-  let handles: HandleEntry[] = [];
   let myHandle: string | null = null;
   const opened = new Map<string, NoteState>();
   /** Bumped on every unlock so an in-flight open cannot cross wallets. */
@@ -337,7 +328,6 @@ function walletCards(
     renderHoldings();
     renderNotes();
     renderSelect();
-    renderHandle();
     renderReceive();
     renderContacts();
     renderActivity();
@@ -392,7 +382,7 @@ function walletCards(
             watch = session.wallet;
             own = session.address;
             render();
-            await loadHandles();
+            loadIdentity();
             for (const note of [...notes]) void openStored(note);
           } catch (error) {
             watchFeedback.textContent = message(error);
@@ -714,105 +704,15 @@ function walletCards(
     }
   }
 
-  async function loadHandles(): Promise<void> {
-    try {
-      const state = await directory({ action: "status" });
-      handles = state.handles;
-    } catch {
-      handles = [];
-    }
-    const mine = own
-      ? handles.find(
-          (entry) =>
-            entry.address.view_pk === own?.view_pk && entry.address.spend_pk === own?.spend_pk,
-        )
-      : undefined;
-    myHandle = mine?.handle ?? null;
-    renderHandle();
-    renderSession();
-  }
-
-  /** Claim your @handle, or show the one this wallet already owns. */
-  function renderHandle(): void {
-    if (!wallet || !own) {
-      handleSlot.replaceChildren();
-      return;
-    }
-    if (myHandle) {
-      handleSlot.replaceChildren(
-        el(
-          "div",
-          { class: "notice notice-ok" },
-          el("strong", {}, `@${myHandle}`),
-          el("span", {}, "Yours. Others can find this address by typing it on the Market page."),
-          copyControl(`@${myHandle}`, "Copy your handle"),
-        ),
-      );
-      return;
-    }
-    const handleInput = el("input", {
-      name: "handle",
-      placeholder: "@yourname",
-      autocomplete: "off",
-      spellcheck: "false",
-      "aria-label": "Your handle",
-    });
-    const claim = el("button", { class: "button", type: "button" }, "Claim handle");
-    const feedback = el("p", { class: "feedback", "aria-live": "polite" });
-    claim.addEventListener("click", () => {
-      void (async () => {
-        claim.disabled = true;
-        feedback.textContent = "Signing the claim in this page…";
-        delete feedback.dataset.tone;
-        try {
-          if (!wallet?.handle_claim) {
-            throw new Error("This wallet bundle is older than handles. Rebuild it with `pnpm wasm`.");
-          }
-          const signed = answer(wallet.handle_claim(JSON.stringify({ handle: handleInput.value })));
-          const claimAddress = object(signed.address, "handle address");
-          exact(claimAddress, "handle address", ["view_pk", "spend_pk"]);
-          const state = await directory({
-            action: "register",
-            handle: text(signed.handle, "handle"),
-            address: {
-              view_pk: text(claimAddress.view_pk, "handle address.view_pk"),
-              spend_pk: text(claimAddress.spend_pk, "handle address.spend_pk"),
-            },
-            verifying_key: text(signed.verifying_key, "handle verifying_key"),
-            signature: text(signed.signature, "handle signature"),
-          });
-          if (state.error) throw new Error(state.error);
-          handleInput.value = "";
-          feedback.textContent = state.event ?? "Handle claimed.";
-          feedback.dataset.tone = "ok";
-          await loadHandles();
-        } catch (error) {
-          feedback.textContent = message(error);
-          feedback.dataset.tone = "error";
-        } finally {
-          claim.disabled = false;
-        }
-      })();
-    });
-    handleSlot.replaceChildren(
-      el(
-        "section",
-        { class: "card form" },
-        el("h2", {}, "Your @handle"),
-        el(
-          "p",
-          { class: "card-note" },
-          "A short name for your address, so someone can find you without copying two long keys. It is signed by this wallet and unique on this node.",
-        ),
-        el(
-          "div",
-          { class: "form-row" },
-          el("label", { class: "field" }, el("span", {}, "Handle"), handleInput),
-        ),
-        el("div", { class: "actions" }, claim),
-        feedback,
-      ),
-    );
+  /**
+   * The @handle this wallet claimed at the gate. It is read from custody, not
+   * from the node: the name is bound to the address, and the gate already
+   * proved that binding.
+   */
+  function loadIdentity(): void {
+    const identity = storedIdentity();
+    myHandle = identity && own && sameAddress(identity.address, own) ? identity.handle : null;
+    render();
   }
 
   /**
@@ -1128,7 +1028,7 @@ function walletCards(
         watch = null;
         own = session.address;
         render();
-        await loadHandles();
+        loadIdentity();
         for (const note of [...notes]) void openStored(note);
       })
       .catch((error: unknown) => {
@@ -1417,7 +1317,7 @@ function walletCards(
         generation += 1;
       }
       render();
-      if (session) void loadHandles();
+      if (session) loadIdentity();
     }),
   );
   const existing = walletSession();
@@ -1427,7 +1327,7 @@ function walletCards(
     own = existing.address;
     generation += 1;
     for (const note of [...notes]) void openStored(note);
-    void loadHandles();
+    loadIdentity();
   }
   cleanups.push(store.subscribe(renderNotes));
   void loadRegistry().then(render);
@@ -1477,7 +1377,6 @@ function walletCards(
   return [
     sessionSlot,
     holdingsSlot,
-    handleSlot,
     sendCard,
     receiveSlot,
     contactsSlot,

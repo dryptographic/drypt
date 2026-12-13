@@ -10,6 +10,7 @@
 
 import { isDesktop, nodeLog, nodeStart, nodeStatus, nodeToken } from "./desktop";
 import { fetchHealth, fetchStatus, NODE_API, NodeError, nodeEndpoint, setAuthToken } from "./rpc";
+import { shortHex } from "./format";
 import { el, message } from "./ui";
 
 const POLL_MS = 10_000;
@@ -23,6 +24,8 @@ type View = {
   height: number | null;
   endpoint: string;
   protocol: string;
+  /** The node's network, short-hex; empty when it does not say. */
+  chain: string;
   error: string | null;
 };
 
@@ -35,6 +38,7 @@ export function mountNodeStatus(host: HTMLElement): () => void {
   const chip = el("span", { class: "chip idle node-chip" }, phaseText, heightText);
   const endpointLine = el("code", { class: "node-endpoint" }, "…");
   const protocolLine = el("span", { class: "node-protocol" });
+  const chainLine = el("code", { class: "node-endpoint" }, "not advertised");
   const errorLine = el("p", { class: "node-error" });
   errorLine.hidden = true;
   const retry = el("button", { class: "button ghost", type: "button" }, "Retry");
@@ -57,6 +61,7 @@ export function mountNodeStatus(host: HTMLElement): () => void {
       endpointLine,
     ),
     el("div", { class: "node-row" }, el("span", { class: "node-label" }, "Protocol"), protocolLine),
+    el("div", { class: "node-row" }, el("span", { class: "node-label" }, "Network"), chainLine),
     errorLine,
     el("div", { class: "actions" }, retry),
     logWrap,
@@ -70,7 +75,14 @@ export function mountNodeStatus(host: HTMLElement): () => void {
   );
   host.append(details);
 
-  let view: View = { phase: "connecting", height: null, endpoint: "", protocol: "", error: null };
+  let view: View = {
+    phase: "connecting",
+    height: null,
+    endpoint: "",
+    protocol: "",
+    chain: "",
+    error: null,
+  };
   let timer: number | null = null;
   let busy = false;
   let disposed = false;
@@ -103,6 +115,8 @@ export function mountNodeStatus(host: HTMLElement): () => void {
     if (endpointLine.textContent !== endpoint) endpointLine.textContent = endpoint;
     const protocol = next.protocol || "not advertised";
     if (protocolLine.textContent !== protocol) protocolLine.textContent = protocol;
+    const chain = next.chain ? shortHex(next.chain) : "not advertised";
+    if (chainLine.textContent !== chain) chainLine.textContent = chain;
     const error = next.error ?? "";
     if (errorLine.textContent !== error) errorLine.textContent = error;
     errorLine.hidden = error.length === 0;
@@ -136,6 +150,7 @@ export function mountNodeStatus(host: HTMLElement): () => void {
         height,
         endpoint: shell?.endpoint ?? nodeEndpoint(),
         protocol: health.protocol,
+        chain: health.chain_id,
         error: null,
       });
     } catch (error) {
@@ -144,6 +159,7 @@ export function mountNodeStatus(host: HTMLElement): () => void {
         height: null,
         endpoint: shell?.endpoint ?? (error instanceof NodeError ? error.endpoint : nodeEndpoint()),
         protocol: "",
+        chain: "",
         error: shell?.error ?? message(error),
       });
     } finally {

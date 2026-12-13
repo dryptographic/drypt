@@ -9,7 +9,7 @@
  * being half-read.
  */
 
-import { exact, malformed, nullable, object, text, wad, count } from "./json.ts";
+import { exact, flag, malformed, nullable, object, text, wad, count } from "./json.ts";
 
 export type VaultState = {
   vault: { collateral: string; debt: string } | null;
@@ -97,6 +97,8 @@ export type AssetView = {
   issuer: string | null;
   /** The official mint mark, when the issuer published one. */
   mark: MintMark | null;
+  /** The issuer ended the mint: `minted` can never grow again. */
+  renounced: boolean;
 };
 
 /** A sealed note produced by the devnet mint: enough to open it later. */
@@ -132,6 +134,12 @@ export type AssetAction =
       sealed: string;
       issuer_key: string;
       signature: string;
+    }
+  | {
+      /** The issuer-signed record that ends the mint; carried in a block. */
+      action: "renounce";
+      asset: string;
+      renounce: string;
     };
 
 const ASSET_FIELDS = ["assets", "minted", "event", "error"] as const;
@@ -244,7 +252,7 @@ export function decodeVaultState(value: unknown): VaultState {
 
 function assetView(value: unknown, path: string): AssetView {
   const entry = object(value, path);
-  exact(entry, path, ["id", "name", "symbol", "decimals", "minted", "issuer", "mark"]);
+  exact(entry, path, ["id", "name", "symbol", "decimals", "minted", "issuer", "mark", "renounced"]);
   return {
     id: text(entry.id, `${path}.id`),
     name: text(entry.name, `${path}.name`),
@@ -252,6 +260,7 @@ function assetView(value: unknown, path: string): AssetView {
     decimals: count(entry.decimals, `${path}.decimals`),
     minted: wad(entry.minted, `${path}.minted`),
     issuer: nullable(entry.issuer, (raw) => text(raw, `${path}.issuer`)),
+    renounced: flag(entry.renounced, `${path}.renounced`),
     mark: nullable(entry.mark, (raw) => {
       const mark = object(raw, `${path}.mark`);
       exact(mark, `${path}.mark`, ["sealed", "issuer_key"]);

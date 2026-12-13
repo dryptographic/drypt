@@ -1,7 +1,6 @@
 import { formatWad, parseWad, shortHex } from "../format";
-import { amm, asset, type AmmAction, type AmmState, type AssetView, type HandleEntry } from "../rpc";
+import { amm, asset, type AmmAction, type AmmState, type AssetView } from "../rpc";
 import type { AmmPoolView, AmmQuote } from "../sandbox";
-import { handleSearch } from "../handle-search.ts";
 import { assetLink, inAppLink, mintMarkSvg, openMark } from "../mint-mark.ts";
 import {
   arm,
@@ -72,7 +71,6 @@ export function mountTrade(root: HTMLElement): () => void {
   let quote: AmmQuote | null = null;
   let quoteError: string | null = null;
   let selected: string | null = requestedAsset();
-  let foundHandle: HandleEntry | null = null;
   let busy = false;
   /** Bumped whenever a newer request supersedes an in-flight quote. */
   let generation = 0;
@@ -83,9 +81,8 @@ export function mountTrade(root: HTMLElement): () => void {
 
   const registrySlot = el("div", { class: "slot", "aria-live": "polite" });
   const registryCount = el("h2", {}, "Minted registry");
-  const registryGrid = el("div", { class: "market-grid" });
+  const registryTable = el("div", { class: "market-table-host" });
   const detailSlot = el("div", { class: "slot" });
-  const handleSlot = el("div", { class: "slot" });
   const poolSlot = el("div", { class: "slot", "aria-live": "polite" });
   const quoteSlot = el("div", { class: "slot", "aria-live": "polite" });
   const feedback = el("p", { class: "feedback", "aria-live": "polite" });
@@ -208,6 +205,92 @@ export function mountTrade(root: HTMLElement): () => void {
     if (previous === "a" || previous === "b") from.value = previous;
   }
 
+  /** Sortable columns: the header carries the arrow and `aria-sort`. */
+  type SortKey = "coin" | "symbol" | "issuer" | "minted" | "price" | "pools";
+  let sortKey: SortKey = "coin";
+  let sortAsc = true;
+
+  function poolsOf(id: string): number {
+    return pools.filter((pool) => pool.pair.a === id || pool.pair.b === id).length;
+  }
+
+  function wadValue(value: string | null): bigint {
+    return value === null ? -1n : BigInt(value);
+  }
+
+  /** Registry order for the table; `pools` reads the live pool sandbox. */
+  function compare(a: AssetView, b: AssetView): number {
+    const direction = sortAsc ? 1 : -1;
+    switch (sortKey) {
+      case "coin":
+        return direction * a.name.localeCompare(b.name);
+      case "symbol":
+        return direction * a.symbol.localeCompare(b.symbol);
+      case "issuer":
+        return direction * (a.issuer ?? "").localeCompare(b.issuer ?? "");
+      case "minted": {
+        const left = BigInt(a.minted);
+        const right = BigInt(b.minted);
+        return direction * (left === right ? 0 : left < right ? -1 : 1);
+      }
+      case "price": {
+        const left = wadValue(priceInNative(a.id));
+        const right = wadValue(priceInNative(b.id));
+        return direction * (left === right ? 0 : left < right ? -1 : 1);
+      }
+      case "pools":
+        return direction * (poolsOf(a.id) - poolsOf(b.id));
+    }
+  }
+
+  function sortHead(label: string, key: SortKey, numeric = false): HTMLElement {
+    const active = sortKey === key;
+    const head = el("th", {
+      scope: "col",
+      "aria-sort": active ? (sortAsc ? "ascending" : "descending") : "none",
+      ...(numeric ? { class: "num" } : {}),
+    });
+    const button = el("button", { class: "sort", type: "button" }, label);
+    if (active) {
+      button.append(el("span", { class: "sort-arrow", "aria-hidden": "true" }, sortAsc ? "↑" : "↓"));
+    }
+    button.addEventListener("click", () => {
+      if (sortKey === key) sortAsc = !sortAsc;
+      else {
+        sortKey = key;
+        sortAsc = true;
+      }
+      renderRegistry();
+    });
+    head.append(button);
+    return head;
+  }
+
+  function select(entry: AssetView): void {
+    selected = entry.id;
+    renderRegistry();
+    renderDetail();
+    if (registry.some((item) => item.id === NATIVE) && entry.id !== NATIVE) {
+      assetA.value = entry.id;
+      assetB.value = NATIVE;
+      fillFrom();
+      renderPool();
+      scheduleQuote();
+    }
+  }
+
+  function markCell(entry: AssetView): HTMLElement {
+    const slot = el("span", { class: "market-row-mark", "aria-hidden": "true" });
+    const cached = marks.get(entry.id);
+    if (cached) slot.append(el("img", { src: cached, alt: "" }));
+    else if (entry.mark && !unreadableMarks.has(entry.id)) {
+      slot.append(el("span", { class: "pulse" }));
+    } else {
+      slot.append(el("span", { class: "mark-letter" }, entry.symbol.slice(0, 1)));
+    }
+    return slot;
+  }
+
   function renderRegistry(): void {
     if (registry.length === 0) {
       // `load` owns the in-flight spinner; reaching here empty means the
@@ -227,60 +310,76 @@ export function mountTrade(root: HTMLElement): () => void {
       return;
     }
     const query = searchInput.value.trim().toLowerCase();
-    const matching = registry.filter(
-      (entry) =>
-        !query ||
-        entry.name.toLowerCase().includes(query) ||
-        entry.symbol.toLowerCase().includes(query) ||
-        entry.id.includes(query),
-    );
-    const cards = matching.map((entry) => {
-      const price = priceInNative(entry.id);
-      const card = el(
-        "button",
-        { class: `market-card${selected === entry.id ? " selected" : ""}`, type: "button" },
-        el("span", { class: "market-card-head" }, el("span", { class: "asset-symbol" }, entry.symbol)),
-        el("span", { class: "asset-name" }, entry.name),
-        el("span", { class: "market-card-id" }, shortHex(entry.id)),
-        el(
-          "span",
-          { class: "market-card-stats" },
-          el("span", {}, entry.id === NATIVE ? "native unit" : `minted ${entry.minted}`),
-          el("span", { class: "market-price" }, price === null ? "no market" : `${shortWad(price)} DRYPT`),
-        ),
+    const matching = registry
+      .filter(
+        (entry) =>
+          !query ||
+          entry.name.toLowerCase().includes(query) ||
+          entry.symbol.toLowerCase().includes(query) ||
+          entry.id.includes(query),
+      )
+      .sort(compare);
+    const body = el("tbody");
+    if (matching.length === 0) {
+      body.append(
+        el("tr", {}, el("td", { colspan: "6", class: "empty" }, "No coin matches that search.")),
       );
-      const markSlot = el("span", { class: "market-card-mark" });
-      const cached = marks.get(entry.id);
-      if (cached) markSlot.append(el("img", { src: cached, alt: "" }));
-      else if (entry.mark && !unreadableMarks.has(entry.id))
-        markSlot.append(el("span", { class: "pulse", "aria-hidden": "true" }));
-      else markSlot.append(el("span", { class: "mark-letter", "aria-hidden": "true" }, entry.symbol.slice(0, 1)));
-      card.prepend(markSlot);
-      card.addEventListener("click", () => {
-        selected = entry.id;
-        renderRegistry();
-        renderDetail();
-        if (registry.some((entry) => entry.id === NATIVE) && entry.id !== NATIVE) {
-          assetA.value = entry.id;
-          assetB.value = NATIVE;
-          fillFrom();
-          renderPool();
-          scheduleQuote();
-        }
+    }
+    for (const entry of matching) {
+      const price = priceInNative(entry.id);
+      const name = el(
+        "button",
+        { class: "market-row-name", type: "button", "aria-pressed": String(selected === entry.id) },
+        entry.name,
+      );
+      name.addEventListener("click", () => select(entry));
+      const row = el("tr", selected === entry.id ? { class: "selected" } : {});
+      row.append(
+        el(
+          "td",
+          {},
+          el("div", { class: "market-coin" }, markCell(entry), el("div", {}, name, el("span", { class: "market-card-id" }, shortHex(entry.id)))),
+        ),
+        el("td", { class: "symbol" }, entry.symbol),
+        el("td", { class: "issuer" }, entry.issuer ? shortHex(entry.issuer) : "none"),
+        el("td", { class: "num" }, entry.id === NATIVE ? "native unit" : entry.minted),
+        el("td", { class: "num price" }, price === null ? "no market" : `${shortWad(price)} DRYPT`),
+        el("td", { class: "num" }, String(poolsOf(entry.id))),
+      );
+      // The name button is the keyboard path; the whole row follows the mouse.
+      row.addEventListener("click", (event) => {
+        if (event.target !== name) select(entry);
       });
-      return card;
-    });
+      body.append(row);
+    }
     registryCount.textContent = `Minted registry · ${registry.length}`;
-    registryGrid.replaceChildren(
-      ...(matching.length === 0
-        ? [el("div", { class: "empty" }, "No coin matches that search.")]
-        : cards),
+    registryTable.replaceChildren(
+      el(
+        "table",
+        { class: "market-table" },
+        el("caption", { class: "sr-only" }, "Every minted coin on this node, sortable by column"),
+        el(
+          "thead",
+          {},
+          el(
+            "tr",
+            {},
+            sortHead("Coin", "coin"),
+            sortHead("Symbol", "symbol"),
+            sortHead("Issuer", "issuer"),
+            sortHead("Minted", "minted", true),
+            sortHead("Price", "price", true),
+            sortHead("Pools", "pools", true),
+          ),
+        ),
+        body,
+      ),
     );
     if (!registrySlot.contains(searchInput)) {
       registrySlot.replaceChildren(
         el(
           "section",
-          { class: "card market-card-list-card" },
+          { class: "card market-table-card" },
           el(
             "header",
             { class: "market-head" },
@@ -288,11 +387,11 @@ export function mountTrade(root: HTMLElement): () => void {
               "div",
               {},
               registryCount,
-              el("p", { class: "card-note" }, "Every coin this node knows. Search, inspect, then trade."),
+              el("p", { class: "card-note" }, "Every coin this node knows: what was minted, what the pools say it is worth, and where it trades. Select a coin for its detail."),
             ),
             searchInput,
           ),
-          registryGrid,
+          registryTable,
         ),
       );
     }
@@ -695,39 +794,6 @@ export function mountTrade(root: HTMLElement): () => void {
     }
   }
 
-  const search = handleSearch((entry) => {
-    foundHandle = entry;
-    renderHandle();
-  });
-
-  function renderHandle(): void {
-    if (!foundHandle) {
-      handleSlot.replaceChildren();
-      return;
-    }
-    const entry = foundHandle;
-    handleSlot.replaceChildren(
-      el(
-        "div",
-        { class: "notice notice-ok" },
-        el("strong", {}, `@${entry.handle}`),
-        el("span", {}, "Their receiving address. Paste it into the Wallet's Send form."),
-        el(
-          "div",
-          { class: "note-row" },
-          el("code", { title: entry.address.view_pk }, `view ${shortHex(entry.address.view_pk)}`),
-          copyControl(entry.address.view_pk, "Copy the view key"),
-        ),
-        el(
-          "div",
-          { class: "note-row" },
-          el("code", { title: entry.address.spend_pk }, `spend ${shortHex(entry.address.spend_pk)}`),
-          copyControl(entry.address.spend_pk, "Copy the spend key"),
-        ),
-      ),
-    );
-  }
-
   root.append(
     screenHead(
       "Market",
@@ -738,7 +804,6 @@ export function mountTrade(root: HTMLElement): () => void {
       ),
       "sandbox",
     ),
-    el("section", { class: "card form" }, el("h2", {}, "Find someone"), search, handleSlot),
     registrySlot,
     detailSlot,
     el(

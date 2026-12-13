@@ -44,15 +44,20 @@ fn sample() -> Block {
             notes_root: [2u8; 32],
             nullifier_root: [3u8; 32],
             issuance_root: [4u8; 32],
+            chain_id: [9u8; 32],
+            producer: [0u8; 32],
         },
         notes: vec![[4u8; 32], [5u8; 32]],
         nullifiers: vec![[6u8; 32]],
         mints: vec![vec![7u8; 5], vec![8u8; 9]],
+        renounces: vec![vec![6u8; 3]],
+        producer_key: Vec::new(),
+        seal: Vec::new(),
     }
 }
 
-/// Offset of the notes count: the 136-byte header, then a `u32` length.
-const NOTES_COUNT: usize = 8 + 32 * 4;
+/// Offset of the notes count: the header, then a `u32` length.
+const NOTES_COUNT: usize = drypt_ledger::HEADER_LEN;
 
 /// Applies one random corruption: a byte flip, a truncation, appended bytes, a
 /// burst of flips, or a hostile length prefix.

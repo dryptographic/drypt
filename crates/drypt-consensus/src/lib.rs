@@ -20,13 +20,15 @@
 mod beacon;
 mod chain;
 mod peer;
+mod sync;
 mod wire;
 
 pub use beacon::{
     Beacon, BeaconError, Epoch, Status as BeaconStatus, commitment as beacon_commitment,
 };
 pub use chain::{BlockId, Chain, ChainError, Insert};
-pub use peer::{Action, Consensus, Fault, Head, Message, Peer, PeerId, PeerSet};
+pub use peer::{Action, Consensus, Fault, Head, MAX_SYNC_BATCH, Message, Peer, PeerId, PeerSet};
+pub use sync::{Sync, SyncAction, batch};
 pub use wire::{
     Connection, MAX_FRAME, WireError, decode as decode_message, encode as encode_message,
     frame as frame_message,
@@ -238,7 +240,7 @@ impl Sequencer {
         let block = self
             .chain
             .ledger()
-            .draft(notes, nullifiers, Vec::new())
+            .draft(notes, nullifiers, Vec::new(), Vec::new())
             .expect("batch was pre-validated against the ledger");
         self.chain
             .insert(block.clone())
@@ -374,11 +376,11 @@ mod tests {
         // A competing branch that spends a nullifier the mempool holds.
         let mut rival = Ledger::new(Blake3Hasher);
         let first = rival
-            .draft(vec![[2u8; 32]], Vec::new(), Vec::new())
+            .draft(vec![[2u8; 32]], Vec::new(), Vec::new(), Vec::new())
             .expect("draft");
         rival.apply(&first).unwrap();
         let second = rival
-            .draft(vec![[3u8; 32]], vec![[9u8; 32]], Vec::new())
+            .draft(vec![[3u8; 32]], vec![[9u8; 32]], Vec::new(), Vec::new())
             .expect("draft");
         rival.apply(&second).unwrap();
 
@@ -416,7 +418,7 @@ mod tests {
         // A shorter branch is kept for fork choice but never elected.
         let rival = Ledger::new(Blake3Hasher);
         let side = rival
-            .draft(vec![[7u8; 32]], Vec::new(), Vec::new())
+            .draft(vec![[7u8; 32]], Vec::new(), Vec::new(), Vec::new())
             .expect("draft");
         let side_id = side.header.id(&Blake3Hasher);
         assert!(matches!(

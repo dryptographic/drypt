@@ -34,6 +34,11 @@ export function text(value: unknown, path: string): string {
   return value;
 }
 
+export function flag(value: unknown, path: string): boolean {
+  if (typeof value !== "boolean") malformed(path, "a boolean");
+  return value;
+}
+
 /** Rust `u64` counters, limited to what a JS number holds exactly. */
 export function count(value: unknown, path: string): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {

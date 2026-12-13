@@ -78,6 +78,7 @@ const drafted = JSON.parse(
         notes: [sealed.output.commitment],
         nullifiers: [opened.note.nullifier],
         mints: [],
+        renounces: [],
       },
     }),
   ),

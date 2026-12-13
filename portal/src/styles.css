@@ -18,8 +18,12 @@
   --warn: #f2c879;
   --hairline: rgba(155, 170, 209, 0.16);
   --radius: 0;
-  --font-display: "STALPH", "Iowan Old Style", "Palatino Linotype", "Book Antiqua", ui-serif, Georgia, serif;
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", ui-sans-serif, system-ui, sans-serif;
+  /* STALPH is the voice of the app, but it ships one 400 cut over 83
+     glyphs: letters, digits and basic punctuation only. Missing glyphs -
+     < > [ ] _ and the typographic marks - fall through to a sans, never a
+     serif, so one word never mixes two families. */
+  --font-display: "STALPH", -apple-system, BlinkMacSystemFont, "SF Pro Text", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "STALPH", -apple-system, BlinkMacSystemFont, "SF Pro Text", ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
 }
 
@@ -46,6 +50,8 @@ body {
     radial-gradient(900px 700px at -10% 30%, rgba(42, 58, 110, 0.45), transparent 55%),
     radial-gradient(700px 500px at 50% 110%, rgba(22, 33, 62, 0.6), transparent 60%),
     var(--ink);
+  /* One cut exists: a synthesized bold or italic would be a different face. */
+  font-synthesis: none;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -1452,6 +1458,101 @@ summary:focus-visible {
   justify-self: start;
 }
 
+/* The identity gate: naming a wallet, and the phrase that IS the wallet. */
+.identity-panel {
+  width: min(620px, 100%);
+}
+
+.identity-body {
+  width: 100%;
+  display: grid;
+  gap: 14px;
+}
+
+.identity-slot {
+  width: 100%;
+}
+
+.gate-choice {
+  display: flex;
+  width: 100%;
+  border: 1px solid var(--hairline);
+}
+
+.gate-choice .tab {
+  flex: 1;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.gate-choice .tab + .tab {
+  border-left: 1px solid var(--hairline);
+}
+
+.gate-choice .tab[aria-selected="true"] {
+  background: rgba(155, 170, 209, 0.1);
+  color: var(--ink);
+}
+
+.gate-choice .tab:hover {
+  color: var(--ink);
+}
+
+.gate-choice .tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.phrase-words {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px 12px;
+  margin: 0;
+  padding: 14px 16px;
+  list-style: none;
+  border: 1px solid var(--hairline);
+  background: rgba(13, 16, 32, 0.45);
+}
+
+.phrase-words li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+}
+
+.phrase-index {
+  min-width: 1.4em;
+  color: var(--muted);
+  font-size: 0.66rem;
+  letter-spacing: 0.05em;
+}
+
+.check {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.check input {
+  accent-color: var(--accent);
+}
+
+@media (max-width: 560px) {
+  .phrase-words {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .lock-button {
   width: auto;
   padding: 0 10px;
@@ -1838,78 +1939,165 @@ summary:focus-visible {
   min-width: min(280px, 100%);
 }
 
-.market-grid {
+/* The market as a statistics desk: one sortable table, no card grid. */
+.market-table-card {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-  gap: 10px;
-  margin-top: 14px;
+  gap: 14px;
 }
 
-.market-card {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 2px 10px;
-  align-items: center;
-  padding: 14px;
+.market-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+.market-table th {
+  padding: 0 10px 8px;
+  border-bottom: 1px solid var(--hairline);
   text-align: left;
-  border: 1px solid var(--hairline);
-  background: rgba(13, 16, 32, 0.4);
-  color: var(--text);
+  font-weight: 400;
+  font-size: 0.64rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.market-table th.num,
+.market-table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.market-table th .sort {
+  display: inline-flex;
+  gap: 6px;
+  align-items: baseline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
   font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
   cursor: pointer;
-  transition: border-color 140ms ease, transform 140ms ease, background 140ms ease;
 }
 
-.market-card:hover {
-  border-color: rgba(155, 170, 209, 0.45);
-  background: rgba(20, 26, 48, 0.6);
-  transform: translateY(-1px);
+.market-table th .sort:hover {
+  color: var(--ink);
 }
 
-.market-card.selected {
-  border-color: var(--accent);
+.market-table th .sort:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.market-table th[aria-sort="ascending"] .sort,
+.market-table th[aria-sort="descending"] .sort {
+  color: var(--accent-bright);
+}
+
+.sort-arrow {
+  font-size: 0.7em;
+}
+
+.market-table td {
+  padding: 10px;
+  border-bottom: 1px solid rgba(155, 170, 209, 0.08);
+  vertical-align: middle;
+}
+
+.market-table tbody tr {
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.market-table tbody tr:hover {
+  background: rgba(20, 26, 48, 0.55);
+}
+
+.market-table tbody tr.selected {
   background: rgba(101, 129, 184, 0.14);
 }
 
-.market-card-mark {
-  grid-row: span 4;
+.market-table td.symbol {
+  font-family: var(--font-display);
+  letter-spacing: 0.04em;
+}
+
+.market-table td.issuer,
+.market-table td.price {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.market-table td.price {
+  color: var(--accent-bright);
+}
+
+.market-coin {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.market-row-mark {
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  flex: none;
+  width: 30px;
+  height: 30px;
   border: 1px solid var(--hairline);
   overflow: hidden;
 }
 
-.market-card-mark img {
+.market-row-mark img {
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
 
-.market-card-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
+.market-row-name {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.market-row-name:hover {
+  color: var(--accent-bright);
+}
+
+.market-row-name:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.market-table .empty {
+  padding: 18px 10px;
+  color: var(--muted);
 }
 
 .market-card-id {
+  display: block;
   font-family: var(--font-mono);
   font-size: 0.68rem;
   color: var(--muted);
 }
 
-.market-card-stats {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 0.74rem;
-  color: var(--muted);
-}
-
-.market-price {
-  color: var(--accent-bright);
-  font-family: var(--font-mono);
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 .market-detail {
@@ -1949,8 +2137,11 @@ summary:focus-visible {
     grid-template-columns: 1fr;
   }
 
-  .market-grid {
-    grid-template-columns: 1fr;
+  .market-table th:nth-child(3),
+  .market-table td:nth-child(3),
+  .market-table th:nth-child(6),
+  .market-table td:nth-child(6) {
+    display: none;
   }
 }
 

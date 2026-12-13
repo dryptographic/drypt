@@ -36,7 +36,7 @@ mod tests {
         let mut ledger = Ledger::new(Blake3Hasher);
         let commitment = [1u8; 32];
         let block = ledger
-            .draft(vec![commitment], vec![[2u8; 32]], Vec::new())
+            .draft(vec![commitment], vec![[2u8; 32]], Vec::new(), Vec::new())
             .expect("draft");
         ledger.apply(&block).expect("apply");
 

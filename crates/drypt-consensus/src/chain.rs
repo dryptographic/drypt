@@ -239,7 +239,7 @@ mod tests {
 
     fn extend(ledger: &Ledger<Blake3Hasher>, note: u8) -> (Block, Ledger<Blake3Hasher>) {
         let block = ledger
-            .draft(vec![[note; 32]], Vec::new(), Vec::new())
+            .draft(vec![[note; 32]], Vec::new(), Vec::new(), Vec::new())
             .expect("draft");
         let mut next = ledger.clone();
         next.apply(&block).expect("apply");

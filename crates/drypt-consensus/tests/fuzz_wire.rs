@@ -48,10 +48,15 @@ fn sample_block() -> Block {
             notes_root: [2u8; 32],
             nullifier_root: [3u8; 32],
             issuance_root: [4u8; 32],
+            chain_id: [9u8; 32],
+            producer: [0u8; 32],
         },
         notes: vec![[4u8; 32], [5u8; 32]],
         nullifiers: vec![[6u8; 32]],
         mints: vec![vec![7u8; 5]],
+        renounces: vec![vec![6u8; 3]],
+        producer_key: Vec::new(),
+        seal: Vec::new(),
     }
 }
 

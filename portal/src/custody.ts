@@ -14,7 +14,23 @@
 
 export const VAULT_KEY = "drypt.vault.v1";
 
-export const SLOTS = ["notes", "issuers", "minted", "tracked", "contacts", "history", "watch"] as const;
+/**
+ * The record schema this build writes. Schema 1 predates wallet identities:
+ * it has no @handle, and there is no in-place upgrade, so the gate offers a
+ * hard reset for it instead of unlocking into a half-identified session.
+ */
+export const VAULT_SCHEMA = 2;
+
+export const SLOTS = [
+  "notes",
+  "issuers",
+  "minted",
+  "tracked",
+  "contacts",
+  "history",
+  "watch",
+  "identity",
+] as const;
 
 export type Slot = (typeof SLOTS)[number];
 
@@ -27,6 +43,9 @@ export const LEGACY_KEYS: Record<Slot, string> = {
   contacts: "drypt.addressbook.v1",
   history: "drypt.history.v1",
   watch: "drypt.watch.v1",
+  // Identity is new with the vault schema that requires it; the plaintext key
+  // exists only so a pre-custody build that wrote one still migrates.
+  identity: "drypt.identity.v1",
 };
 
 /** The decrypted document: one JSON string per custody slot. */
@@ -68,18 +87,26 @@ export function emptyCustody(): CustodyDocument {
   return { version: 1, slots: {} };
 }
 
-/** The stored vault record, if there is one. */
-export function readVaultRecord(
-  storage: CustodyStorage = localStorage,
-): { version: 1; token: string } | null {
+/** The stored vault record: its ciphertext and the schema that wrote it. */
+export type VaultRecord = { version: 1; schema: number; token: string };
+
+/**
+ * The stored vault record, if there is one. A record without a schema was
+ * written by a build that predates wallet identities and reads as schema 1.
+ */
+export function readVaultRecord(storage: CustodyStorage = localStorage): VaultRecord | null {
   const raw = storage.getItem(VAULT_KEY);
   if (raw === null) return null;
   try {
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null) return null;
-    const record = parsed as { version?: unknown; token?: unknown };
+    const record = parsed as { version?: unknown; schema?: unknown; token?: unknown };
     if (record.version !== 1 || typeof record.token !== "string") return null;
-    return { version: 1, token: record.token };
+    const schema =
+      typeof record.schema === "number" && Number.isInteger(record.schema) && record.schema >= 1
+        ? record.schema
+        : 1;
+    return { version: 1, schema, token: record.token };
   } catch {
     return null;
   }
@@ -257,7 +284,7 @@ async function flush(active: Installed): Promise<void> {
   const plaintext = JSON.stringify(active.document);
   try {
     const token = await active.cipher.seal(plaintext);
-    active.storage.setItem(VAULT_KEY, JSON.stringify({ version: 1, token }));
+    active.storage.setItem(VAULT_KEY, JSON.stringify({ version: 1, schema: VAULT_SCHEMA, token }));
     for (const slot of active.pending.splice(0)) {
       active.storage.removeItem(LEGACY_KEYS[slot]);
     }

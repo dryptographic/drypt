@@ -26,7 +26,7 @@ import {
   problem,
   screenHead,
 } from "../ui.ts";
-import { issuerCommitment, signMark, signMint, type WasmWallet } from "../wasm.ts";
+import { issuerCommitment, signMark, signMint, signRenounce, type WasmWallet } from "../wasm.ts";
 import {
   assetLink,
   downloadMintMark,
@@ -63,6 +63,17 @@ function readIssuers(): IssuerStore {
 
 function saveIssuer(issuer: string, seed: string): void {
   const raw = JSON.stringify({ ...readIssuers(), [issuer]: seed });
+  if (!setCustodyValue("issuers", raw)) localStorage.setItem(ISSUER_KEY, raw);
+}
+
+/**
+ * Destroys an issuer seed. Called once the mint is renounced: the authority is
+ * burned, so keeping the key would only be a liability.
+ */
+function forgetIssuer(issuer: string): void {
+  const issuers = readIssuers();
+  delete issuers[issuer];
+  const raw = JSON.stringify(issuers);
   if (!setCustodyValue("issuers", raw)) localStorage.setItem(ISSUER_KEY, raw);
 }
 
@@ -129,7 +140,7 @@ export function mountAssets(root: HTMLElement): () => void {
     stepCleanup?.();
     stepCleanup = null;
     wizardSlot.replaceChildren(steps(), stepContent());
-    renderControlled();
+    renderPending();
   }
 
   function stepContent(): HTMLElement {
@@ -349,10 +360,10 @@ export function mountAssets(root: HTMLElement): () => void {
     next.addEventListener("click", () => {
       if (!walletSession()) return say("Unlock your wallet so the coin has somewhere to go.", "error");
       if (!/^[1-9][0-9]*$/.test(supply.value.trim())) {
-        return say("The initial supply is a positive whole number.", "error");
+        return say("Your opening holding is a positive whole number.", "error");
       }
       if (BigInt(supply.value.trim()) > 18_446_744_073_709_551_615n) {
-        return say("The initial supply must fit in 64 bits.", "error");
+        return say("Your opening holding must fit in 64 bits.", "error");
       }
       draft = { ...draft, gated: gated.checked, supply: supply.value.trim() };
       step = 3;
@@ -363,7 +374,7 @@ export function mountAssets(root: HTMLElement): () => void {
     return el(
       "section",
       { class: "card form" },
-      el("h2", {}, "Who can mint it?"),
+      el("h2", {}, "Mint authority"),
       el(
         "div",
         { class: "choice" },
@@ -374,11 +385,11 @@ export function mountAssets(root: HTMLElement): () => void {
           el(
             "span",
             {},
-            el("strong", {}, "Only me"),
+            el("strong", {}, "This wallet, then burned"),
             el(
               "span",
               { class: "card-note" },
-              "Recommended. A signing key lives in this browser, so nobody else can create more.",
+              "You get the opening holding. At genesis the mint is renounced, so nobody - including you - can create more.",
             ),
           ),
         ),
@@ -393,7 +404,7 @@ export function mountAssets(root: HTMLElement): () => void {
             el(
               "span",
               { class: "card-note" },
-              "The name and ticker are registered, but no official mint or mark is possible.",
+              "The name and ticker are registered, but no official mint or mark is possible, and the devnet faucet stays its only source.",
             ),
           ),
         ),
@@ -401,7 +412,7 @@ export function mountAssets(root: HTMLElement): () => void {
       el(
         "div",
         { class: "form-row" },
-        el("label", { class: "field" }, el("span", {}, "Initial supply"), supply),
+        el("label", { class: "field" }, el("span", {}, "Your opening holding"), supply),
       ),
       sessionRow,
       el("div", { class: "actions" }, back, next),
@@ -414,8 +425,8 @@ export function mountAssets(root: HTMLElement): () => void {
       ["name", draft.name],
       ["ticker", draft.symbol],
       ["decimals", String(draft.decimals)],
-      ["initial supply", draft.supply],
-      ["who can mint", draft.gated ? "only this wallet's issuer key" : "nobody (display only)"],
+      ["your opening holding", draft.supply],
+      ["mint authority", draft.gated ? "burned at genesis" : "none (display only)"],
       ["mint mark", draft.logo ? "sealed at mint" : "none"],
     ]) {
       stats.append(el("div", { class: "pair" }, el("dt", {}, label), el("dd", {}, value)));
@@ -434,7 +445,7 @@ export function mountAssets(root: HTMLElement): () => void {
       el(
         "p",
         { class: "card-note" },
-        "The id is derived from these fields, so it cannot be renamed later. Minting registers the coin and creates your first notes.",
+        "The id is derived from these fields, so it cannot be renamed later. Minting registers the coin, creates your opening notes, and burns the mint authority.",
       ),
       draft.logo ? el("img", { class: "mark-large", src: draft.logo.dataUrl, alt: "Your mint mark" }) : "",
       stats,
@@ -555,6 +566,8 @@ export function mountAssets(root: HTMLElement): () => void {
       if (created.issuer && seed) {
         const note = await mintIssued(session.wallet, created, seed, draft.supply);
         trackMinted(note);
+        say(`Fixing ${draft.symbol}'s supply…`);
+        await renounce(created, seed);
       } else {
         const minted = await asset({
           action: "mint",
@@ -639,6 +652,29 @@ export function mountAssets(root: HTMLElement): () => void {
     return note;
   }
 
+  /**
+   * Ends the mint for good: signs the renunciation, carries it in a block,
+   * and destroys the issuer seed. Once this returns, no key - here or anywhere
+   * - can raise the supply.
+   */
+  async function renounce(entry: AssetView, seed: string): Promise<void> {
+    if (!entry.issuer) throw new Error("This coin has no issuer key.");
+    const signed = await signRenounce({
+      seed,
+      descriptor: {
+        name: entry.name,
+        symbol: entry.symbol,
+        decimals: entry.decimals,
+        issuer: entry.issuer,
+      },
+    });
+    if (!signed) throw new Error("The signing helper is unavailable. Build the wasm bundle with `pnpm wasm`.");
+    if (signed.asset !== entry.id) throw new Error("The signed record does not name this coin.");
+    const state = await asset({ action: "renounce", asset: entry.id, renounce: signed.renounce });
+    if (state.error) throw new Error(state.error);
+    forgetIssuer(entry.issuer);
+  }
+
   /** Keeps a minted note in wallet custody so the Wallet screen can spend it. */
   function trackMinted(note: MintedNote): void {
     try {
@@ -653,36 +689,30 @@ export function mountAssets(root: HTMLElement): () => void {
     }
   }
 
-  /** Coins whose issuer key this browser holds, with a quick top-up mint. */
-  function renderControlled(): void {
+  /**
+   * Coins whose mint stayed open: their seed is still here and the node has
+   * not seen a renunciation. Finishing is the only action - never a mint.
+   */
+  function renderPending(): void {
     const issuers = readIssuers();
-    const owned = registry.filter((entry) => entry.issuer && issuers[entry.issuer]);
-    if (owned.length === 0) {
+    const open = registry.filter((entry) => entry.issuer && issuers[entry.issuer] && !entry.renounced);
+    if (open.length === 0) {
       controlledSlot.replaceChildren();
       return;
     }
-    const rows = owned.map((entry) => {
-      const amount = el("input", {
-        name: `mint-${entry.symbol}`,
-        value: "100",
-        inputmode: "numeric",
-        "aria-label": `Amount of ${entry.symbol} to mint`,
-      });
-      const mint = el("button", { class: "button ghost", type: "button" }, `Mint ${entry.symbol}`);
-      mint.addEventListener("click", () => {
-        const session = walletSession();
-        if (session?.mode !== "full") return say("Unlock a full wallet first.", "error");
-        if (!/^[1-9][0-9]*$/.test(amount.value.trim())) return say("Enter a positive whole amount.", "error");
-        mint.disabled = true;
-        mintIssued(session.wallet, entry, issuers[entry.issuer!], amount.value.trim())
-          .then((note) => {
-            trackMinted(note);
-            say(`Minted ${note.amount} ${entry.symbol}. The note is in your wallet.`, "ok");
+    const rows = open.map((entry) => {
+      const fix = el("button", { class: "button ghost", type: "button" }, `Fix ${entry.symbol}'s supply`);
+      fix.addEventListener("click", () => {
+        fix.disabled = true;
+        say(`Renouncing ${entry.symbol}'s mint…`);
+        renounce(entry, issuers[entry.issuer!])
+          .then(() => {
+            say(`${entry.symbol}'s supply is fixed and its key is gone.`, "ok");
             void loadRegistry();
           })
           .catch((error: unknown) => say(message(error), "error"))
           .finally(() => {
-            mint.disabled = false;
+            fix.disabled = false;
           });
       });
       return el(
@@ -692,16 +722,19 @@ export function mountAssets(root: HTMLElement): () => void {
         el("span", { class: "asset-name" }, entry.name),
         el("span", { class: "grow" }),
         el("span", { class: "asset-minted" }, `minted ${entry.minted}`),
-        amount,
-        mint,
+        fix,
       );
     });
     controlledSlot.replaceChildren(
       el(
         "section",
         { class: "card" },
-        el("h2", {}, "Coins you can mint"),
-        el("p", { class: "card-note" }, "The issuer keys this browser holds. Mint more whenever you want."),
+        el("h2", {}, "Unfinished mints"),
+        el(
+          "p",
+          { class: "card-note" },
+          "These coins were registered here but their supply was never fixed. Finishing burns the mint authority for good.",
+        ),
         el("ul", { class: "asset-list" }, ...rows),
       ),
     );
@@ -710,7 +743,7 @@ export function mountAssets(root: HTMLElement): () => void {
   async function loadRegistry(): Promise<void> {
     try {
       registry = (await asset({ action: "status" })).assets;
-      renderControlled();
+      renderPending();
     } catch (error) {
       registry = [];
       controlledSlot.replaceChildren(

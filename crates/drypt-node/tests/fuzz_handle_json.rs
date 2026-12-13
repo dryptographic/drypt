@@ -141,7 +141,7 @@ fn a_mutated_block_never_advances_the_chain() {
     let mut source = Node::new();
     let drafted = match decode_response(
         &source.handle_json(&format!(
-            r#"{{"method":"draft","params":{{"notes":["{}"],"nullifiers":[],"mints":[]}}}}"#,
+            r#"{{"method":"draft","params":{{"notes":["{}"],"nullifiers":[],"mints":[],"renounces":[]}}}}"#,
             hex([7u8; 32])
         )),
     )

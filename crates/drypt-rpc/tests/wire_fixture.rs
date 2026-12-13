@@ -42,6 +42,7 @@ fn render() -> String {
             notes: vec!["11".repeat(32)],
             nullifiers: vec!["22".repeat(32)],
             mints: vec!["33".repeat(4)],
+            renounces: vec!["44".repeat(5)],
         })
         .expect("request"),
         "submit": serde_json::to_value(Request::Submit { block: "0102".into() }).expect("request"),
@@ -54,6 +55,7 @@ fn render() -> String {
         notes_root: "aa".repeat(32),
         nullifier_root: "bb".repeat(32),
         tip: "cc".repeat(32),
+        chain_id: "dd".repeat(32),
     };
     let responses = json!({
         "status": serde_json::to_value(Response::Status(status)).expect("response"),
@@ -98,6 +100,7 @@ fn render() -> String {
             decimals: 0,
             minted: "42".into(),
             issuer: None,
+            renounced: false,
         }]))
         .expect("response"),
         "asset_none": serde_json::to_value(Response::Asset(None)).expect("response"),
@@ -108,6 +111,7 @@ fn render() -> String {
             decimals: 6,
             minted: "1000".into(),
             issuer: Some("cd".repeat(32)),
+            renounced: true,
         })))
         .expect("response"),
         "drafted": serde_json::to_value(Response::Drafted {

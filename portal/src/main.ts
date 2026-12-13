@@ -15,6 +15,7 @@ import { dropletMark } from "./mark";
 import { mountHelp } from "./help";
 import { mountOnboarding, needsOnboarding } from "./onboarding";
 import { mountVaultGate } from "./vault-gate";
+import { mountIdentityGate } from "./identity-gate";
 import { createIdleLock, idleMsFor, lockNow, type IdleLock } from "./lock";
 import { mountPalette } from "./palette";
 import { loadSettings, subscribeSettings } from "./settings";
@@ -327,6 +328,8 @@ async function boot(): Promise<void> {
   }
   // Nothing renders before the vault unlocks: every screen reads custody.
   await mountVaultGate();
+  // Every account is a wallet with a name: no shell renders without one.
+  await mountIdentityGate();
   mountNodeStatus(nodeHost);
   booted = true;
   render();

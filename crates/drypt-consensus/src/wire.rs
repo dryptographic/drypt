@@ -5,7 +5,7 @@
 //! oversized frames, short payloads and trailing bytes.
 
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::time::Duration;
 
 use drypt_ledger::{Block, CodecError};
@@ -19,8 +19,14 @@ pub const MAX_FRAME: usize = 4 * 1024 * 1024;
 const HEAD_TAG: u8 = 0;
 const GET_TAG: u8 = 2;
 const BLOCK_TAG: u8 = 1;
+const HELLO_TAG: u8 = 3;
+const GET_BLOCKS_TAG: u8 = 4;
+const BLOCKS_TAG: u8 = 5;
+const PEERS_TAG: u8 = 6;
 const HEAD_PAYLOAD: usize = 8 + 32;
 const ID_PAYLOAD: usize = 32;
+const HELLO_PAYLOAD: usize = 32 + HEAD_PAYLOAD;
+const FROM_PAYLOAD: usize = 8;
 
 /// Why a frame is not a valid message.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
@@ -35,6 +41,16 @@ pub enum WireError {
     IdLength(usize),
     #[error("block encoding: {0}")]
     Block(#[from] CodecError),
+    #[error("hello payload is {0} bytes, expected {HELLO_PAYLOAD}")]
+    HelloLength(usize),
+    #[error("get-blocks payload is {0} bytes, expected {FROM_PAYLOAD}")]
+    FromLength(usize),
+    #[error("a length prefix claims more entries than the payload can hold")]
+    TooManyEntries,
+    #[error("address kind {0} is not 4 or 6")]
+    AddressKind(u8),
+    #[error("address payload is truncated")]
+    AddressTruncated,
     #[error("frame of {0} bytes exceeds the {MAX_FRAME} byte limit")]
     TooLarge(usize),
 }
@@ -62,7 +78,89 @@ pub fn encode(message: &Message) -> Vec<u8> {
             out.extend_from_slice(&encoded);
             out
         }
+        Message::Hello { chain_id, head } => {
+            let mut out = Vec::with_capacity(1 + HELLO_PAYLOAD);
+            out.push(HELLO_TAG);
+            out.extend_from_slice(chain_id);
+            out.extend_from_slice(&head.height.to_le_bytes());
+            out.extend_from_slice(&head.id);
+            out
+        }
+        Message::GetBlocks { from } => {
+            let mut out = Vec::with_capacity(1 + FROM_PAYLOAD);
+            out.push(GET_BLOCKS_TAG);
+            out.extend_from_slice(&from.to_le_bytes());
+            out
+        }
+        Message::Blocks(blocks) => {
+            let mut out = Vec::new();
+            out.push(BLOCKS_TAG);
+            out.extend_from_slice(&(blocks.len() as u32).to_le_bytes());
+            for block in blocks {
+                let encoded = block.encode();
+                out.extend_from_slice(&(encoded.len() as u32).to_le_bytes());
+                out.extend_from_slice(&encoded);
+            }
+            out
+        }
+        Message::Peers(addresses) => {
+            let mut out = Vec::new();
+            out.push(PEERS_TAG);
+            out.extend_from_slice(&(addresses.len() as u32).to_le_bytes());
+            for address in addresses {
+                out.extend_from_slice(&encode_address(address));
+            }
+            out
+        }
     }
+}
+
+/// One address: a kind byte, the IP bytes, then the port (little endian).
+fn encode_address(address: &SocketAddr) -> Vec<u8> {
+    let mut out = Vec::with_capacity(1 + 16 + 2);
+    match address.ip() {
+        IpAddr::V4(ip) => {
+            out.push(4);
+            out.extend_from_slice(&ip.octets());
+        }
+        IpAddr::V6(ip) => {
+            out.push(6);
+            out.extend_from_slice(&ip.octets());
+        }
+    }
+    out.extend_from_slice(&address.port().to_le_bytes());
+    out
+}
+
+/// Reads one address, advancing `rest`.
+fn decode_address(rest: &mut &[u8]) -> Result<SocketAddr, WireError> {
+    let (kind, tail) = rest.split_first().ok_or(WireError::AddressTruncated)?;
+    let (ip, tail): (IpAddr, &[u8]) = match kind {
+        4 => {
+            let octets: [u8; 4] = tail
+                .get(..4)
+                .ok_or(WireError::AddressTruncated)?
+                .try_into()
+                .expect("four bytes");
+            (IpAddr::V4(Ipv4Addr::from(octets)), &tail[4..])
+        }
+        6 => {
+            let octets: [u8; 16] = tail
+                .get(..16)
+                .ok_or(WireError::AddressTruncated)?
+                .try_into()
+                .expect("sixteen bytes");
+            (IpAddr::V6(Ipv6Addr::from(octets)), &tail[16..])
+        }
+        other => return Err(WireError::AddressKind(*other)),
+    };
+    let port: [u8; 2] = tail
+        .get(..2)
+        .ok_or(WireError::AddressTruncated)?
+        .try_into()
+        .expect("two bytes");
+    *rest = &tail[2..];
+    Ok(SocketAddr::new(ip, u16::from_le_bytes(port)))
 }
 
 /// Decodes a message payload (without the length prefix).
@@ -91,8 +189,67 @@ pub fn decode(payload: &[u8]) -> Result<Message, WireError> {
             Ok(Message::Get(id))
         }
         BLOCK_TAG => Ok(Message::Block(Block::decode(rest)?)),
+        HELLO_TAG => {
+            if rest.len() != HELLO_PAYLOAD {
+                return Err(WireError::HelloLength(rest.len()));
+            }
+            let mut chain_id = [0u8; 32];
+            chain_id.copy_from_slice(&rest[..32]);
+            let mut height = [0u8; 8];
+            height.copy_from_slice(&rest[32..40]);
+            let mut id = [0u8; 32];
+            id.copy_from_slice(&rest[40..]);
+            Ok(Message::Hello {
+                chain_id,
+                head: Head {
+                    height: u64::from_le_bytes(height),
+                    id,
+                },
+            })
+        }
+        GET_BLOCKS_TAG => {
+            if rest.len() != FROM_PAYLOAD {
+                return Err(WireError::FromLength(rest.len()));
+            }
+            let from = u64::from_le_bytes(rest.try_into().expect("eight bytes"));
+            Ok(Message::GetBlocks { from })
+        }
+        BLOCKS_TAG => {
+            let mut rest = rest;
+            let count = take_u32(&mut rest)? as usize;
+            // Every block costs at least its four-byte length prefix.
+            if count > rest.len() / 4 {
+                return Err(WireError::TooManyEntries);
+            }
+            let mut blocks = Vec::with_capacity(count.min(1024));
+            for _ in 0..count {
+                let len = take_u32(&mut rest)? as usize;
+                let raw = rest.get(..len).ok_or(WireError::TooManyEntries)?;
+                rest = &rest[len..];
+                blocks.push(Block::decode(raw)?);
+            }
+            Ok(Message::Blocks(blocks))
+        }
+        PEERS_TAG => {
+            let mut rest = rest;
+            let count = take_u32(&mut rest)? as usize;
+            // The allocation is capped; a count that outruns the payload fails
+            // on the first address it cannot read.
+            let mut addresses = Vec::with_capacity(count.min(1024));
+            for _ in 0..count {
+                addresses.push(decode_address(&mut rest)?);
+            }
+            Ok(Message::Peers(addresses))
+        }
         other => Err(WireError::UnknownTag(other)),
     }
+}
+
+/// Reads one little-endian `u32`, advancing `rest`.
+fn take_u32(rest: &mut &[u8]) -> Result<u32, WireError> {
+    let (head, tail) = rest.split_at_checked(4).ok_or(WireError::TooManyEntries)?;
+    *rest = tail;
+    Ok(u32::from_le_bytes(head.try_into().expect("four bytes")))
 }
 
 /// Encodes a message with its length prefix.
@@ -190,7 +347,7 @@ mod tests {
     fn sample_block() -> Block {
         let ledger = Ledger::new(Blake3Hasher);
         ledger
-            .draft(vec![[7u8; 32]], vec![[9u8; 32]], Vec::new())
+            .draft(vec![[7u8; 32]], vec![[9u8; 32]], Vec::new(), Vec::new())
             .expect("draft")
     }
 
@@ -213,6 +370,52 @@ mod tests {
     fn block_round_trips() {
         let message = Message::Block(sample_block());
         assert_eq!(decode(&encode(&message)), Ok(message));
+    }
+
+    #[test]
+    fn sync_messages_round_trip() {
+        let messages = [
+            Message::Hello {
+                chain_id: [4u8; 32],
+                head: Head {
+                    height: 9,
+                    id: [5u8; 32],
+                },
+            },
+            Message::GetBlocks { from: 12 },
+            Message::Blocks(vec![sample_block(), sample_block()]),
+            Message::Peers(vec![
+                "127.0.0.1:8787".parse().expect("v4"),
+                "[::1]:9000".parse().expect("v6"),
+            ]),
+        ];
+        for message in messages {
+            assert_eq!(decode(&encode(&message)), Ok(message.clone()), "{message:?}");
+        }
+    }
+
+    #[test]
+    fn a_batch_that_claims_more_than_it_holds_is_rejected() {
+        // A count with no entries behind it must not allocate for the claim.
+        let mut blocks = vec![BLOCKS_TAG];
+        blocks.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(decode(&blocks), Err(WireError::TooManyEntries));
+
+        let mut peers = vec![PEERS_TAG];
+        peers.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(decode(&peers), Err(WireError::AddressTruncated));
+
+        assert_eq!(decode(&[PEERS_TAG, 1, 0, 0, 0, 9]), Err(WireError::AddressKind(9)));
+        assert_eq!(
+            decode(&[PEERS_TAG, 1, 0, 0, 0, 9, 0, 0, 0]),
+            Err(WireError::AddressKind(9))
+        );
+        assert_eq!(
+            decode(&[PEERS_TAG, 1, 0, 0, 0, 4, 1, 2, 3]),
+            Err(WireError::AddressTruncated)
+        );
+        assert_eq!(decode(&[HELLO_TAG, 1]), Err(WireError::HelloLength(1)));
+        assert_eq!(decode(&[GET_BLOCKS_TAG, 1]), Err(WireError::FromLength(1)));
     }
 
     #[test]

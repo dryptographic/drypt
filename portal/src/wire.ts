@@ -11,7 +11,7 @@
  * the two suites fails.
  */
 
-import { count, errorCode, exact, malformed, nullable, object, text, wad } from "./json.ts";
+import { count, errorCode, exact, flag, malformed, nullable, object, text, wad } from "./json.ts";
 
 export type Status = {
   protocol: string;
@@ -21,6 +21,8 @@ export type Status = {
   notes_root: string;
   nullifier_root: string;
   tip: string;
+  /** Which network answered; blocks never cross it. */
+  chain_id: string;
 };
 
 export type NoteView = { commitment: string; index: number };
@@ -59,6 +61,8 @@ export type AssetView = {
   decimals: number;
   minted: string;
   issuer: string | null;
+  /** The issuer ended the mint: `minted` can never grow again. */
+  renounced: boolean;
 };
 
 export type RpcError = { code: number; message: string };
@@ -72,7 +76,10 @@ export type Request =
   | { method: "nullifier"; params: { nullifier: string } }
   | { method: "assets" }
   | { method: "asset"; params: { id: string } }
-  | { method: "draft"; params: { notes: string[]; nullifiers: string[]; mints: string[] } }
+  | {
+      method: "draft";
+      params: { notes: string[]; nullifiers: string[]; mints: string[]; renounces: string[] };
+    }
   | { method: "submit"; params: { block: string } };
 
 /** A node response, tagged by its single variant name. */
@@ -116,8 +123,13 @@ export function assetRequest(id: string): Request {
   return { method: "asset", params: { id } };
 }
 
-export function draftRequest(notes: string[], nullifiers: string[], mints: string[]): Request {
-  return { method: "draft", params: { notes, nullifiers, mints } };
+export function draftRequest(
+  notes: string[],
+  nullifiers: string[],
+  mints: string[],
+  renounces: string[] = [],
+): Request {
+  return { method: "draft", params: { notes, nullifiers, mints, renounces } };
 }
 
 export function submitRequest(block: string): Request {
@@ -136,6 +148,7 @@ const STATUS_FIELDS = [
   "notes_root",
   "nullifier_root",
   "tip",
+  "chain_id",
 ] as const;
 
 export function decodeStatus(value: unknown): Status {
@@ -149,6 +162,7 @@ export function decodeStatus(value: unknown): Status {
     notes_root: text(status.notes_root, "status.notes_root"),
     nullifier_root: text(status.nullifier_root, "status.nullifier_root"),
     tip: text(status.tip, "status.tip"),
+    chain_id: text(status.chain_id, "status.chain_id"),
   };
 }
 
@@ -224,7 +238,7 @@ export function decodeNullifierView(value: unknown): NullifierView {
   };
 }
 
-const ASSET_FIELDS = ["id", "name", "symbol", "decimals", "minted", "issuer"] as const;
+const ASSET_FIELDS = ["id", "name", "symbol", "decimals", "minted", "issuer", "renounced"] as const;
 
 export function decodeAssetView(value: unknown): AssetView {
   const asset = object(value, "asset");
@@ -236,6 +250,7 @@ export function decodeAssetView(value: unknown): AssetView {
     decimals: count(asset.decimals, "asset.decimals"),
     minted: wad(asset.minted, "asset.minted"),
     issuer: nullable(asset.issuer, (raw) => text(raw, "asset.issuer")),
+    renounced: flag(asset.renounced, "asset.renounced"),
   };
 }
 

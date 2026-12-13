@@ -23,6 +23,9 @@ use zeroize::Zeroizing;
 /// the domain is wallet-scoped rather than reused from a demo binary.
 pub const DOMAIN_SEED: &[u8] = b"drypt/wallet/seed/v0";
 
+/// Recovery-phrase generation and checking.
+pub mod words;
+
 /// Domain for the signing key behind a receive card.
 ///
 /// It is separate from the handle domain so a handle registration signature

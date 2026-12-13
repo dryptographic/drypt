@@ -39,6 +39,8 @@ pub const DOMAIN_ISSUER: &[u8] = b"drypt/asset/issuer/v0";
 pub const DOMAIN_MINT: &[u8] = b"drypt/asset/mint/v0";
 /// Domain for an issuer's signature over a sealed mint mark.
 pub const DOMAIN_MARK: &[u8] = b"drypt/asset/mark/v0";
+/// Domain for the bytes an issuer signs to renounce the mint for good.
+pub const DOMAIN_RENOUNCE: &[u8] = b"drypt/asset/renounce/v0";
 
 /// Longest accepted display name.
 pub const MAX_NAME: usize = 48;
@@ -72,6 +74,8 @@ pub enum AssetError {
     SupplyOverflow,
     /// The asset has an issuer, so only a signed record can mint it.
     IssuerGated(AssetId),
+    /// The issuer renounced the mint: the supply can never grow again.
+    Renounced(AssetId),
     /// The record does not name the asset its descriptor derives.
     MintAssetMismatch(AssetId),
     /// The record is not canonical.
@@ -91,10 +95,10 @@ impl fmt::Display for AssetError {
             Self::Unknown(id) => write!(f, "asset {} is not registered", hex32(id)),
             Self::NotIssuable(id) => write!(f, "asset {} has no issuer", hex32(id)),
             Self::WrongIssuer(id) => {
-                write!(f, "the mint's key is not the issuer of asset {}", hex32(id))
+                write!(f, "the record's key is not the issuer of asset {}", hex32(id))
             }
             Self::BadSignature(id) => {
-                write!(f, "the mint is not signed by the issuer of asset {}", hex32(id))
+                write!(f, "the record is not signed by the issuer of asset {}", hex32(id))
             }
             Self::ReplayedMint(commitment) => {
                 write!(f, "note {} was already minted", hex32(commitment))
@@ -106,6 +110,9 @@ impl fmt::Display for AssetError {
             Self::SupplyOverflow => f.write_str("minted amount would overflow"),
             Self::IssuerGated(id) => {
                 write!(f, "asset {} is issuer-gated: mint it with a signed record", hex32(id))
+            }
+            Self::Renounced(id) => {
+                write!(f, "asset {} is renounced: its supply is fixed", hex32(id))
             }
             Self::MintAssetMismatch(id) => {
                 write!(f, "the mint's descriptor is not asset {}", hex32(id))
@@ -253,6 +260,8 @@ pub struct Asset {
     pub id: AssetId,
     pub descriptor: Descriptor,
     pub minted: u128,
+    /// The issuer ended the mint: no later record can raise `minted`.
+    pub renounced: bool,
 }
 
 /// A mint authorisation: the issuer's signed word that `amount` of `asset`
@@ -349,6 +358,81 @@ impl Mint {
             asset,
             amount,
             commitment,
+            issuer_key,
+            signature,
+        })
+    }
+}
+
+/// A renunciation: the issuer's signed word that `asset` will never mint
+/// again.
+///
+/// Like [`Mint`] it carries the descriptor and the verifying key, so a node
+/// replaying the chain can check it without trusting anything outside the
+/// record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Renounce {
+    pub descriptor: Descriptor,
+    pub asset: AssetId,
+    pub issuer_key: Vec<u8>,
+    pub signature: Vec<u8>,
+}
+
+impl Renounce {
+    /// The exact bytes the issuer signs: the domain and the asset id.
+    pub fn message(asset: &AssetId) -> Vec<u8> {
+        let mut out = Vec::with_capacity(DOMAIN_RENOUNCE.len() + 32);
+        out.extend_from_slice(DOMAIN_RENOUNCE);
+        out.extend_from_slice(asset);
+        out
+    }
+
+    /// Signs the renunciation with the issuer's ML-DSA-65 seed.
+    pub fn authorize(seed: &[u8; 32], descriptor: Descriptor) -> Self {
+        let asset = descriptor.id();
+        let signature = dsa_sign(seed, &Self::message(&asset));
+        Self {
+            descriptor,
+            asset,
+            issuer_key: dsa_verifying_key(seed),
+            signature,
+        }
+    }
+
+    /// Whether the signature verifies for the claimed asset.
+    pub fn signed(&self) -> bool {
+        dsa_verify(&self.issuer_key, &Self::message(&self.asset), &self.signature)
+    }
+
+    /// Canonical encoding: descriptor, asset, then the two variable fields.
+    pub fn encode(&self) -> Vec<u8> {
+        let descriptor = self.descriptor.encode();
+        let mut out = Vec::with_capacity(
+            2 + descriptor.len() + 32 + 8 + self.issuer_key.len() + self.signature.len(),
+        );
+        out.extend_from_slice(&(descriptor.len() as u16).to_le_bytes());
+        out.extend_from_slice(&descriptor);
+        out.extend_from_slice(&self.asset);
+        out.extend_from_slice(&(self.issuer_key.len() as u32).to_le_bytes());
+        out.extend_from_slice(&self.issuer_key);
+        out.extend_from_slice(&(self.signature.len() as u32).to_le_bytes());
+        out.extend_from_slice(&self.signature);
+        out
+    }
+
+    /// Decodes the canonical encoding, rejecting anything non-canonical.
+    pub fn decode(raw: &[u8]) -> Result<Self, AssetError> {
+        let mut cursor = Cursor::new(raw);
+        let descriptor = Descriptor::decode(cursor.take_u16()?)?;
+        let asset = cursor.node()?;
+        let issuer_key = cursor.bytes()?;
+        let signature = cursor.bytes()?;
+        if !cursor.is_empty() {
+            return Err(AssetError::Malformed("trailing bytes"));
+        }
+        Ok(Self {
+            descriptor,
+            asset,
             issuer_key,
             signature,
         })
@@ -458,6 +542,7 @@ impl Registry {
             id: NATIVE_ASSET,
             descriptor,
             minted: 0,
+            renounced: false,
         };
         let mut assets = BTreeMap::new();
         assets.insert(NATIVE_ASSET, native);
@@ -479,6 +564,7 @@ impl Registry {
                 id,
                 descriptor,
                 minted: 0,
+                renounced: false,
             },
         );
         Ok(id)
@@ -543,6 +629,11 @@ impl Registry {
         if self.minted.contains(&mint.commitment) {
             return Err(AssetError::ReplayedMint(mint.commitment));
         }
+        // A renounced issuer signed the end of the mint: later records cannot
+        // raise the supply, however well signed they are.
+        if self.assets.get(&mint.asset).is_some_and(|asset| asset.renounced) {
+            return Err(AssetError::Renounced(mint.asset));
+        }
         // Check the new total before registering anything, so a failure leaves
         // the registry exactly as it was.
         let current = self.assets.get(&mint.asset).map_or(0, |asset| asset.minted);
@@ -557,6 +648,39 @@ impl Registry {
         self.minted.insert(mint.commitment);
         asset.minted = next;
         Ok(next)
+    }
+
+    /// Verifies one renunciation and fixes the asset's supply for good.
+    ///
+    /// The rule mirrors the mint: the record's verifying key must hash to the
+    /// descriptor's issuer and the issuer must have signed exactly the asset
+    /// id. Replaying the same record is a no-op, so a chain can be re-applied.
+    pub fn apply_renounce(&mut self, renounce: &Renounce) -> Result<(), AssetError> {
+        if renounce.descriptor.id() != renounce.asset {
+            return Err(AssetError::MintAssetMismatch(renounce.asset));
+        }
+        let issuer = renounce
+            .descriptor
+            .issuer
+            .ok_or(AssetError::NotIssuable(renounce.asset))?;
+        if issuer_key(&renounce.issuer_key) != issuer {
+            return Err(AssetError::WrongIssuer(renounce.asset));
+        }
+        if !renounce.signed() {
+            return Err(AssetError::BadSignature(renounce.asset));
+        }
+        let asset = self
+            .assets
+            .get(&renounce.asset)
+            .ok_or(AssetError::Unknown(renounce.asset))?;
+        if asset.descriptor != renounce.descriptor {
+            return Err(AssetError::MintAssetMismatch(renounce.asset));
+        }
+        self.assets
+            .get_mut(&renounce.asset)
+            .expect("checked above")
+            .renounced = true;
+        Ok(())
     }
 
     pub fn get(&self, id: &AssetId) -> Option<&Asset> {
@@ -778,6 +902,77 @@ mod tests {
             Err(AssetError::ReplayedMint([1u8; 32]))
         );
         assert_eq!(registry.get(&id).expect("asset").minted, 10);
+    }
+
+    #[test]
+    fn a_renunciation_is_signed_by_the_issuer_and_fixes_the_supply() {
+        let mut registry = Registry::new();
+        let id = registry.register(issued()).expect("register");
+        let first = Mint::authorize(&ISSUER_SEED, issued(), 10, [1u8; 32]);
+        assert_eq!(registry.apply_mint(&first), Ok(10));
+
+        let renounce = Renounce::authorize(&ISSUER_SEED, issued());
+        assert_eq!(registry.apply_renounce(&renounce), Ok(()));
+        assert!(registry.get(&id).expect("asset").renounced);
+
+        // Any later mint is refused, even a perfectly signed one.
+        let later = Mint::authorize(&ISSUER_SEED, issued(), 1, [2u8; 32]);
+        assert_eq!(registry.apply_mint(&later), Err(AssetError::Renounced(id)));
+        assert_eq!(registry.get(&id).expect("asset").minted, 10);
+
+        // Replaying the renunciation is a no-op, so a chain re-applies cleanly.
+        assert_eq!(registry.apply_renounce(&renounce), Ok(()));
+    }
+
+    #[test]
+    fn a_foreign_key_cannot_renounce() {
+        let mut registry = Registry::new();
+        let id = registry.register(issued()).expect("register");
+        let thief = [9u8; DSA_SEED_LEN];
+        let forged = Renounce::authorize(&thief, issued());
+        assert_eq!(registry.apply_renounce(&forged), Err(AssetError::WrongIssuer(id)));
+        assert!(!registry.get(&id).expect("asset").renounced);
+        // The supply is still mintable by the real issuer.
+        let mint = Mint::authorize(&ISSUER_SEED, issued(), 1, [1u8; 32]);
+        assert_eq!(registry.apply_mint(&mint), Ok(1));
+    }
+
+    #[test]
+    fn a_tampered_renunciation_is_rejected() {
+        let mut registry = Registry::new();
+        let id = registry.register(issued()).expect("register");
+        let good = Renounce::authorize(&ISSUER_SEED, issued());
+        for tampered in [
+            Renounce {
+                asset: [3u8; 32],
+                ..good.clone()
+            },
+            Renounce {
+                signature: vec![0u8; good.signature.len()],
+                ..good.clone()
+            },
+            Renounce {
+                descriptor: Descriptor::issued("Other", "SOLR", 6, issued().issuer.expect("issuer"))
+                    .expect("descriptor"),
+                ..good.clone()
+            },
+        ] {
+            assert!(registry.apply_renounce(&tampered).is_err(), "{tampered:?}");
+        }
+        assert!(!registry.get(&id).expect("asset").renounced);
+    }
+
+    #[test]
+    fn renounce_records_round_trip_and_reject_non_canonical_input() {
+        let record = Renounce::authorize(&ISSUER_SEED, issued());
+        let raw = record.encode();
+        assert_eq!(Renounce::decode(&raw).expect("decode"), record);
+        for cut in 0..raw.len() {
+            assert!(Renounce::decode(&raw[..cut]).is_err(), "prefix {cut}");
+        }
+        let mut longer = raw;
+        longer.push(0);
+        assert!(Renounce::decode(&longer).is_err());
     }
 
     #[test]

@@ -201,6 +201,21 @@ pub fn verify<H: NodeHasher>(hasher: &H, root: Node, payload: &[u8], proof: &Mmr
     hasher.peak_bag(proof.size, &acc) == root
 }
 
+/// The chain id of the network called `name`.
+///
+/// Every node derives it from the same name and hasher, so a network needs no
+/// registry to agree on its identity - and two networks never share one.
+pub fn network_id<H: NodeHasher>(hasher: &H, name: &str) -> Node {
+    hasher.inner(
+        &hasher.leaf(b"drypt/ledger/chain-id/v0"),
+        &hasher.leaf(name.as_bytes()),
+    )
+}
+
+/// Encoded header length: height, prev hash, three roots, chain id and the
+/// producer commitment.
+pub const HEADER_LEN: usize = 8 + 32 * 6;
+
 /// Block header: the ledger's entire public state commitment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
@@ -211,22 +226,42 @@ pub struct Header {
     /// Commitment to this block's issuance records, so a relay cannot strip or
     /// rewrite them without changing the block id.
     pub issuance_root: Node,
+    /// Which network this block belongs to. Every header carries it, so two
+    /// chains that start from the same empty genesis still reject each
+    /// other's blocks instead of merging.
+    pub chain_id: Node,
+    /// Commitment to the producer's verifying key, or the hasher's empty
+    /// node on a network that does not restrict production. The node checks it against its
+    /// producer set; the ledger only commits to it.
+    pub producer: Node,
 }
 
 impl Header {
     fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(8 + 32 * 4);
+        let mut out = Vec::with_capacity(HEADER_LEN);
         out.extend_from_slice(&self.height.to_le_bytes());
         out.extend_from_slice(&self.prev);
         out.extend_from_slice(&self.notes_root);
         out.extend_from_slice(&self.nullifier_root);
         out.extend_from_slice(&self.issuance_root);
+        out.extend_from_slice(&self.chain_id);
+        out.extend_from_slice(&self.producer);
         out
     }
 
     /// Block identifier.
     pub fn id<H: NodeHasher>(&self, hasher: &H) -> Node {
         hasher.leaf(&self.encode())
+    }
+
+    /// The exact bytes a producer signs: the chain id and the block id, so a
+    /// seal can never be replayed on another network or another block.
+    pub fn seal_message<H: NodeHasher>(&self, hasher: &H) -> Vec<u8> {
+        let mut out = Vec::with_capacity(b"drypt/ledger/producer/v0".len() + 64);
+        out.extend_from_slice(b"drypt/ledger/producer/v0");
+        out.extend_from_slice(&self.chain_id);
+        out.extend_from_slice(&self.id(hasher));
+        out
     }
 }
 
@@ -241,7 +276,16 @@ pub struct Block {
     pub header: Header,
     pub notes: Vec<Node>,
     pub nullifiers: Vec<Node>,
+    /// Encoded mint authorisations, opaque to the ledger.
     pub mints: Vec<Vec<u8>>,
+    /// Encoded issuer renunciations, opaque to the ledger.
+    pub renounces: Vec<Vec<u8>>,
+    /// The producer's ML-DSA-65 verifying key, empty when unrestricted. The
+    /// header commits only to its hash, so the key can be checked against it.
+    pub producer_key: Vec<u8>,
+    /// The producer's signature over [`Header::seal_message`], empty when
+    /// unrestricted.
+    pub seal: Vec<u8>,
 }
 
 /// Why a byte slice is not a canonical block.
@@ -326,6 +370,11 @@ impl<'a> Cursor<'a> {
         Ok(out)
     }
 
+    fn blob(&mut self) -> Result<Vec<u8>, CodecError> {
+        let len = self.u32()? as usize;
+        Ok(self.take(len)?.to_vec())
+    }
+
     fn is_empty(&self) -> bool {
         self.offset == self.raw.len()
     }
@@ -343,12 +392,19 @@ impl Block {
             .try_into()
             .expect("nullifier count fits u32");
         let mints: u32 = self.mints.len().try_into().expect("mint count fits u32");
+        let renounces: u32 = self
+            .renounces
+            .len()
+            .try_into()
+            .expect("renounce count fits u32");
         let mut out = Vec::with_capacity(
             8 + 32 * 4
                 + 8
                 + 32 * (self.notes.len() + self.nullifiers.len())
                 + 4
-                + self.mints.iter().map(|m| 4 + m.len()).sum::<usize>(),
+                + self.mints.iter().map(|m| 4 + m.len()).sum::<usize>()
+                + 4
+                + self.renounces.iter().map(|r| 4 + r.len()).sum::<usize>(),
         );
         out.extend_from_slice(&self.header.encode());
         out.extend_from_slice(&notes.to_le_bytes());
@@ -365,6 +421,17 @@ impl Block {
             out.extend_from_slice(&len.to_le_bytes());
             out.extend_from_slice(mint);
         }
+        out.extend_from_slice(&renounces.to_le_bytes());
+        for renounce in &self.renounces {
+            let len: u32 = renounce.len().try_into().expect("renounce record fits u32");
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(renounce);
+        }
+        for field in [&self.producer_key, &self.seal] {
+            let len: u32 = field.len().try_into().expect("seal field fits u32");
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(field);
+        }
         out
     }
 
@@ -376,9 +443,14 @@ impl Block {
         let notes_root = cursor.node()?;
         let nullifier_root = cursor.node()?;
         let issuance_root = cursor.node()?;
+        let chain_id = cursor.node()?;
+        let producer = cursor.node()?;
         let notes = cursor.nodes()?;
         let nullifiers = cursor.nodes()?;
         let mints = cursor.records()?;
+        let renounces = cursor.records()?;
+        let producer_key = cursor.blob()?;
+        let seal = cursor.blob()?;
         if !cursor.is_empty() {
             return Err(CodecError::TrailingData);
         }
@@ -389,10 +461,15 @@ impl Block {
                 notes_root,
                 nullifier_root,
                 issuance_root,
+                chain_id,
+                producer,
             },
             notes,
             nullifiers,
             mints,
+            renounces,
+            producer_key,
+            seal,
         })
     }
 }
@@ -409,10 +486,15 @@ mod codec_tests {
                 notes_root: [2u8; 32],
                 nullifier_root: [3u8; 32],
                 issuance_root: [4u8; 32],
+                chain_id: [9u8; 32],
+                producer: [0u8; 32],
             },
             notes: vec![[4u8; 32], [5u8; 32]],
             nullifiers: vec![[6u8; 32]],
             mints: vec![vec![7u8; 5], vec![8u8; 9]],
+            renounces: vec![vec![6u8; 3]],
+            producer_key: Vec::new(),
+            seal: Vec::new(),
         }
     }
 
@@ -431,10 +513,15 @@ mod codec_tests {
                 notes_root: [0u8; 32],
                 nullifier_root: [0u8; 32],
                 issuance_root: [0u8; 32],
+                chain_id: [9u8; 32],
+                producer: [0u8; 32],
             },
             notes: Vec::new(),
             nullifiers: Vec::new(),
             mints: Vec::new(),
+            renounces: Vec::new(),
+            producer_key: Vec::new(),
+            seal: Vec::new(),
         };
         assert_eq!(Block::decode(&block.encode()).expect("decode"), block);
     }
@@ -459,6 +546,8 @@ pub enum LedgerError {
     NotesRoot { expected: Node, found: Node },
     NullifierRoot { expected: Node, found: Node },
     IssuanceRoot { expected: Node, found: Node },
+    /// The block was produced on another network.
+    Chain { expected: Node, found: Node },
 }
 
 impl fmt::Display for LedgerError {
@@ -492,6 +581,14 @@ impl fmt::Display for LedgerError {
                     hex32(expected)
                 )
             }
+            Self::Chain { expected, found } => {
+                write!(
+                    f,
+                    "block chain id {} does not match this network's {}",
+                    hex32(found),
+                    hex32(expected)
+                )
+            }
             Self::IssuanceRoot { expected, found } => {
                 write!(
                     f,
@@ -518,6 +615,17 @@ fn fold_nullifiers<H: NodeHasher>(hasher: &H, spent: &BTreeSet<Node>) -> Node {
     acc
 }
 
+/// Commits to both issuance lists: a relay cannot move a record between
+/// them, or reorder them, without changing the header.
+fn issuance_root<H: NodeHasher>(hasher: &H, mints: &[Vec<u8>], renounces: &[Vec<u8>]) -> Node {
+    let mints = fold_records(hasher, mints);
+    let renounces = fold_records(hasher, renounces);
+    hasher.inner(
+        &hasher.leaf(b"drypt/ledger/issuance/v0"),
+        &hasher.inner(&mints, &renounces),
+    )
+}
+
 /// Folds issuance records into the header commitment, in block order.
 fn fold_records<H: NodeHasher>(hasher: &H, records: &[Vec<u8>]) -> Node {
     let mut acc = hasher.empty();
@@ -537,14 +645,22 @@ pub struct Ledger<H: NodeHasher> {
 }
 
 impl<H: NodeHasher> Ledger<H> {
-    /// Fresh chain at height 0 with empty state.
+    /// Fresh chain at height 0 on the devnet's chain id.
     pub fn new(hasher: H) -> Self {
+        let chain_id = network_id(&hasher, "devnet");
+        Self::with_chain(hasher, chain_id)
+    }
+
+    /// Fresh chain at height 0 on the network `chain_id` names.
+    pub fn with_chain(hasher: H, chain_id: Node) -> Self {
         let header = Header {
             height: 0,
             prev: hasher.empty(),
             notes_root: hasher.empty(),
             nullifier_root: hasher.empty(),
             issuance_root: hasher.empty(),
+            chain_id,
+            producer: hasher.empty(),
         };
         Self {
             hasher,
@@ -552,6 +668,11 @@ impl<H: NodeHasher> Ledger<H> {
             spent: BTreeSet::new(),
             header,
         }
+    }
+
+    /// The chain id this ledger accepts blocks for.
+    pub fn chain_id(&self) -> Node {
+        self.header.chain_id
     }
 
     pub fn hasher(&self) -> &H {
@@ -595,6 +716,7 @@ impl<H: NodeHasher> Ledger<H> {
         notes: Vec<Node>,
         nullifiers: Vec<Node>,
         mints: Vec<Vec<u8>>,
+        renounces: Vec<Vec<u8>>,
     ) -> Result<Block, LedgerError> {
         let mut mmr = self.mmr.clone();
         let mut spent = self.spent.clone();
@@ -612,16 +734,29 @@ impl<H: NodeHasher> Ledger<H> {
                 prev: self.tip(),
                 notes_root: mmr.root(&self.hasher),
                 nullifier_root: fold_nullifiers(&self.hasher, &spent),
-                issuance_root: fold_records(&self.hasher, &mints),
+                issuance_root: issuance_root(&self.hasher, &mints, &renounces),
+                chain_id: self.header.chain_id,
+                // The producer seals the block after it is assembled: the seal
+                // signs the id, which only exists once the header does.
+                producer: self.hasher.empty(),
             },
             notes,
             nullifiers,
             mints,
+            renounces,
+            producer_key: Vec::new(),
+            seal: Vec::new(),
         })
     }
 
     /// Validate and apply a block.
     pub fn apply(&mut self, block: &Block) -> Result<(), LedgerError> {
+        if block.header.chain_id != self.header.chain_id {
+            return Err(LedgerError::Chain {
+                expected: self.header.chain_id,
+                found: block.header.chain_id,
+            });
+        }
         let expected = self.header.height + 1;
         if block.header.height != expected {
             return Err(LedgerError::Height {
@@ -660,10 +795,11 @@ impl<H: NodeHasher> Ledger<H> {
                 found: block.header.nullifier_root,
             });
         }
-        let issuance_root = fold_records(&self.hasher, &block.mints);
-        if block.header.issuance_root != issuance_root {
+        let expected_issuance =
+            issuance_root(&self.hasher, &block.mints, &block.renounces);
+        if block.header.issuance_root != expected_issuance {
             return Err(LedgerError::IssuanceRoot {
-                expected: issuance_root,
+                expected: expected_issuance,
                 found: block.header.issuance_root,
             });
         }
@@ -770,23 +906,36 @@ mod tests {
     }
 
     #[test]
+    fn a_block_from_another_network_is_rejected() {
+        let mut ledger = Ledger::new(TestHasher);
+        let other = Ledger::with_chain(TestHasher, [7u8; 32]);
+        assert_ne!(ledger.chain_id(), other.chain_id());
+        let block = other.draft(vec![], vec![], vec![], vec![]).expect("draft");
+        assert!(matches!(
+            ledger.apply(&block),
+            Err(LedgerError::Chain { .. })
+        ));
+        assert_eq!(ledger.header().height, 0, "nothing was applied");
+    }
+
+    #[test]
     fn blocks_advance_and_reject_tampering() {
         let hasher = TestHasher;
         let mut ledger = Ledger::new(hasher);
         let block = ledger
-            .draft(vec![[1u8; 32], [2u8; 32]], vec![[9u8; 32]], vec![vec![1, 2, 3]])
+            .draft(vec![[1u8; 32], [2u8; 32]], vec![[9u8; 32]], vec![vec![1, 2, 3]], vec![])
             .expect("valid draft");
         ledger.apply(&block).expect("valid block");
         assert_eq!(ledger.note_count(), 2);
         assert!(ledger.is_spent(&[9u8; 32]));
 
         let err = ledger
-            .draft(vec![[3u8; 32]], vec![[9u8; 32]], vec![])
+            .draft(vec![[3u8; 32]], vec![[9u8; 32]], vec![], vec![])
             .expect_err("double spend");
         assert_eq!(err, LedgerError::DoubleSpend([9u8; 32]));
 
         let mut bad = ledger
-            .draft(vec![[4u8; 32]], vec![], vec![])
+            .draft(vec![[4u8; 32]], vec![], vec![], vec![])
             .expect("valid draft");
         bad.header.notes_root = [0u8; 32];
         assert!(matches!(
@@ -796,7 +945,7 @@ mod tests {
 
         // An issuance record that the header does not commit to is rejected.
         let mut stripped = ledger
-            .draft(vec![], vec![], vec![vec![7, 7]])
+            .draft(vec![], vec![], vec![vec![7, 7]], vec![])
             .expect("valid draft");
         stripped.mints.clear();
         assert!(matches!(
@@ -804,7 +953,17 @@ mod tests {
             Err(LedgerError::IssuanceRoot { .. })
         ));
 
-        let mut wrong = ledger.draft(vec![], vec![], vec![]).expect("valid draft");
+        // The same holds for a renunciation moved out of its list.
+        let mut moved = ledger
+            .draft(vec![], vec![], vec![], vec![vec![8, 8]])
+            .expect("valid draft");
+        moved.renounces.clear();
+        assert!(matches!(
+            ledger.apply(&moved),
+            Err(LedgerError::IssuanceRoot { .. })
+        ));
+
+        let mut wrong = ledger.draft(vec![], vec![], vec![], vec![]).expect("valid draft");
         wrong.header.height = 99;
         assert!(matches!(
             ledger.apply(&wrong),
@@ -819,7 +978,7 @@ mod tests {
         let before_tip = ledger.tip();
         let before_count = ledger.note_count();
         let mut block = ledger
-            .draft(vec![[1u8; 32]], vec![], vec![])
+            .draft(vec![[1u8; 32]], vec![], vec![], vec![])
             .expect("valid draft");
         block.header.prev = [0u8; 32];
         assert!(ledger.apply(&block).is_err());

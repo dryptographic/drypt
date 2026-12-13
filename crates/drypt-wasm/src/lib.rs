@@ -14,7 +14,7 @@ use chacha20poly1305::{
     ChaCha20Poly1305, Nonce,
     aead::{Aead, KeyInit},
 };
-use drypt_asset::{Descriptor, Mint, issuer_key, mark_message};
+use drypt_asset::{Descriptor, Mint, Renounce, issuer_key, mark_message};
 use drypt_crypto::{DSA_SEED_LEN, NotePlaintext, dsa_sign, dsa_verify, dsa_verifying_key};
 use drypt_node::Node;
 use drypt_note::{Address, Envelope, Node as NoteNode};
@@ -482,12 +482,16 @@ pub fn sign_mint(request: &str) -> String {
     }
 }
 
-fn sign_mint_inner(request: &str) -> Result<String, String> {
-    let request: Value = serde_json::from_str(request).map_err(|error| error.to_string())?;
-    let seed: [u8; DSA_SEED_LEN] = bytes(&request["seed"], "seed")?
+/// The signing seed a request carries.
+fn seed_of(request: &Value) -> Result<[u8; DSA_SEED_LEN], String> {
+    bytes(&request["seed"], "seed")?
         .as_slice()
         .try_into()
-        .map_err(|_| "seed must be 32 bytes".to_owned())?;
+        .map_err(|_| "seed must be 32 bytes".to_owned())
+}
+
+/// The issued descriptor a request carries, or why it is not one.
+fn descriptor_of(request: &Value) -> Result<Descriptor, String> {
     let name = request["descriptor"]["name"]
         .as_str()
         .ok_or_else(|| "descriptor.name must be a string".to_owned())?;
@@ -500,8 +504,16 @@ fn sign_mint_inner(request: &str) -> Result<String, String> {
     let decimals = u8::try_from(decimals)
         .map_err(|_| "descriptor.decimals must fit in a byte".to_owned())?;
     let issuer = node(&request["descriptor"]["issuer"], "descriptor.issuer")?;
-    let descriptor = Descriptor::issued(name, symbol, decimals, issuer)
-        .map_err(|error| error.to_string())?;
+    Descriptor::issued(name, symbol, decimals, issuer).map_err(|error| error.to_string())
+}
+
+fn sign_mint_inner(request: &str) -> Result<String, String> {
+    let request: Value = serde_json::from_str(request).map_err(|error| error.to_string())?;
+    let seed = seed_of(&request)?;
+    let descriptor = descriptor_of(&request)?;
+    let issuer = descriptor
+        .issuer
+        .ok_or_else(|| "descriptor.issuer is required".to_owned())?;
     if issuer_key(&dsa_verifying_key(&seed)) != issuer {
         return Err("the seed is not the issuer of this asset".to_owned());
     }
@@ -518,6 +530,68 @@ fn sign_mint_inner(request: &str) -> Result<String, String> {
         "issuer_key": hex::encode(&mint.issuer_key),
     })
     .to_string())
+}
+
+/// Signs the end of an asset's mint.
+///
+/// Request: `{"seed":hex,"descriptor":{"name","symbol","decimals","issuer"}}`.
+/// Answer: `{"renounce":hex,"asset":hex,"issuer_key":hex}` or
+/// `{"error":message}`. The record is chain state; the seed never leaves the
+/// page.
+pub fn sign_renounce(request: &str) -> String {
+    match sign_renounce_inner(request) {
+        Ok(answer) => answer,
+        Err(error) => json!({ "error": error }).to_string(),
+    }
+}
+
+fn sign_renounce_inner(request: &str) -> Result<String, String> {
+    let request: Value = serde_json::from_str(request).map_err(|error| error.to_string())?;
+    let seed = seed_of(&request)?;
+    let descriptor = descriptor_of(&request)?;
+    let issuer = descriptor
+        .issuer
+        .ok_or_else(|| "descriptor.issuer is required".to_owned())?;
+    if issuer_key(&dsa_verifying_key(&seed)) != issuer {
+        return Err("the seed is not the issuer of this asset".to_owned());
+    }
+    let renounce = Renounce::authorize(&seed, descriptor);
+    Ok(json!({
+        "renounce": hex::encode(renounce.encode()),
+        "asset": hex::encode(renounce.asset),
+        "issuer_key": hex::encode(&renounce.issuer_key),
+    })
+    .to_string())
+}
+
+/// Encodes 32 bytes of entropy (hex) as a 24-word recovery phrase.
+///
+/// Entropy comes from the page's CSPRNG and never leaves it; this only turns
+/// it into words. Answer: `{"phrase":...}` or `{"error":message}`.
+pub fn new_phrase(entropy: &str) -> String {
+    match new_phrase_inner(entropy) {
+        Ok(phrase) => json!({ "phrase": phrase }).to_string(),
+        Err(error) => json!({ "error": error }).to_string(),
+    }
+}
+
+fn new_phrase_inner(entropy: &str) -> Result<String, String> {
+    let bytes = hex::decode(entropy).map_err(|_| "entropy is not hex".to_owned())?;
+    let entropy: [u8; 32] = bytes
+        .try_into()
+        .map_err(|_| "entropy must be 32 bytes".to_owned())?;
+    Ok(drypt_wallet::words::phrase(&entropy))
+}
+
+/// Checks a typed phrase: `{"ok":true}` or `{"ok":false,"reason":...}`.
+///
+/// Advisory only: any text derives a wallet, so a phrase that fails still
+/// works - it just cannot be guaranteed free of typos.
+pub fn check_phrase(phrase: &str) -> String {
+    match drypt_wallet::words::check(phrase) {
+        None => json!({ "ok": true }).to_string(),
+        Some(reason) => json!({ "ok": false, "reason": reason }).to_string(),
+    }
 }
 
 /// Length of a vault key and of the ChaCha20-Poly1305 nonce.
@@ -725,10 +799,28 @@ mod wasm {
         super::sign_mark(request)
     }
 
+    /// The issuer's renunciation of an asset's mint, built in the page.
+    #[wasm_bindgen]
+    pub fn sign_renounce(request: &str) -> String {
+        super::sign_renounce(request)
+    }
+
     /// Derives a vault key from a passphrase (Argon2id) in the page.
     #[wasm_bindgen]
     pub fn vault_key(passphrase: &str, salt: &str, m: u32, t: u32, p: u32) -> String {
         super::vault_key(passphrase, salt, m, t, p)
+    }
+
+    /// Turns 32 bytes of entropy into a 24-word recovery phrase.
+    #[wasm_bindgen]
+    pub fn new_phrase(entropy: &str) -> String {
+        super::new_phrase(entropy)
+    }
+
+    /// Checks a typed recovery phrase, without deriving keys from it.
+    #[wasm_bindgen]
+    pub fn check_phrase(phrase: &str) -> String {
+        super::check_phrase(phrase)
     }
 
     /// Seals a document with a vault key (ChaCha20-Poly1305).
