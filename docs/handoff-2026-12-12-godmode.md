@@ -1,6 +1,6 @@
 # Handoff · 2026-12-12 · market, mint marks and handles
 
-Pick up in `/Volumes/stalphXO/2026/thaypley-workspaces/drypt` on `main`. Read
+Pick up in the `drypt` repo on `main`. Read
 `TODO.md` first; this file records what the last session proved and what is
 still open.
 
