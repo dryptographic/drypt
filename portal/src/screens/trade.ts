@@ -1,7 +1,7 @@
 import { formatWad, parseWad, shortHex } from "../format";
 import { amm, asset, type AmmAction, type AmmState, type AssetView } from "../rpc";
 import type { AmmPoolView, AmmQuote } from "../sandbox";
-import { assetLink, inAppLink, mintMarkSvg, openMark } from "../mint-mark.ts";
+import { assetLink, assetScanText, inAppLink, mintMarkSvg, openMark } from "../mint-mark.ts";
 import {
   arm,
   copyControl,
@@ -419,7 +419,11 @@ export function mountTrade(root: HTMLElement): () => void {
       const cached = marks.get(entry.id);
       if (cached) {
         markSlot.append(
-          el("div", { class: "mint-mark small" }, mintMarkSvg({ link: assetLink(entry.id), logo: cached })),
+          el(
+            "div",
+            { class: "mint-mark small" },
+            mintMarkSvg({ link: assetLink(entry.id), scan: assetScanText(entry.id), logo: cached }),
+          ),
         );
       } else if (unreadableMarks.has(entry.id)) {
         markSlot.append(el("div", { class: "empty" }, "The mark could not be opened."));

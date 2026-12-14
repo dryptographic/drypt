@@ -29,6 +29,7 @@ import {
 import { issuerCommitment, signMark, signMint, signRenounce, type WasmWallet } from "../wasm.ts";
 import {
   assetLink,
+  assetScanText,
   downloadMintMark,
   inAppLink,
   mintMarkSvg,
@@ -61,9 +62,20 @@ function readIssuers(): IssuerStore {
   }
 }
 
+/** Writes the issuer store to custody, or to local storage as a fallback. */
+function writeIssuers(raw: string): void {
+  if (setCustodyValue("issuers", raw)) return;
+  try {
+    localStorage.setItem(ISSUER_KEY, raw);
+  } catch {
+    throw new Error(
+      "This browser will not store the issuer key, so the coin could never be renounced. Nothing was minted.",
+    );
+  }
+}
+
 function saveIssuer(issuer: string, seed: string): void {
-  const raw = JSON.stringify({ ...readIssuers(), [issuer]: seed });
-  if (!setCustodyValue("issuers", raw)) localStorage.setItem(ISSUER_KEY, raw);
+  writeIssuers(JSON.stringify({ ...readIssuers(), [issuer]: seed }));
 }
 
 /**
@@ -73,8 +85,11 @@ function saveIssuer(issuer: string, seed: string): void {
 function forgetIssuer(issuer: string): void {
   const issuers = readIssuers();
   delete issuers[issuer];
-  const raw = JSON.stringify(issuers);
-  if (!setCustodyValue("issuers", raw)) localStorage.setItem(ISSUER_KEY, raw);
+  try {
+    writeIssuers(JSON.stringify(issuers));
+  } catch {
+    // The mint is already renounced, so a leftover seed cannot mint.
+  }
 }
 
 /** A fresh 32-byte signing seed, generated in the page. */
@@ -82,6 +97,15 @@ function newSeed(): string {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * What a decimal count means, in terms a person can check: the base units in
+ * one whole coin. Decimals are display metadata; the ledger stores integers.
+ */
+function decimalsHelp(decimals: number): string {
+  if (decimals === 0) return "0 keeps whole units: one coin is one base unit.";
+  return `${(10n ** BigInt(decimals)).toString()} base units make one coin. Decimals only change how amounts are displayed.`;
 }
 
 type Draft = {
@@ -154,16 +178,18 @@ export function mountAssets(root: HTMLElement): () => void {
     const name = el("input", {
       name: "name",
       value: draft.name,
-      placeholder: "Solar",
+      placeholder: "drypt",
+      maxlength: "48",
       autocomplete: "off",
       "aria-label": "Coin name",
     });
     const symbol = el("input", {
       name: "symbol",
       value: draft.symbol,
-      placeholder: "SOLR",
+      placeholder: "drypt",
       maxlength: "12",
       autocomplete: "off",
+      autocapitalize: "none",
       spellcheck: "false",
       "aria-label": "Ticker",
     });
@@ -172,6 +198,10 @@ export function mountAssets(root: HTMLElement): () => void {
       decimals.append(el("option", { value: String(value) }, String(value)));
     }
     decimals.value = String(draft.decimals);
+    const decimalsNote = el("p", { class: "card-note" }, decimalsHelp(draft.decimals));
+    decimals.addEventListener("change", () => {
+      decimalsNote.textContent = decimalsHelp(Number(decimals.value));
+    });
 
     const fileInput = el("input", { type: "file", accept: "image/*", hidden: "" });
     const preview = el(
@@ -197,7 +227,7 @@ export function mountAssets(root: HTMLElement): () => void {
           draft = {
             ...draft,
             name: name.value.trim() || draft.name,
-            symbol: symbol.value.trim() || draft.symbol,
+            symbol: symbol.value.trim().toLowerCase() || draft.symbol,
             decimals: Number(decimals.value),
             logo: image,
           };
@@ -210,20 +240,37 @@ export function mountAssets(root: HTMLElement): () => void {
     const next = el("button", { class: "button", type: "button" }, "Continue");
     next.addEventListener("click", () => {
       const nameValue = name.value.trim();
-      const symbolValue = symbol.value.trim();
+      const symbolValue = symbol.value.trim().toLowerCase();
       if (!nameValue) return say("Give your coin a name.", "error");
-      if (!/^[A-Za-z0-9]{1,12}$/.test(symbolValue)) {
-        return say("A ticker is 1-12 letters or digits, like SOLR.", "error");
+      if (!/^[a-z0-9]{1,12}$/.test(symbolValue)) {
+        return say("A ticker is 1-12 lowercase letters or digits, like drypt.", "error");
       }
-      draft = {
-        ...draft,
-        name: nameValue,
-        symbol: symbolValue,
-        decimals: Number(decimals.value),
-      };
-      step = 2;
-      say("");
-      render();
+      next.disabled = true;
+      say("Checking the registry…");
+      void (async () => {
+        try {
+          const clash = await findClash(nameValue, symbolValue);
+          if (clash) {
+            return say(
+              `"${clash.symbol}" is already registered as ${clash.name}. Pick another name or ticker.`,
+              "error",
+            );
+          }
+          draft = {
+            ...draft,
+            name: nameValue,
+            symbol: symbolValue,
+            decimals: Number(decimals.value),
+          };
+          step = 2;
+          say("");
+          render();
+        } catch (error) {
+          say(message(error), "error");
+        } finally {
+          next.disabled = false;
+        }
+      })();
     });
 
     return el(
@@ -242,6 +289,7 @@ export function mountAssets(root: HTMLElement): () => void {
         el("label", { class: "field" }, el("span", {}, "Ticker"), symbol),
         el("label", { class: "field" }, el("span", {}, "Decimals"), decimals),
       ),
+      decimalsNote,
       el(
         "div",
         { class: "mark-picker" },
@@ -358,7 +406,9 @@ export function mountAssets(root: HTMLElement): () => void {
     });
     const next = el("button", { class: "button", type: "button" }, "Review");
     next.addEventListener("click", () => {
-      if (!walletSession()) return say("Unlock your wallet so the coin has somewhere to go.", "error");
+      if (walletSession()?.mode !== "full") {
+        return say("Minting needs a full wallet. A watch can read, not mint.", "error");
+      }
       if (!/^[1-9][0-9]*$/.test(supply.value.trim())) {
         return say("Your opening holding is a positive whole number.", "error");
       }
@@ -427,7 +477,14 @@ export function mountAssets(root: HTMLElement): () => void {
       ["decimals", String(draft.decimals)],
       ["your opening holding", draft.supply],
       ["mint authority", draft.gated ? "burned at genesis" : "none (display only)"],
-      ["mint mark", draft.logo ? "sealed at mint" : "none"],
+      [
+        "mint mark",
+        draft.logo
+          ? draft.gated
+            ? "sealed at mint"
+            : "none - a display-only coin cannot sign a mark"
+          : "none",
+      ],
     ]) {
       stats.append(el("div", { class: "pair" }, el("dt", {}, label), el("dd", {}, value)));
     }
@@ -458,13 +515,14 @@ export function mountAssets(root: HTMLElement): () => void {
     if (!view) return el("section", { class: "card" }, el("p", {}, "Nothing minted yet."));
     const mark = mintMarkSvg({
       link: assetLink(view.id),
+      scan: assetScanText(view.id),
       logo: draft.logo?.dataUrl ?? null,
       label: `Mint mark for ${view.symbol}`,
     });
     const download = el("button", { class: "button ghost", type: "button" }, "Download mark");
     download.addEventListener("click", () => {
       void downloadMintMark(
-        { link: assetLink(view.id), logo: draft.logo?.dataUrl ?? null },
+        { link: assetLink(view.id), scan: assetScanText(view.id), logo: draft.logo?.dataUrl ?? null },
         `${view.symbol}-mint-mark.png`,
       ).then((saved) => say(saved ? "Mark saved." : "This window could not save the mark.", saved ? "ok" : "error"));
     });
@@ -491,7 +549,7 @@ export function mountAssets(root: HTMLElement): () => void {
         "p",
         { class: "card-note" },
         result?.mark
-          ? "Scan the mark with a phone camera to open the coin on drypt."
+          ? "Scan the mark to read the coin's id - the code is plain text, so any camera can show it."
           : "Your coin is live. The mark could not be published (see below).",
       ),
       el("div", { class: "mint-mark" }, mark),
@@ -525,22 +583,37 @@ export function mountAssets(root: HTMLElement): () => void {
         const keys = await issuerCommitment(seed);
         if (!keys) throw new Error("The issuer helper is unavailable. Build the wasm bundle with `pnpm wasm`.");
         issuer = keys.issuer;
+        // Store the key before the coin exists. A registered coin whose key
+        // was never saved can never be renounced, so its supply stays open.
+        saveIssuer(issuer, seed);
       }
       say("Registering the coin…");
-      const registered = await asset({
-        action: "register",
-        name: draft.name,
-        symbol: draft.symbol,
-        decimals: draft.decimals,
-        ...(issuer === undefined ? {} : { issuer }),
-      });
-      if (registered.error) throw new Error(registered.error);
+      let registered: AssetState;
+      try {
+        registered = await asset({
+          action: "register",
+          name: draft.name,
+          symbol: draft.symbol,
+          decimals: draft.decimals,
+          ...(issuer === undefined ? {} : { issuer }),
+        });
+      } catch (error) {
+        if (issuer) forgetIssuer(issuer);
+        throw error;
+      }
+      if (registered.error) {
+        if (issuer) forgetIssuer(issuer);
+        throw new Error(registered.error);
+      }
       created =
         registered.assets.find(
-          (entry) => entry.symbol === draft.symbol && entry.issuer === (issuer ?? null),
+          (entry) =>
+            entry.name === draft.name &&
+            entry.symbol === draft.symbol &&
+            entry.decimals === draft.decimals &&
+            entry.issuer === (issuer ?? null),
         ) ?? null;
       if (!created) throw new Error("The node accepted the registration but did not return the coin.");
-      if (issuer && seed) saveIssuer(issuer, seed);
 
       if (draft.logo && issuer && seed) {
         try {
@@ -564,8 +637,8 @@ export function mountAssets(root: HTMLElement): () => void {
 
       say(`Minting ${draft.supply} ${draft.symbol}…`);
       if (created.issuer && seed) {
-        const note = await mintIssued(session.wallet, created, seed, draft.supply);
-        trackMinted(note);
+        const minted = await mintIssued(session.wallet, created, seed, draft.supply);
+        if (minted.warning) warnings.push(minted.warning);
         say(`Fixing ${draft.symbol}'s supply…`);
         await renounce(created, seed);
       } else {
@@ -576,7 +649,10 @@ export function mountAssets(root: HTMLElement): () => void {
           address: session.address,
         });
         if (minted.error) throw new Error(minted.error);
-        if (minted.minted) trackMinted(minted.minted);
+        if (minted.minted) {
+          const warning = trackMinted(minted.minted);
+          if (warning) warnings.push(warning);
+        }
       }
 
       result = { view: created, mark: markPublished, warnings };
@@ -605,7 +681,7 @@ export function mountAssets(root: HTMLElement): () => void {
     entry: AssetView,
     seed: string,
     raw: string,
-  ): Promise<MintedNote> {
+  ): Promise<{ note: MintedNote; warning: string | null }> {
     if (!entry.issuer) throw new Error("This coin has no issuer key.");
     const sealed = sealedOutput(
       wallet.seal_note(
@@ -646,10 +722,18 @@ export function mountAssets(root: HTMLElement): () => void {
     };
     const draft = await draftBlock([sealed.commitment], [], [signed.mint]);
     await submitBlock(draft.block);
+    // The block is accepted, so the note is real: keep it before any
+    // read-back check, or a node slow to index would cost the minted funds.
+    const warning = trackMinted(note);
     if (!(await fetchNote(sealed.commitment))) {
-      throw new Error("The node accepted the block but does not index the minted note.");
+      return {
+        note,
+        warning:
+          warning ??
+          "The node accepted the block but does not index the minted note yet. The note is in your wallet; the receipt is in Market.",
+      };
     }
-    return note;
+    return { note, warning };
   }
 
   /**
@@ -675,8 +759,8 @@ export function mountAssets(root: HTMLElement): () => void {
     forgetIssuer(entry.issuer);
   }
 
-  /** Keeps a minted note in wallet custody so the Wallet screen can spend it. */
-  function trackMinted(note: MintedNote): void {
+  /** Keeps a minted note in wallet custody; returns why it could not. */
+  function trackMinted(note: MintedNote): string | null {
     try {
       saveNotes(
         addNote(loadNotes(), {
@@ -684,8 +768,9 @@ export function mountAssets(root: HTMLElement): () => void {
           sealed: { envelope: note.envelope, payload: note.payload },
         }),
       );
-    } catch {
-      // The receipt in Market still shows the note; the wallet just missed it.
+      return null;
+    } catch (error) {
+      return `The minted note could not be saved to custody: ${message(error)}. Copy the receipt from Market before closing this page.`;
     }
   }
 
@@ -750,6 +835,26 @@ export function mountAssets(root: HTMLElement): () => void {
         problem("Registry unreachable", nodeProblem(error), () => void loadRegistry()),
       );
     }
+  }
+
+  /**
+   * The registry entry that already uses this name or ticker, ignoring case.
+   * Fetches the registry when it has not loaded, so the check is never skipped.
+   */
+  async function findClash(name: string, symbol: string): Promise<AssetView | null> {
+    let entries = registry;
+    if (entries.length === 0) {
+      entries = (await asset({ action: "status" })).assets;
+      registry = entries;
+    }
+    const wantedName = name.toLowerCase();
+    const wantedSymbol = symbol.toLowerCase();
+    return (
+      entries.find(
+        (entry) =>
+          entry.symbol.toLowerCase() === wantedSymbol || entry.name.toLowerCase() === wantedName,
+      ) ?? null
+    );
   }
 
   render();

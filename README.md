@@ -1,70 +1,207 @@
 # drypt
 
-Post-quantum monetary substrate: an append-only commitment ledger, shielded
-notes, a stable unit, an ownerless AMM, connectors, an agent runtime, and a web
-portal with a Tauri desktop shell.
+**Post-quantum money built from notes and hashes.** drypt is a sovereign
+monetary substrate: an append-only commitment ledger, shielded notes, an
+issuer-gated asset registry, a USD-denominated stable unit, an ownerless AMM,
+connectors, an agent runtime, a web portal and a Tauri desktop shell - on
+standardized post-quantum primitives.
 
-Everything here is a working prototype on production primitives (ML-DSA-65,
-ML-KEM-768, BLAKE3) and is **unaudited** - do not put real funds anywhere near
-it yet. The audit brief lives in `docs/audit-scope.md`.
+> **Status: devnet, unaudited.** Spend authorisation, range proofs and
+> value-conservation proofs are not implemented yet, so the ledger does not
+> verify that a spent nullifier belongs to a note or that value balances. Do
+> not put real funds anywhere near it. `docs/dryptographic-manifest.md` states
+> exactly what is claimed and which gates have not passed.
+
+## Why drypt exists
+
+Money on the internet today is either custodial, transparent, or secured by
+assumptions a quantum computer would break. drypt takes the opposite position:
+notes instead of accounts, hashes instead of pairings, keys that never leave
+the device, and a node small enough to run on a laptop.
+
+- **Post-quantum by construction** - ML-KEM-768 for note sealing, ML-DSA-65 for
+  signatures, BLAKE3 for commitments, ChaCha20-Poly1305 for payloads,
+  Argon2id for the vault key. Every claim names its assumption: MLWE/SIS for
+  the lattice primitives, hash security for BLAKE3. No "quantum-safe" sticker.
+- **Private by default** - a note is a commitment to `(amount, owner, rho,
+  asset)`, sealed so only its owner can open it. The node sees commitments and
+  nullifiers, never notes, and there is no user table.
+- **Sovereign** - no chain above it, no rollup, no token sale, no KYC inside
+  the protocol. A full node, the portal and the desktop shell run locally.
+- **Honest about the gap** - a commitment without a range proof and a
+  conservation proof is a promise, not money. The manifest names that
+  obligation instead of hiding it.
+
+## What exists today
+
+| Surface | State |
+| --- | --- |
+| Commitment ledger (MMR, inclusion proofs, block codec) | working |
+| Shielded notes: ML-KEM-768 sealing, view/spend split | working |
+| Wallet: phrase-derived keys, scan, seal, spend, watch-only | working |
+| Asset registry: issuer-gated mints, marks, renunciation | working |
+| Stable unit: CDP engine with exact WAD math | working |
+| AMM: pair-addressed constant-product pools | working |
+| Node: JSON contract, durable block log, peer sync, producer seals | working |
+| Portal (7 screens) and Tauri 2 desktop shell | working |
+| Spend authorisation, range/conservation proofs (I1, I2) | **not implemented** |
+| Non-inclusion for light clients (I3) | prototype |
+| Consensus with finality | **devnet sequencer only** |
+| External audit | **not done** |
+
+The full statement is `docs/dryptographic-manifest.md`; the audit brief is
+`docs/audit-scope.md`.
 
 ## Quick start
 
-Requires Rust 1.87+ (edition 2024) and, for the portal, pnpm.
+Requires Rust 1.87+ (edition 2024) and, for the portal, Node 24+ with pnpm.
 
-    cargo test --workspace                    # the Rust suite
-    cargo run -p drypt-cli -- demo             # narrated protocol walkthrough
-    cargo run -p drypt-cli -- serve            # node + sandboxes on 127.0.0.1:8787
-    cargo run --release -p drypt-cli -- bench  # primitive sizes and timings
+```sh
+cargo test --workspace                  # the Rust suite
+cargo run -p drypt-cli -- demo          # narrated protocol walkthrough
+cargo run -p drypt-cli -- serve         # node + sandboxes on 127.0.0.1:8787
+cargo run --release -p drypt-cli -- bench   # primitive sizes and timings
+```
 
-    pnpm install                              # in the repo root
-    pnpm -C portal dev                        # Vite on :5173, proxying the node
+## Walkthrough: the protocol in one command
 
-`drypt serve` exposes `POST /rpc` (the node contract), `POST /vault` (stable
-unit sandbox), `POST /amm` (pool sandbox), `POST /asset` (coin registry and
-mint marks), `POST /directory` (the signed @handle directory), and `GET
-/health` (which advertises the API level, so a client can refuse a stale
-node). Set
-`DRYPT_SERVE_TOKEN` to require a bearer token on the POST routes; build the
-portal with the same value in `VITE_DRYPT_TOKEN` so it can send it.
+`drypt demo` prints every step with real sizes and real verifications:
 
-Pass `--data-dir PATH` (or set `DRYPT_DATA_DIR`) to make the served state
-durable: the node replays its block log and the sandboxes replay their action
-journal at boot, and every accepted block or sandbox action is fsynced before
-the client hears about it - so a wallet's funds, its vault position and the
-pool survive a restart. The desktop shell passes its app-local data directory
-automatically.
+```text
+── 01 · identity ───────────────────────────────────────────────────
+  ML-DSA-65       verifying key 1,952 B · signature 3,309 B
+  verify          ok: true
+  tampered        rejected: true
 
-The portal has six screens - Home, Wallet, Create, Stable, Market and Network -
-and can run the node in the page with `VITE_DRYPT_TRANSPORT=wasm` after `pnpm
--C portal wasm`.
-The Wallet screen also spends notes: `WasmWallet` derives keys from a recovery
-phrase in the page, and the node only ever sees commitments and nullifiers.
-One unlock is shared by every screen for the session, and locking drops it.
-The desktop shell (`desktop/`) embeds the built portal in Tauri 2 and keeps
-secrets in the OS keychain.
+── 02 · wallet ─────────────────────────────────────────────────────
+  ML-KEM-768      view key 1,184 B · spend key 1,184 B
+  split           view reads amounts · spend authorises the note
+
+── 03 · seal a note ────────────────────────────────────────────────
+  recipient       opens 1,000 drops
+  view-only       reads amount: true · owner tag: hidden
+  stranger        learns nothing: true
+
+── 05 · spend ──────────────────────────────────────────────────────
+  double spend    rejected · nullifier … already spent
+  tampered block  rejected · notes root … does not match …
+
+── 08 · liquidity pool ─────────────────────────────────────────────
+  swap            1 A in → 1.795677406443866319 B out · fee 0.003
+  min out         rejected · output is below the caller's minimum
+```
+
+Pass a phrase (`drypt demo "your words here"`) to make the run deterministic.
+
+## Walkthrough: a node and the wire contract
+
+```sh
+cargo run -p drypt-cli -- serve --data-dir ./node-data
+```
+
+In a second shell:
+
+```sh
+curl -s http://127.0.0.1:8787/health
+curl -s http://127.0.0.1:8787/rpc -d '{"method":"status"}'
+```
+
+`--data-dir` makes the state durable: `<data-dir>/blocks.log` is the chain and
+`<data-dir>/sandbox.jsonl` the vault, pool, asset and directory actions, both
+replayed at boot. `DRYPT_SERVE_TOKEN` requires a bearer token on the POST
+routes; set `VITE_DRYPT_TOKEN` when building the portal to match.
+
+Follow another node with `--peer http://host:port` (repeatable), or join the
+testnet with `--chain-id testnet --seed host:8788`. `deploy/testnet/` is the
+runbook, `docs/network.md` the design.
+
+## Walkthrough: the portal
+
+```sh
+pnpm install
+scripts/dev.sh        # builds the node, serves it on :8788, Vite on :5173
+```
+
+Or point Vite at an already running node:
+
+```sh
+pnpm -C portal dev    # :5173, proxying /rpc /vault /amm /asset /directory /health
+```
+
+Seven screens: **Home, Wallet, Create, Market, Stable, Network, Settings**.
+The Wallet unlocks from a recovery phrase, keeps sealed notes in custody and
+spends them; Create mints a coin, publishes its mark and renounces the mint;
+Market trades over real AMM pools; Network is a chain browser; Stable drives
+the CDP engine.
+
+The in-page wasm transport is optional:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130
+pnpm -C portal wasm
+VITE_DRYPT_TRANSPORT=wasm pnpm -C portal dev
+```
+
+## Walkthrough: the desktop app
+
+On macOS:
+
+```sh
+pnpm dist    # builds both binaries and packages dist/Drypt.dmg
+```
+
+The shell embeds the portal, launches the node as a sidecar with a per-launch
+bearer token, keeps secrets in the OS keychain and auto-locks after five idle
+minutes.
 
 ## Layout
 
 - `crates/` - the Rust workspace: crypto, note, wallet, ledger, rpc, node,
-  stable, amm, connectors, agent, consensus, wasm, research prototypes, and the
-  `drypt` CLI.
-- `portal/` - the Vite + TypeScript web portal.
-- `desktop/` - the Tauri 2 macOS shell (keychain, settings, sidecar node).
-- `docs/` - audit scope, research spikes, connector contract, and ADRs
-  (`docs/adr/`).
+  asset, stable, amm, connectors, agent, consensus, wasm, research prototypes,
+  and the `drypt` CLI.
+- `portal/` - the Vite + TypeScript portal.
+- `desktop/` - the Tauri 2 macOS shell.
+- `deploy/testnet/` - the testnet runbook and systemd unit.
+- `docs/` - the manifest, audit scope, ADRs, network design and research notes.
 
-The node's durable state is two append-only files: `<data-dir>/blocks.log`
-(hex blocks, one per line) and `<data-dir>/sandbox.jsonl` (the vault, pool,
-asset and directory requests, replayed in order). A torn final line from a crash is truncated on
-the next open; any other malformed line is reported as corruption instead of
-being skipped.
+## Testing
 
-`AGENT.md` is the orientation for agents and humans working in the repo;
-`HANDOFF.md` is the loop ledger and `TODO.md` the human-facing work list.
-`docs/dryptographic-manifest.md` is the constitution: what drypt is, what it
-claims, and the gates it has not passed yet.
+```sh
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+pnpm -C portal test        # node's built-in runner, no test framework
+pnpm -C portal typecheck
+pnpm -C portal build
+```
+
+`scripts/repro-check.sh [package] [artifact]` rebuilds one artifact twice and
+compares the bytes.
+
+## Documentation
+
+- `docs/dryptographic-manifest.md` - the constitution: claims, obligations, gates.
+- `docs/audit-scope.md` - what an external audit covers, and the invariants.
+- `docs/network.md` - chain id, producer seals, peer sync.
+- `docs/adr/` - the decisions behind the primitives, proofs, consensus and money.
+- `docs/research-spikes.md` - open research questions with exit criteria.
+- `AGENT.md` - orientation for working in the repo.
+
+`HANDOFF.md` and `TODO.md` are the development ledger and work list, kept in
+the open on purpose; they are not user documentation.
+
+## Security
+
+Read `SECURITY.md` before reporting anything. This is unaudited prototype
+software; the manifest's gates G0-G5 are the path to a launch decision, and no
+launch happens before an external audit of the whole money path.
+
+## Contributing
+
+`CONTRIBUTING.md`, `GOVERNANCE.md` and `CODE_OF_CONDUCT.md`. Invariant changes
+need a quorum; no single maintainer can change one alone.
 
 ## License
 
-MIT - see `LICENSE`.
+MIT - see `LICENSE`. The name and the droplet mark are covered by
+`TRADEMARK.md`.

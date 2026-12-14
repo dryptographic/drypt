@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   assetLink,
+  assetScanText,
   inAppLink,
   normalizeAssetId,
   openMark,
@@ -18,6 +19,11 @@ test("asset links are canonical", () => {
   assert.equal(inAppLink(ASSET), `#/market?asset=${ASSET}`);
   assert.throws(() => assetLink("00"));
   assert.throws(() => normalizeAssetId("zz".repeat(32)));
+  // The QR carries plain text: a camera shows it, an unknown scheme is
+  // rejected as unusable data.
+  assert.equal(assetScanText(ASSET.toUpperCase()), `drypt asset ${ASSET}`);
+  assert.ok(!assetScanText(ASSET).includes("://"));
+  assert.throws(() => assetScanText("00"));
 });
 
 test("a mark seals to its asset and opens only there", async () => {

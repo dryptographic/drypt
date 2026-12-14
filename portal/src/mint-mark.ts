@@ -5,8 +5,9 @@
  * The image is encrypted with AES-GCM under a key derived from the asset id,
  * so the node stores ciphertext and any client that knows the id can show the
  * mark - it is a public identity, not a secret. The code is a QR at error
- * correction H with the logo in its center: a phone camera reads it and gets
- * `drypt://asset/<id>`.
+ * correction H with the logo in its center. It carries plain text
+ * (`drypt asset <id>`): a phone camera shows that verbatim, while a
+ * `drypt://` scheme is rejected as unusable until a drypt app is installed.
  */
 
 import { encodeQr, qrPath } from "./qr.ts";
@@ -28,9 +29,14 @@ export function normalizeAssetId(id: string): string {
   return normalized;
 }
 
-/** The deep link a mint mark carries. */
+/** The deep link, for copy controls and a future app that registers it. */
 export function assetLink(id: string): string {
   return `drypt://asset/${normalizeAssetId(id)}`;
+}
+
+/** What the mark's QR carries: plain text every camera can display. */
+export function assetScanText(id: string): string {
+  return `drypt asset ${normalizeAssetId(id)}`;
 }
 
 /** The in-app link, for pasting into this portal. */
@@ -146,6 +152,8 @@ export async function readMarkFile(file: File, maxBytes = MAX_MARK_BYTES): Promi
 
 export type MintMarkOptions = {
   link: string;
+  /** What the QR encodes; defaults to the link. */
+  scan?: string;
   /** A PNG data URL to set in the center, or null for a plain code. */
   logo?: string | null;
   /** Accessible name; defaults to the link. */
@@ -159,7 +167,7 @@ let clipCounter = 0;
  * a round white badge holding it in the center.
  */
 export function mintMarkSvg(options: MintMarkOptions): SVGSVGElement {
-  const code = encodeQr(options.link, "H");
+  const code = encodeQr(options.scan ?? options.link, "H");
   const quiet = 4;
   const total = code.size + quiet * 2;
 

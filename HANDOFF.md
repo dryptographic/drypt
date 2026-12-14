@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 5/140 tasks open · updated 2026-12-13T02:00:47.000Z
+> dabba perpetual ledger — 11/168 tasks open · updated 2026-12-14T18:05:59.507Z
 
 ## Goal
 
@@ -152,6 +152,34 @@ the protocol underneath it.
 - [x] Phase 3: web CSP, dev origin out of release allowlist, audit-scope extension, Market dead-end spinners, sandbox labels
 - [x] Phase 3 remainder: watch-only mode, issuer studio, multi-profile custody, signed receive cards
 - [x] Final verification: portal typecheck + 61 tests + production build; cargo test --workspace exit 0
+- [x] Baseline: git status, commit prior slice if uncommitted, prove wasm build
+- [x] drypt-rpc: DOMAIN_RECEIVE_CARD + receive_card_message + ambiguity test
+- [x] drypt-wallet: view_key, WatchWallet, sign_receive + tests
+- [x] drypt-wasm: view_key, DryptWatch, sign_receive, verify_receive + tests
+- [x] Portal wasm glue (wasm.ts)
+- [x] Portal session modes (session.ts + assets.ts narrowing)
+- [x] Watch-only UI + custody slot
+- [x] Signed receive card UI
+- [x] Portal tests (receive-card, watch, custody)
+- [x] Wasm check script additions
+- [x] Ledger reconciliation (HANDOFF.md, TODO.md)
+- [x] Gates: cargo test/clippy, portal test/typecheck/build, wasm:check, E2E
+- [x] Audit the portal UI, shell, gates and data surfaces
+- [x] Ask pivotal design questions and record decisions
+- [x] Build activity.ts helpers for Home's ledger + tests
+- [x] Recompose Home: identity header, seal, activity, index, trust
+- [x] Refine the shell in main.ts (rail index, footer, skip link)
+- [x] Execute the Obsidian-vault design system in styles.css
+- [x] Style the unlock gates as vault doors
+- [x] Append the work item + results to the handoff doc
+- [x] Run the full gate (tests, typecheck, build) and fix failures
+- [x] Commit the finished work locally (drypt has no remote by decision)
+- [~] Official mark everywhere: mark.ts, favicon, desktop icon/icns, stale references
+- [ ] Create flow: lowercase tickers, drypt suggestion, decimals explanation, duplicate-name guard, watch guard, custody-loss
+- [ ] QR payloads: make scans usable (plain text, captioned)
+- [ ] Public README + metadata + doc hygiene (personal paths, stale refs, audit pin)
+- [ ] Verify: portal tests/typecheck/build, targeted Rust tests, icon render
+- [ ] Commit locally; hand off anything still blocked (no remote)
 
 ## State
 
@@ -515,9 +543,45 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 5/140 tasks still open, and every one is externally blocked or partial: the external audit needs an outside auditor, the remote/org publish needs credentials and your repo decision, and the app map is half done. Watch-only mode and signed receive cards landed 2026-12-13; nothing else in the 90-day plan is actionable in this workspace.
+/daloop continue the HANDOFF.md ledger in this repo — 11/168 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
 
 ## Log
+
+### 2026-12-14T18:05:59.507Z — session close (write)
+- closed by: pause · tasks 157/168 done
+- paused after 39 iterations
+
+### 2026-12-14T17:05:29.763Z — session close (think)
+- closed by: pause · tasks 157/162 done
+- paused after 2 iterations
+
+### 2026-12-14T00:39:12.490Z — session close (write)
+- closed by: prose · tasks 157/162 done
+- - **Root cause** — `.gate` (portal/src/styles.css:1531) is a fixed, viewport-sized overlay centered with `place-items: center` and no overflow. The identity panel has no height cap, so on a laptop win
+
+### 2026-12-13T18:15:36.692Z — session close (write)
+- closed by: done · tasks 157/162 done
+- The premium pass is shipped on local main as bc547ff: the portal now speaks one Obsidian-vault material language - engraved surfaces, a scarce light reserved for value, mono specimen captions - with a
+
+### 2026-12-13T16:21:31.794Z — session close (write)
+- closed by: done · tasks 147/152 done
+- Shipped and verified three work items plus the desktop rebuild, committed locally as 5cf7b09 (never pushed). - **Minted pools** - wrote ADR 0006 (docs/adr/0006-minted-pools.md) and implemented the cho
+
+### 2026-12-13T14:42:57.919Z — session close (write)
+- closed by: prose · tasks 147/152 done
+- The priorities match the open list in `docs/handoff-2026-12-13-pq-tokens.md:33-49`: the shielded AMM and genesis split first (it's the direction you chose, and it's the one that needs a design decisio
+
+### 2026-12-13T14:30:46.563Z — session close (write)
+- closed by: prose · tasks 147/152 done
+- - **Identity** — Vault records carry a schema (`portal/src/custody.ts:19`); a pre-identity vault gets a blocking hard reset with a recovery-kit export and a typed `RESET`, never a silent unlock (`port
+
+### 2026-12-13T11:02:20.150Z — session close (think)
+- closed by: prose · tasks 147/152 done
+- - **Baseline** — Run `cargo test --workspace`, `pnpm -C portal test`, `typecheck`, `build` and `pnpm wasm:check`; record exact counts so every later step has a before/after. - **Vault schema marker** 
+
+### 2026-12-13T02:21:36.152Z — session close (write)
+- closed by: done · tasks 147/152 done
+- The daloop plan is complete: watch-only mode and signed receive cards shipped, the ledger is reconciled, and every gate is green. Committed as d699cf5 (on top of 1d696fe, which commits the prior sessi
 
 ### 2026-12-13T01:28:03.699Z — session close (think)
 - closed by: done · tasks 128/140 done
@@ -630,26 +694,3 @@ audit and a push (no remote in this sandbox).
 - follow-on slice: a minted note now lands in the wallet's custody store (`notes.ts`), so the Wallet screen can spend what the Assets screen minted; a failed custody write warns instead of losing the funds (fadb3b5, live-verified: mint 5 → Wallet shows 1 note held)
 - `portal/src/sealing.ts` (the shared wasm-answer decoders) gained four tests, teeth proven by dropping the address check and watching the suite fail (03a0760)
 - final gate at the shipped tree: workspace 21 binaries / 229 tests 0 failures, portal 37 tests + typecheck + build, audit snapshot 11/11 OK
-
-### 2026-12-11T20:53:59.183Z — loop session 21 (write)
-- closed by: done · tasks 53/63 done
-- Consensus-enforced issuance is shipped end to end and verified; the two remaining ledger tasks are still externally blocked (auditor, push). - **Protocol** — a descriptor now commits to an issuer (BLA
-
-### 2026-12-11T20:49:00.000Z — loop session 21 (write)
-- closed by: done · tasks 53/55 done
-- consensus-enforced issuance (the spec's next protocol gate): issuer commitment in the asset descriptor, self-contained signed mint records in blocks behind `Header.issuance_root`, node verification on draft/submit/replay, registry rebuilt from the chain
-- portal: issuer seed custody on the Assets screen via the wasm `issuer_commitment` helper; the mint reuses the held seed
-- live-run find: a u64 note counter crossing JSON as a JS number was silently rounded - the node now draws a 32-bit counter and the wasm facade rejects anything above 2^53-1
-- verified: workspace 228 tests / 21 binaries 0 failures, clippy `-D warnings` clean, portal 33 tests + typecheck + build, `pnpm wasm:check`, audit snapshot re-pinned (12/12), live headless-Chrome register → mint 40 → receipt opened → node restart keeps 40
-- the two `[~]` tasks re-confirmed externally blocked (auditor; remote/credentials)
-
-### 2026-12-11T19:27:16.573Z — loop session 20 (write)
-- closed by: done · tasks 47/49 done
-- Loop session 20 (20/25) closed roadmap 6's last in-workspace item: the portal's strict decoders are now fuzzed, and one real hardening bug was fixed on the way. - **Fuzz suite** — `portal/tests/fuzz-d
-
-### 2026-12-11T19:26:34Z — loop session 20 (write)
-- closed by: done · tasks 47/49 done
-- portal decoder fuzzing (roadmap 6): seeded mutation fuzzing for `wire.ts` + `sandbox.ts` (`portal/tests/fuzz-decoders.test.ts`); clean rejection or canonical acceptance, missing/unknown fields always rejected, teeth proven both ways
-- hardening: `decodeResponse` now selects its variant with `Object.hasOwn` instead of `in`, so a polluted `Object.prototype` cannot make a valid answer ambiguous (`portal/src/wire.ts:264`) + regression test
-- verified: portal 33 tests, typecheck and build green; the two `[~]` tasks re-confirmed externally blocked
-- next: nothing reachable in this ledger without an auditor or push credentials; the CLI sandbox JSON handlers need a lib target before they can be fuzzed

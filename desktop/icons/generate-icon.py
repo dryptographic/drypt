@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Generates Drypt's app icon: desktop/icons/icon.png plus Drypt.icns.
+"""Generates drypt's app icon: desktop/icons/icon.png plus Drypt.icns.
 
-The mark is the brand droplet (assets/icons/drypt-icon.png) centered on a
-deep-ink tile. Requires ImageMagick for the composite. Run from anywhere:
+The mark is the official two-tone droplet,
+assets/icons/drypt_transparent_background_icon.svg, centered on a deep-ink
+tile. Requires ImageMagick for the composite. Run from anywhere:
 python3 desktop/icons/generate-icon.py
 """
-import math
 import os
 import shutil
 import struct
@@ -19,7 +19,9 @@ W = SIZE * SS
 INK_TOP = (0x10, 0x14, 0x22)
 INK_BOTTOM = (0x05, 0x07, 0x0C)
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DROPLET = os.path.join(ROOT, "assets", "icons", "drypt-icon.png")
+MARK = os.path.join(ROOT, "assets", "icons", "drypt_transparent_background_icon.svg")
+# The mark is tall and narrow; this is its longest edge on the tile.
+MARK_EDGE = 620
 
 
 def lerp(a, b, t):
@@ -86,25 +88,33 @@ def write_png(pixels, path):
         handle.write(png)
 
 
-def composite(tile_path, out_path):
+def composite(tile_path, out_path, workdir):
     if not shutil.which("magick"):
-        raise SystemExit("ImageMagick (magick) is required to composite the brand droplet")
+        raise SystemExit("ImageMagick (magick) is required to composite the brand mark")
+    mark_png = os.path.join(workdir, "mark.png")
+    subprocess.run(
+        [
+            "magick",
+            "-background", "none",
+            MARK,
+            "-trim", "+repage",
+            "-resize", f"{MARK_EDGE}x{MARK_EDGE}",
+            mark_png,
+        ],
+        check=True,
+    )
     subprocess.run(
         [
             "magick",
             tile_path,
-            "(",
-            DROPLET,
-            "-trim",
-            "+repage",
-            "-resize", "560x560",
-            ")",
+            mark_png,
             "-gravity", "center",
             "-composite",
             out_path,
         ],
         check=True,
     )
+    os.remove(mark_png)
 
 
 ICNS_TYPES = [(b"icp4", 16), (b"icp5", 32), (b"ic07", 128), (b"ic08", 256), (b"ic09", 512), (b"ic10", 1024)]
@@ -134,7 +144,7 @@ if __name__ == "__main__":
     tile_path = os.path.join(here, "tile.png")
     write_png(render_tile(), tile_path)
     png = os.path.join(here, "icon.png")
-    composite(tile_path, png)
+    composite(tile_path, png, here)
     os.remove(tile_path)
     write_icns(png, here)
     print("wrote", png, "and Drypt.icns")

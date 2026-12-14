@@ -754,9 +754,10 @@ function walletCards(
     const address = JSON.stringify(own);
     const card = signedCard();
     // Two post-quantum keys are kilobytes of text: no QR code holds an
-    // address (or a signed card), so the code carries the short handle link
-    // when there is one and everything else travels as copyable text.
-    const mark = myHandle ? `drypt://@${myHandle}` : null;
+    // address (or a signed card), so the code carries the short handle when
+    // there is one and everything else travels as copyable text. The payload
+    // is plain text, not a drypt:// scheme, so any camera can display it.
+    const mark = myHandle ? `@${myHandle}` : null;
     let svg: SVGSVGElement | null = null;
     if (mark) {
       const code = encodeQr(mark);
@@ -764,7 +765,7 @@ function walletCards(
       svg.setAttribute("viewBox", `0 0 ${code.size} ${code.size}`);
       svg.setAttribute("class", "receive-qr");
       svg.setAttribute("role", "img");
-      svg.setAttribute("aria-label", `QR code of @${myHandle}`);
+      svg.setAttribute("aria-label", `QR code for @${myHandle}`);
       const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
       path.setAttribute("d", qrPath(code));
       path.setAttribute("shape-rendering", "crispEdges");
