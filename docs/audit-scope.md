@@ -15,6 +15,13 @@ Audit findings should be filed against the invariants by ID.
   `shasum -a 256 -c docs/audit-snapshot.sha256` (regenerate with the command
   under "How to reproduce"). Every in-scope source must match; the pin is
   self-contained, so it does not depend on which commit is current.
+- The pin was refreshed on 2026-12-14: the previous pin was recorded at
+  `55ff837` and later commits drifted two in-scope files. The whole delta is
+  reproducible with
+  `git diff 55ff837..HEAD -- Cargo.lock crates/drypt-crypto/src/lib.rs` -
+  dependency edges in the lockfile and a test-only `draft()` call gaining its
+  renounce argument. No in-scope crypto or stable logic changed, but an auditor
+  should verify that diff rather than take this note for it.
 - Gates, all run offline: `cargo test -p drypt-crypto -p drypt-stable` (43
   passed: crypto 14 + 4 known-answer vectors + 2 mutation-fuzz, stable 23), and
   `cargo clippy -p drypt-crypto -p drypt-stable --all-targets --no-deps --
