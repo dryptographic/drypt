@@ -1533,7 +1533,14 @@ summary:focus-visible {
   inset: 0;
   z-index: 60;
   display: grid;
-  place-items: center;
+  /*
+   * Start-aligned with an auto-margin panel: centered while it fits, scrollable
+   * from the top once it does not. `place-items: center` alone clips the top of
+   * an overflowing panel with no way to reach it.
+   */
+  place-items: start center;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: clamp(16px, 4vw, 40px);
   background:
     radial-gradient(900px 620px at 50% -6%, rgba(61, 90, 153, 0.26), transparent 62%),
@@ -1556,6 +1563,7 @@ summary:focus-visible {
 
 .gate-panel {
   position: relative;
+  margin-block: auto;
   width: min(460px, 100%);
   display: grid;
   justify-items: start;
