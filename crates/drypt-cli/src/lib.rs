@@ -119,6 +119,29 @@ struct ServeOptions {
     p2p: Option<String>,
     /// Seed peers (`host:port`), resolved through DNS on every start.
     seeds: Vec<String>,
+    /// Extra browser origins allowed to call the HTTP surface, beyond the
+    /// local dev server and the Tauri shells.
+    cors_origins: Vec<String>,
+}
+
+/// Validates one configured CORS origin. The allowlist is never a wildcard:
+/// an origin is a scheme, a host and an optional port, echoed only on an
+/// exact (case-insensitive) match.
+fn cors_origin(raw: &str) -> Result<String, String> {
+    let origin = raw.trim().trim_end_matches('/');
+    if origin.is_empty() {
+        return Err("a CORS origin cannot be empty".to_owned());
+    }
+    if origin == "*" {
+        return Err("a CORS origin cannot be a wildcard".to_owned());
+    }
+    if !(origin.starts_with("http://") || origin.starts_with("https://")) {
+        return Err(format!("CORS origin {origin:?} must start with http:// or https://"));
+    }
+    if origin.chars().any(char::is_whitespace) {
+        return Err(format!("CORS origin {origin:?} cannot contain whitespace"));
+    }
+    Ok(origin.to_owned())
 }
 
 /// Parses `serve` arguments: an optional `addr`, `--data-dir PATH`,
@@ -141,7 +164,16 @@ fn serve_options(
             .filter(|seed| !seed.is_empty()),
         p2p: None,
         seeds: Vec::new(),
+        cors_origins: Vec::new(),
     };
+    if let Ok(configured) = std::env::var("DRYPT_CORS_ORIGINS") {
+        for part in configured.split(',') {
+            if part.trim().is_empty() {
+                continue;
+            }
+            options.cors_origins.push(cors_origin(part)?);
+        }
+    }
     let mut args = args;
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -172,6 +204,10 @@ fn serve_options(
             }
             "--seed" => {
                 options.seeds.push(args.next().ok_or("--seed needs host:port")?);
+            }
+            "--cors-origin" => {
+                let origin = args.next().ok_or("--cors-origin needs an origin")?;
+                options.cors_origins.push(cors_origin(&origin)?);
             }
             other => options.addr = other.to_owned(),
         }
@@ -219,12 +255,15 @@ fn print_help() {
     println!("  drypt demo [phrase]   walk the protocol end to end");
     println!("  drypt serve [addr] [--data-dir PATH] [--peer URL]... [--chain-id NAME]");
     println!("              [--producer KEY]... [--producer-seed SEED] [--p2p ADDR] [--seed HOST:PORT]...");
+    println!("              [--cors-origin ORIGIN]...");
     println!("                        the node contract over HTTP (default 127.0.0.1:8787);");
     println!("                        with a data dir the chain survives restarts;");
     println!("                        each --peer follows another node's chain;");
     println!("                        --chain-id names the network (default devnet);");
     println!("                        --producer restricts block production to the named keys,");
     println!("                        --producer-seed is this node's key (or DRYPT_PRODUCER_SEED)");
+    println!("                        --cors-origin lets one more web origin call the API");
+    println!("                        (or DRYPT_CORS_ORIGINS, comma-separated; never *)");
     println!("  drypt producer [seed] print a producer key (or generate a fresh seed and key)");
     println!("  drypt bench           measure the primitives (run with --release)");
     println!("  drypt --help          this text");
@@ -697,6 +736,9 @@ pub struct ServeState {
     marks: BTreeMap<AssetId, Mark>,
     /// The signed @handle directory, keyed by its canonical handle.
     handles: BTreeMap<String, HandleEntry>,
+    /// Extra browser origins the HTTP surface may answer, beyond the local
+    /// dev server and the Tauri shells.
+    cors_origins: Vec<String>,
 }
 
 /// The journal file inside a node data directory.
@@ -841,7 +883,7 @@ fn record_if_mutating(state: &mut ServeState, route: &str, body: &str) -> Result
 /// debug build only - the Vite dev server. A release binary must not answer a
 /// page from localhost:5173, so the dev origins are compiled out of it.
 /// Anything else is never echoed and its preflight is refused.
-fn allowed_origin(origin: Option<&str>) -> Option<&str> {
+fn allowed_origin<'a>(origin: Option<&'a str>, extra: &[String]) -> Option<&'a str> {
     const DESKTOP: [&str; 3] = [
         "tauri://localhost",
         "http://tauri.localhost",
@@ -849,11 +891,12 @@ fn allowed_origin(origin: Option<&str>) -> Option<&str> {
     ];
     const DEV: [&str; 2] = ["http://localhost:5173", "http://127.0.0.1:5173"];
     let origin = origin?;
-    DESKTOP
+    let known = DESKTOP
         .iter()
         .chain(DEV.iter().filter(|_| cfg!(debug_assertions)))
-        .find(|allowed| allowed.eq_ignore_ascii_case(origin))
-        .copied()
+        .any(|allowed| allowed.eq_ignore_ascii_case(origin))
+        || extra.iter().any(|allowed| allowed.eq_ignore_ascii_case(origin));
+    known.then_some(origin)
 }
 
 /// The token from an `Authorization: Bearer <token>` header.
@@ -1882,6 +1925,7 @@ fn run_serve(options: ServeOptions) -> Result<(), String> {
         producer_seed,
         p2p,
         seeds,
+        cors_origins,
     } = options;
     let addr = addr.as_str();
     let chain_id = network_id(&Blake3Hasher, &chain);
@@ -1916,6 +1960,12 @@ fn run_serve(options: ServeOptions) -> Result<(), String> {
         &producers,
         producer_seed.as_deref(),
     )?));
+    if !cors_origins.is_empty() {
+        state
+            .lock()
+            .map_err(|_| "state lock poisoned".to_owned())?
+            .cors_origins = cors_origins;
+    }
     // The peer listener is optional; the book persists beside the chain and is
     // seeded from DNS names, so a network needs no hard-coded addresses.
     let peer_listener = match &p2p {
@@ -2010,6 +2060,7 @@ fn serve_state_on(
         journal,
         marks: BTreeMap::new(),
         handles: BTreeMap::new(),
+        cors_origins: Vec::new(),
     };
     for (route, body) in &actions {
         match route.as_str() {
@@ -2131,9 +2182,15 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
         .map_err(|error| error.to_string())?;
     let body = String::from_utf8(body).map_err(|_| "request body is not utf-8".to_owned())?;
 
-    // Only the portal's own origins are echoed; a foreign origin gets no CORS
-    // grant, and its preflight is refused below.
-    let cors = allowed_origin(origin.as_deref()).map(str::to_owned);
+    // Only the portal's own origins (and any the operator configured) are
+    // echoed; a foreign origin gets no CORS grant, and its preflight is
+    // refused below.
+    let cors_origins = state
+        .lock()
+        .map_err(|_| "state lock poisoned".to_owned())?
+        .cors_origins
+        .clone();
+    let cors = allowed_origin(origin.as_deref(), &cors_origins).map(str::to_owned);
 
     let protected = matches!(
         (method.as_str(), path.as_str()),
@@ -2180,17 +2237,27 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
             }
         }
         ("GET", "/health") => {
-            let chain = match state.lock() {
-                Ok(state) => hex::encode(state.node.ledger().chain_id()),
-                Err(_) => "unavailable".to_owned(),
+            let (chain, height, last_block_at) = match state.lock() {
+                Ok(state) => (
+                    hex::encode(state.node.ledger().chain_id()),
+                    state.node.height(),
+                    state.node.tip_observed_at(),
+                ),
+                Err(_) => ("unavailable".to_owned(), 0, None),
             };
+            // The height and the tip's arrival time make a monitor able to
+            // tell "alive" from "answering but stalled" - the chain has no
+            // heartbeat block, so a quiet mempool is a flat height by design.
+            let last_block_at = last_block_at
+                .map(|at| at.to_string())
+                .unwrap_or_else(|| "null".to_owned());
             respond(
                 reader.get_mut(),
                 cors.as_deref(),
                 "200 OK",
                 "application/json",
                 &format!(
-                    "{{\"status\":\"ok\",\"protocol\":\"{PROTOCOL_VERSION}\",\"api\":{API_LEVEL},\"chain_id\":\"{chain}\"}}"
+                    "{{\"status\":\"ok\",\"protocol\":\"{PROTOCOL_VERSION}\",\"api\":{API_LEVEL},\"chain_id\":\"{chain}\",\"height\":{height},\"last_block_at\":{last_block_at}}}"
                 ),
             )
         }
@@ -2529,6 +2596,24 @@ mod tests {
         round_trip_with(request, None)
     }
 
+    /// One HTTP exchange against a node with extra allowed origins.
+    fn round_trip_cors(request: &str, cors_origins: Vec<String>) -> String {
+        exchange(
+            ServeState {
+                node: RpcNode::new(),
+                engine: StableEngine::new(Params::default()).expect("params"),
+                amm: Pools::new(),
+                price: WAD,
+                token: None,
+                journal: None,
+                marks: BTreeMap::new(),
+                handles: BTreeMap::new(),
+                cors_origins,
+            },
+            request,
+        )
+    }
+
     /// One HTTP exchange against a node that may require a bearer token.
     fn round_trip_with(request: &str, token: Option<&str>) -> String {
         exchange(
@@ -2541,6 +2626,7 @@ mod tests {
                 journal: None,
                 marks: BTreeMap::new(),
                 handles: BTreeMap::new(),
+                cors_origins: Vec::new(),
             },
             request,
         )
@@ -2582,6 +2668,7 @@ mod tests {
         assert_eq!(none.peers, Vec::<String>::new());
         assert_eq!(none.chain, "devnet");
         assert_eq!(none.producers, Vec::<String>::new());
+        assert_eq!(none.cors_origins, Vec::<String>::new());
 
         let env = Some(PathBuf::from("/from/env"));
         let from_env = serve_options(std::iter::empty(), env.clone()).expect("env");
@@ -2599,6 +2686,8 @@ mod tests {
             "abcd",
             "--producer-seed",
             "00ff",
+            "--cors-origin",
+            "https://portal.drypt.network/",
         ]
         .into_iter()
         .map(String::from);
@@ -2609,6 +2698,11 @@ mod tests {
         assert_eq!(parsed.chain, "testnet");
         assert_eq!(parsed.producers, vec!["abcd".to_owned()]);
         assert_eq!(parsed.producer_seed.as_deref(), Some("00ff"));
+        assert_eq!(
+            parsed.cors_origins,
+            vec!["https://portal.drypt.network".to_owned()],
+            "a configured origin is trimmed of its trailing slash"
+        );
 
         let missing = ["--data-dir"].into_iter().map(String::from);
         assert!(serve_options(missing, None).is_err());
@@ -2616,6 +2710,18 @@ mod tests {
         assert!(serve_options(missing_peer, None).is_err());
         let missing_chain = ["--chain-id"].into_iter().map(String::from);
         assert!(serve_options(missing_chain, None).is_err());
+        let missing_origin = ["--cors-origin"].into_iter().map(String::from);
+        assert!(serve_options(missing_origin, None).is_err());
+
+        // The allowlist is never a wildcard and never a bare host.
+        assert_eq!(
+            cors_origin("https://portal.drypt.network/").expect("valid"),
+            "https://portal.drypt.network"
+        );
+        assert!(cors_origin("*").is_err());
+        assert!(cors_origin("portal.drypt.network").is_err());
+        assert!(cors_origin("https://two words").is_err());
+        assert!(cors_origin("  ").is_err());
     }
 
     #[test]
@@ -2631,6 +2737,7 @@ mod tests {
             journal: None,
             marks: BTreeMap::new(),
             handles: BTreeMap::new(),
+            cors_origins: Vec::new(),
         };
         let raw = hex::encode(
             Ledger::new(Blake3Hasher)
@@ -2681,6 +2788,7 @@ mod tests {
                 journal: None,
                 marks: BTreeMap::new(),
                 handles: BTreeMap::new(),
+                cors_origins: Vec::new(),
             }));
             // One pass makes exactly two requests: status, then block 1.
             for _ in 0..2 {
@@ -2698,6 +2806,7 @@ mod tests {
             journal: None,
             marks: BTreeMap::new(),
             handles: BTreeMap::new(),
+            cors_origins: Vec::new(),
         });
         let synced = sync_once(&format!("http://{addr}"), &follower).expect("sync");
         peer.join().expect("peer");
@@ -2843,6 +2952,9 @@ mod tests {
         let health = round_trip("GET /health HTTP/1.1\r\nHost: drypt\r\n\r\n");
         assert!(health.starts_with("HTTP/1.1 200 OK"), "{health}");
         assert!(health.contains("drypt/0"), "{health}");
+        // A monitor can tell alive from stalled: height and tip arrival time.
+        assert!(health.contains("\"height\":0"), "{health}");
+        assert!(health.contains("\"last_block_at\":null"), "{health}");
         let missing = round_trip("GET /nope HTTP/1.1\r\nHost: drypt\r\n\r\n");
         assert!(missing.starts_with("HTTP/1.1 404 Not Found"), "{missing}");
     }
@@ -2880,6 +2992,23 @@ mod tests {
             preflight.starts_with("HTTP/1.1 403 Forbidden"),
             "{preflight}"
         );
+
+        // An operator-configured origin is allowed and echoed exactly as the
+        // browser sent it, and its preflight succeeds.
+        let configured = vec!["https://portal.drypt.network".to_owned()];
+        let request = "GET /health HTTP/1.1\r\nHost: drypt\r\nOrigin: https://Portal.Drypt.Network\r\n\r\n";
+        let response = round_trip_cors(request, configured.clone());
+        assert!(
+            response.contains("Access-Control-Allow-Origin: https://Portal.Drypt.Network"),
+            "{response}"
+        );
+        let preflight = "OPTIONS /rpc HTTP/1.1\r\nHost: drypt\r\nOrigin: https://portal.drypt.network\r\nAccess-Control-Request-Method: POST\r\n\r\n";
+        assert!(
+            round_trip_cors(preflight, configured.clone()).starts_with("HTTP/1.1 204 No Content"),
+        );
+        // A near miss is still foreign.
+        let near = "GET /health HTTP/1.1\r\nHost: drypt\r\nOrigin: https://portal.drypt.network.evil.example\r\n\r\n";
+        assert!(!round_trip_cors(near, configured).contains("Access-Control-Allow-Origin"));
 
         // Clients without an Origin (curl, the shell's health probe) work.
         let curl = round_trip("GET /health HTTP/1.1\r\nHost: drypt\r\n\r\n");
@@ -2947,6 +3076,7 @@ mod tests {
             journal: None,
             marks: BTreeMap::new(),
             handles: BTreeMap::new(),
+            cors_origins: Vec::new(),
         };
         let opened = handle_vault(&mut state, r#"{"action":"open"}"#);
         assert!(opened.contains("opened vault 1"), "{opened}");
@@ -3004,6 +3134,7 @@ mod tests {
             journal: None,
             marks: BTreeMap::new(),
             handles: BTreeMap::new(),
+            cors_origins: Vec::new(),
         };
         let native = hex::encode(NATIVE_ASSET);
         let solr = hex::encode([1u8; 32]);
@@ -3160,6 +3291,7 @@ mod tests {
             journal: None,
             marks: BTreeMap::new(),
             handles: BTreeMap::new(),
+            cors_origins: Vec::new(),
         };
         let registered = handle_asset(
             &mut state,
@@ -3200,6 +3332,7 @@ mod tests {
             journal: None,
             marks: BTreeMap::new(),
             handles: BTreeMap::new(),
+            cors_origins: Vec::new(),
         };
         let answer = handle_asset(&mut replayed, &body, true);
         assert!(answer.contains("replayed mint"), "{answer}");
