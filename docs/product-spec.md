@@ -50,7 +50,10 @@ block, so the node verifies it when the block applies and a restart rebuilds
 the minted totals from the block log. A record registers its own descriptor and
 must back a note the same block creates, so an authorisation cannot be
 separated from the note it minted. The portal generates an issuer seed in the
-page and keeps it in local storage; the node never stores it. The native unit
+page and keeps it in encrypted custody (the vault; plain local storage only
+when no vault is installed), and it never reaches the node. A sealed mark
+awaiting publication is stashed in custody too - it is public identity, not a
+secret - so a failed publication can be retried while the key still exists. The native unit
 has no issuer and stays on the devnet faucet, whose total is journaled.
 
 The remaining limits: a mint authorises a *public* amount but the note it backs
@@ -110,3 +113,12 @@ the security aesthetic: every pixel that is not information is removed.
   tool.
 - Circulating supply under shielding: needs a range proof or a public burn.
 - Asset-pair AMM pools and the stable unit's collateral asset.
+- Issuer finality at mint: mint and renounce are two signed records, so a
+  window of open supply exists between them. A `final` flag on the mint record
+  would fix supply in the same block the coin is born and let the seed be
+  destroyed synchronously. It changes consensus (`apply_mint`), so it waits on
+  G0.
+- Native unit naming: the native descriptor is `Drypt`/`DRYPT`, so a brand coin
+  minted under the same ticker collides in the registry. Decide before the
+  first mint: rename the native descriptor, or mint the brand coin under a
+  distinct ticker.
