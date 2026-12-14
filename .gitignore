@@ -11,3 +11,5 @@ portal/public/wasm
 *.log
 .env
 .env.*
+.list-check
+.test-bins
