@@ -13,18 +13,23 @@ import {
   type BlockWindow,
 } from "../rpc";
 import type { AmmPoolView, AmmQuote } from "../sandbox";
-import { waveElement } from "../wave.ts";
+import { spanLabel, waveElement } from "../wave.ts";
 import {
   chainSeries,
   latestMinted,
   loadPriceSamples,
-  priceSeries,
   pricesOf,
   recordPrices,
   savePriceSamples,
   supplySeries,
   walletSeries,
 } from "../wave-data.ts";
+import {
+  latestBySource,
+  loadPriceFeed,
+  quoteWaves,
+  type PriceQuote,
+} from "../prices.ts";
 import { assetLink, assetScanText, inAppLink, mintMarkSvg, openMark } from "../mint-mark.ts";
 import {
   arm,
@@ -109,6 +114,8 @@ export function mountTrade(root: HTMLElement): () => void {
   let series: AssetSeries[] = [];
   let preview: BlockWindow | null = null;
   let prices = loadPriceSamples();
+  let feed: PriceQuote[] = [];
+  let feedError: string | null = null;
 
   const registrySlot = el("div", { class: "slot", "aria-live": "polite" });
   const registryCount = el("h2", {}, "Minted registry");
@@ -175,6 +182,12 @@ export function mountTrade(root: HTMLElement): () => void {
 
   function symbolOf(id: string): string {
     return entryOf(id)?.symbol ?? shortHex(id);
+  }
+
+  /** A quote unit: the native unit, a registered asset, or a feed token like USD. */
+  function unitLabel(quote: string): string {
+    if (quote === NATIVE) return "DRYPT";
+    return /^[0-9a-f]{64}$/.test(quote) ? symbolOf(quote) : quote;
   }
 
   function currentPair(): { a: string; b: string } | null {
@@ -503,22 +516,44 @@ export function mountTrade(root: HTMLElement): () => void {
         );
       }
     } else if (waveLayer === "price") {
-      const priced = registry.filter((entry) => entry.id !== NATIVE && poolsOf(entry.id) > 0);
-      if (priced.length === 0) {
+      const waves = quoteWaves(prices, feed, NATIVE);
+      if (waves.length === 0) {
         body.append(
-          el("p", { class: "wave-note" }, "No pools yet: open one below and its price starts recording."),
+          el(
+            "p",
+            { class: "wave-note" },
+            "No prices yet: open a pool below, or publish a feed at feeds/prices.json.",
+          ),
         );
       }
-      for (const entry of priced) {
+      for (const wave of waves) {
         body.append(
-          waveElement(priceSeries(prices, entry.id), {
-            label: `${entry.symbol} · DRYPT`,
+          waveElement(wave.marks, {
+            label: `${symbolOf(wave.asset)} · ${unitLabel(wave.quote)}`,
             tone: "price",
             compact: true,
             format: (value) => value.toFixed(4),
-            empty: "Waiting for the next pool read.",
+            empty: "Waiting for the next observation.",
           }),
         );
+      }
+      if (feedError) {
+        body.append(el("p", { class: "wave-note" }, `Price feed: ${feedError}`));
+      }
+      const latest = latestBySource(feed);
+      if (latest.length > 0) {
+        const now = Date.now();
+        const sources = el("ul", { class: "wave-sources" });
+        for (const quote of latest) {
+          sources.append(
+            el(
+              "li",
+              {},
+              `${symbolOf(quote.asset)} ${quote.price} ${unitLabel(quote.quote)} · ${quote.source} · ${spanLabel(quote.at, now)} ago`,
+            ),
+          );
+        }
+        body.append(sources);
       }
     } else if (waveLayer === "wallet") {
       const assetId = selected ?? NATIVE;
@@ -593,6 +628,26 @@ export function mountTrade(root: HTMLElement): () => void {
   function samplePrices(): void {
     prices = recordPrices(prices, pricesOf(pools), Date.now());
     savePriceSamples(prices);
+  }
+
+  /** Re-reads the pool sandbox so a mark keeps landing while the screen is open. */
+  async function refreshPools(): Promise<void> {
+    try {
+      const state = await amm({ action: "status" });
+      pools = state.pools;
+      samplePrices();
+      if (waveLayer === "price") renderWaves();
+    } catch {
+      // The observatory is not a gate: a missed beat keeps the marks already drawn.
+    }
+  }
+
+  /** Loads the public price feed, if a venue published one. */
+  async function loadFeed(): Promise<void> {
+    const result = await loadPriceFeed("feeds/prices.json");
+    feed = result.quotes;
+    feedError = result.error;
+    if (waveLayer === "price") renderWaves();
   }
 
   function renderDetail(): void {
@@ -994,6 +1049,7 @@ export function mountTrade(root: HTMLElement): () => void {
       scheduleQuote();
       void loadMarks();
       void loadWaveHistory();
+      void loadFeed();
     } catch (error) {
       registrySlot.replaceChildren(
         problem("Market unreachable", nodeProblem(error), () => void load()),
@@ -1076,5 +1132,9 @@ export function mountTrade(root: HTMLElement): () => void {
   renderPool();
   renderQuote();
   void load();
-  return () => window.clearTimeout(debounce);
+  const sampler = window.setInterval(() => void refreshPools(), 30_000);
+  return () => {
+    window.clearTimeout(debounce);
+    window.clearInterval(sampler);
+  };
 }

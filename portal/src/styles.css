@@ -3179,6 +3179,21 @@ input[type="checkbox"]:focus-visible {
   line-height: 1.5;
 }
 
+/* The venues behind the price layer: source, unit and age on one quiet line. */
+.wave-sources {
+  display: grid;
+  gap: 4px;
+  margin: 2px 0 0;
+  padding: 10px 0 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.03em;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
 @media (max-width: 560px) {
   .wave-axis-row span:nth-child(2) {
     display: none;
