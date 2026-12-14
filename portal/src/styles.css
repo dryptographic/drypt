@@ -2973,3 +2973,218 @@ input[type="checkbox"]:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* The dryp wave: droplets on a waterline, one observation per mark, no
+   candle body and no wick. The figure is a plate like every other card; the
+   only ink is the line and the marks, so a wave reads at a glance and never
+   implies data it does not have. */
+.wave-panel {
+  display: grid;
+  gap: 16px;
+}
+
+.wave-panel-head {
+  display: flex;
+  gap: 18px;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.wave-panel-head h2 {
+  margin: 0;
+}
+
+.wave-panel-head .card-note {
+  max-width: 56ch;
+  margin: 0;
+}
+
+.wave-layers {
+  display: flex;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.wave-layer {
+  appearance: none;
+  margin-bottom: -1px;
+  padding: 9px 14px;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  background: none;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    color var(--fast) var(--ease),
+    border-color var(--fast) var(--ease);
+}
+
+.wave-layer:hover {
+  color: var(--text);
+}
+
+.wave-layer[aria-selected="true"] {
+  color: var(--text);
+  border-bottom-color: var(--accent-bright);
+}
+
+.wave-layer:focus-visible {
+  outline: 1px solid var(--accent-bright);
+  outline-offset: -1px;
+}
+
+.wave-body {
+  display: grid;
+  gap: 22px;
+}
+
+.wave {
+  margin: 0;
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.wave-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wave-label {
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.wave-svg {
+  display: block;
+  width: 100%;
+  max-width: 720px;
+  height: auto;
+}
+
+.wave-grid {
+  stroke: var(--hairline);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.wave-line {
+  stroke: var(--accent);
+  stroke-width: 1;
+  opacity: 0.55;
+}
+
+.wave-zero {
+  stroke: var(--faint);
+  stroke-width: 1;
+  stroke-dasharray: 2 4;
+  opacity: 0.8;
+}
+
+.wave-mark {
+  fill: var(--accent-bright);
+}
+
+.wave-tone-mint .wave-mark {
+  fill: var(--value);
+}
+
+.wave-tone-mint .wave-line {
+  stroke: var(--value);
+}
+
+.wave-tone-price .wave-mark {
+  fill: var(--ok);
+}
+
+.wave-tone-price .wave-line {
+  stroke: var(--ok);
+}
+
+.wave-tone-wallet .wave-mark {
+  fill: var(--warn);
+}
+
+.wave-tone-wallet .wave-line {
+  stroke: var(--warn);
+}
+
+.wave-tone-nullifiers .wave-mark {
+  fill: var(--sky);
+}
+
+.wave-tone-nullifiers .wave-line {
+  stroke: var(--sky);
+}
+
+.wave-axis-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: 720px;
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.04em;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.wave-axis-row span:nth-child(2) {
+  text-align: center;
+}
+
+.wave-axis-row span:last-child {
+  text-align: right;
+}
+
+.wave-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 68px;
+  padding: 10px 0;
+  color: var(--muted);
+}
+
+.wave-empty p {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.wave-empty-mark {
+  width: 16px;
+  height: 20px;
+  flex: none;
+}
+
+.wave-empty-mark .wave-mark {
+  fill: var(--faint);
+}
+
+.wave-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+@media (max-width: 560px) {
+  .wave-axis-row span:nth-child(2) {
+    display: none;
+  }
+
+  .wave-axis-row {
+    justify-content: space-between;
+  }
+}

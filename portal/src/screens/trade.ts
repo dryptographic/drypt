@@ -1,6 +1,30 @@
-import { formatWad, parseWad, shortHex } from "../format";
-import { amm, asset, type AmmAction, type AmmState, type AssetView } from "../rpc";
+import { formatUnits, formatWad, parseWad, shortHex } from "../format";
+import { loadHistory } from "../history.ts";
+import {
+  amm,
+  asset,
+  fetchBlocks,
+  fetchSeries,
+  fetchStatus,
+  type AmmAction,
+  type AmmState,
+  type AssetSeries,
+  type AssetView,
+  type BlockWindow,
+} from "../rpc";
 import type { AmmPoolView, AmmQuote } from "../sandbox";
+import { waveElement } from "../wave.ts";
+import {
+  chainSeries,
+  latestMinted,
+  loadPriceSamples,
+  priceSeries,
+  pricesOf,
+  recordPrices,
+  savePriceSamples,
+  supplySeries,
+  walletSeries,
+} from "../wave-data.ts";
 import { assetLink, assetScanText, inAppLink, mintMarkSvg, openMark } from "../mint-mark.ts";
 import {
   arm,
@@ -79,9 +103,17 @@ export function mountTrade(root: HTMLElement): () => void {
   /** Marks that failed to open: retried never, shown as unreadable. */
   const unreadableMarks = new Set<string>();
 
+  /** The observatory: the same block window and registry, drawn as waves. */
+  type WaveLayer = "supply" | "price" | "flow" | "activity" | "wallet";
+  let waveLayer: WaveLayer = "supply";
+  let series: AssetSeries[] = [];
+  let preview: BlockWindow | null = null;
+  let prices = loadPriceSamples();
+
   const registrySlot = el("div", { class: "slot", "aria-live": "polite" });
   const registryCount = el("h2", {}, "Minted registry");
   const registryTable = el("div", { class: "market-table-host" });
+  const waveSlot = el("div", { class: "slot wave-slot" });
   const detailSlot = el("div", { class: "slot" });
   const poolSlot = el("div", { class: "slot", "aria-live": "polite" });
   const quoteSlot = el("div", { class: "slot", "aria-live": "polite" });
@@ -270,6 +302,7 @@ export function mountTrade(root: HTMLElement): () => void {
     selected = entry.id;
     renderRegistry();
     renderDetail();
+    renderWaves();
     if (registry.some((item) => item.id === NATIVE) && entry.id !== NATIVE) {
       assetA.value = entry.id;
       assetB.value = NATIVE;
@@ -395,6 +428,171 @@ export function mountTrade(root: HTMLElement): () => void {
         ),
       );
     }
+  }
+
+  /**
+   * One observatory panel, five switchable layers over the same data: minted
+   * supply per asset, recorded pool prices, the chain's net flow and activity,
+   * and this wallet's own flow. Nothing is invented where a layer has no data.
+   */
+  function renderWaves(): void {
+    const layers: Array<[WaveLayer, string]> = [
+      ["supply", "Supply"],
+      ["price", "Pool price"],
+      ["flow", "Chain flow"],
+      ["activity", "Block activity"],
+      ["wallet", "Your flow"],
+    ];
+    const tabs = el("div", { class: "wave-layers", role: "tablist", "aria-label": "Wave layer" });
+    for (const [id, label] of layers) {
+      const tab = el(
+        "button",
+        {
+          class: "wave-layer",
+          type: "button",
+          role: "tab",
+          id: `wave-tab-${id}`,
+          "aria-controls": "wave-panel",
+          "data-layer": id,
+          "aria-selected": String(waveLayer === id),
+          tabindex: waveLayer === id ? "0" : "-1",
+        },
+        label,
+      );
+      tab.addEventListener("click", () => {
+        waveLayer = id;
+        renderWaves();
+        // The panel is rebuilt, so the clicked tab is a new node: keep focus
+        // on the selected layer instead of dropping it to the body.
+        waveSlot.querySelector<HTMLElement>(`[data-layer="${id}"]`)?.focus();
+      });
+      tabs.append(tab);
+    }
+    tabs.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      const ids = layers.map(([id]) => id);
+      const step = event.key === "ArrowRight" ? 1 : ids.length - 1;
+      waveLayer = ids[(ids.indexOf(waveLayer) + step) % ids.length];
+      renderWaves();
+      waveSlot.querySelector<HTMLElement>(`[data-layer="${waveLayer}"]`)?.focus();
+    });
+
+    const body = el("div", {
+      class: "wave-body",
+      id: "wave-panel",
+      role: "tabpanel",
+      "aria-labelledby": `wave-tab-${waveLayer}`,
+      tabindex: "0",
+    });
+    if (waveLayer === "supply") {
+      if (series.length === 0) {
+        body.append(el("p", { class: "wave-note" }, "No minted assets on this node yet."));
+      }
+      for (const entry of series) {
+        body.append(
+          waveElement(supplySeries(entry), {
+            label: `${entry.symbol} · ${formatUnits(latestMinted(entry), entry.decimals)} minted`,
+            tone: "mint",
+            compact: true,
+            format: (value) =>
+              formatUnits(BigInt(Math.max(0, Math.round(value))), entry.decimals),
+            summary: `${formatUnits(latestMinted(entry), entry.decimals)} ${entry.symbol} minted.`,
+            empty: "No timed supply points yet.",
+          }),
+        );
+      }
+    } else if (waveLayer === "price") {
+      const priced = registry.filter((entry) => entry.id !== NATIVE && poolsOf(entry.id) > 0);
+      if (priced.length === 0) {
+        body.append(
+          el("p", { class: "wave-note" }, "No pools yet: open one below and its price starts recording."),
+        );
+      }
+      for (const entry of priced) {
+        body.append(
+          waveElement(priceSeries(prices, entry.id), {
+            label: `${entry.symbol} · DRYPT`,
+            tone: "price",
+            compact: true,
+            format: (value) => value.toFixed(4),
+            empty: "Waiting for the next pool read.",
+          }),
+        );
+      }
+    } else if (waveLayer === "wallet") {
+      const assetId = selected ?? NATIVE;
+      body.append(
+        waveElement(walletSeries(loadHistory(), assetId), {
+          label: `Your flow · ${symbolOf(assetId)}`,
+          tone: "wallet",
+          summary: "A send pulls the line down; a receive or mint lifts it.",
+          empty: "No local activity for this coin yet.",
+        }),
+      );
+    } else {
+      const chain = preview ? chainSeries(preview) : { flow: [], activity: [] };
+      body.append(
+        waveElement(waveLayer === "flow" ? chain.flow : chain.activity, {
+          label:
+            waveLayer === "flow"
+              ? "Chain flow · notes − nullifiers"
+              : "Block activity · notes + nullifiers",
+          tone: waveLayer === "flow" ? "notes" : "nullifiers",
+          summary: "Marks sit where this node first saw a block; drypt headers carry no clock.",
+          empty: "No timed blocks yet - this node has not recorded arrival times.",
+        }),
+      );
+    }
+
+    waveSlot.replaceChildren(
+      el(
+        "section",
+        { class: "card wave-panel" },
+        el(
+          "header",
+          { class: "wave-panel-head" },
+          el(
+            "div",
+            {},
+            el("p", { class: "eyebrow" }, "Observatory"),
+            el("h2", {}, "Dryptographic waves"),
+          ),
+          el(
+            "p",
+            { class: "card-note" },
+            "Droplets, not candles: each mark is one observation on a waterline. Time is when this node first saw the block, never a consensus clock.",
+          ),
+        ),
+        tabs,
+        body,
+      ),
+    );
+  }
+
+  /** Reads the chain and registry history behind the waves, without gating the screen. */
+  async function loadWaveHistory(): Promise<void> {
+    try {
+      const status = await fetchStatus();
+      const count = Math.min(128, status.height);
+      const from = Math.max(1, status.height - count + 1);
+      const [nextSeries, window] = await Promise.all([
+        fetchSeries(),
+        count === 0 ? Promise.resolve(null) : fetchBlocks(from, count),
+      ]);
+      series = nextSeries;
+      preview = window;
+      renderWaves();
+    } catch {
+      // The observatory is not a gate: a node that cannot answer it leaves the
+      // rest of the Market working.
+    }
+  }
+
+  /** Keeps one price mark per change, for the pool-price layer. */
+  function samplePrices(): void {
+    prices = recordPrices(prices, pricesOf(pools), Date.now());
+    savePriceSamples(prices);
   }
 
   function renderDetail(): void {
@@ -653,10 +851,12 @@ export function mountTrade(root: HTMLElement): () => void {
       pools = state.pools;
       quote = state.quote;
       quoteError = state.error;
+      samplePrices();
       renderPool();
       renderQuote();
       renderRegistry();
       renderDetail();
+      renderWaves();
       if (state.error) {
         refuse(state.error);
       } else {
@@ -785,12 +985,15 @@ export function mountTrade(root: HTMLElement): () => void {
       fillFrom();
       pools = state.pools;
       if (state.error) feedback.textContent = state.error;
+      samplePrices();
       renderRegistry();
       renderDetail();
       renderPool();
       renderQuote();
+      renderWaves();
       scheduleQuote();
       void loadMarks();
+      void loadWaveHistory();
     } catch (error) {
       registrySlot.replaceChildren(
         problem("Market unreachable", nodeProblem(error), () => void load()),
@@ -809,6 +1012,7 @@ export function mountTrade(root: HTMLElement): () => void {
       "sandbox",
     ),
     registrySlot,
+    waveSlot,
     detailSlot,
     el(
       "section",
