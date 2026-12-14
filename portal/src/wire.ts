@@ -40,8 +40,39 @@ export type BlockView = {
   encoded: string;
 };
 
-/** A block without its payload, for browsing the chain. */
-export type BlockHead = { height: number; id: string; notes: number; nullifiers: number };
+/**
+ * A block without its payload, for browsing the chain.
+ *
+ * `observed_at` is when the node first saw the block, Unix milliseconds. It
+ * is node metadata, not consensus: a drypt header carries no clock. It is
+ * null for a block stored before the node recorded arrival times.
+ */
+export type BlockHead = {
+  height: number;
+  id: string;
+  notes: number;
+  nullifiers: number;
+  observed_at: number | null;
+};
+
+/** One point in an asset's minted-supply history. */
+export type SeriesPoint = {
+  /** The block that moved the total, or 0 for the genesis point. */
+  height: number;
+  /** When the node first saw that block, Unix milliseconds. */
+  observed_at: number | null;
+  /** Total minted after the block, a decimal string: it is a u128. */
+  minted: string;
+};
+
+/** The minted-supply history of one asset, oldest first. */
+export type AssetSeries = {
+  id: string;
+  symbol: string;
+  /** Display precision, so a client can format a point. */
+  decimals: number;
+  points: SeriesPoint[];
+};
 
 /** A window of the chain, oldest first. `from` is the first height it holds. */
 export type BlockWindow = { from: number; tip: number; blocks: BlockHead[] };
@@ -73,6 +104,7 @@ export type Request =
   | { method: "note"; params: { commitment: string } }
   | { method: "block"; params: { height: number } }
   | { method: "blocks"; params: { from: number; count: number } }
+  | { method: "series" }
   | { method: "nullifier"; params: { nullifier: string } }
   | { method: "assets" }
   | { method: "asset"; params: { id: string } }
@@ -88,6 +120,7 @@ export type Response =
   | { note: NoteView | null }
   | { block: BlockView | null }
   | { blocks: BlockWindow }
+  | { series: AssetSeries[] }
   | { nullifier: NullifierView }
   | { assets: AssetView[] }
   | { asset: AssetView | null }
@@ -109,6 +142,10 @@ export function blockRequest(height: number): Request {
 
 export function blocksRequest(from: number, count: number): Request {
   return { method: "blocks", params: { from, count } };
+}
+
+export function seriesRequest(): Request {
+  return { method: "series" };
 }
 
 export function nullifierRequest(nullifier: string): Request {
@@ -208,12 +245,35 @@ export function decodeBlockView(value: unknown): BlockView {
 
 export function decodeBlockHead(value: unknown): BlockHead {
   const head = object(value, "block head");
-  exact(head, "block head", ["height", "id", "notes", "nullifiers"]);
+  exact(head, "block head", ["height", "id", "notes", "nullifiers", "observed_at"]);
   return {
     height: count(head.height, "block head.height"),
     id: text(head.id, "block head.id"),
     notes: count(head.notes, "block head.notes"),
     nullifiers: count(head.nullifiers, "block head.nullifiers"),
+    observed_at: nullable(head.observed_at, (raw) => count(raw, "block head.observed_at")),
+  };
+}
+
+export function decodeSeriesPoint(value: unknown): SeriesPoint {
+  const point = object(value, "series point");
+  exact(point, "series point", ["height", "observed_at", "minted"]);
+  return {
+    height: count(point.height, "series point.height"),
+    observed_at: nullable(point.observed_at, (raw) => count(raw, "series point.observed_at")),
+    minted: wad(point.minted, "series point.minted"),
+  };
+}
+
+export function decodeAssetSeries(value: unknown): AssetSeries {
+  const series = object(value, "asset series");
+  exact(series, "asset series", ["id", "symbol", "decimals", "points"]);
+  if (!Array.isArray(series.points)) malformed("asset series.points", "an array");
+  return {
+    id: text(series.id, "asset series.id"),
+    symbol: text(series.symbol, "asset series.symbol"),
+    decimals: count(series.decimals, "asset series.decimals"),
+    points: series.points.map((point) => decodeSeriesPoint(point)),
   };
 }
 
@@ -268,6 +328,7 @@ const RESPONSE_TAGS = [
   "note",
   "block",
   "blocks",
+  "series",
   "nullifier",
   "assets",
   "asset",
@@ -297,6 +358,10 @@ export function decodeResponse(value: unknown): Response {
       return { block: envelope.block === null ? null : decodeBlockView(envelope.block) };
     case "blocks":
       return { blocks: decodeBlockWindow(envelope.blocks) };
+    case "series": {
+      if (!Array.isArray(envelope.series)) malformed("series", "an array");
+      return { series: envelope.series.map((entry) => decodeAssetSeries(entry)) };
+    }
     case "nullifier":
       return { nullifier: decodeNullifierView(envelope.nullifier) };
     case "assets": {

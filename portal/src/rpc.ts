@@ -34,10 +34,12 @@ import {
   draftRequest,
   noteRequest,
   nullifierRequest,
+  seriesRequest,
   statusRequest,
   submitRequest,
 } from "./wire";
 import type {
+  AssetSeries,
   AssetView as WireAssetView,
   BlockView,
   BlockWindow,
@@ -48,6 +50,7 @@ import type {
 } from "./wire";
 
 export type {
+  AssetSeries,
   BlockHead,
   BlockView,
   BlockWindow,
@@ -186,7 +189,7 @@ function failed(envelope: { error: RpcError }): Error {
 }
 
 /** The HTTP surface this portal needs from a node. */
-export const NODE_API = 2;
+export const NODE_API = 3;
 
 /** Liveness (`GET /health`), plus the wire protocol and API level. */
 export async function fetchHealth(): Promise<{
@@ -258,6 +261,14 @@ export async function fetchBlocks(from: number, count: number): Promise<BlockWin
   if ("error" in response) throw failed(response);
   if (!("blocks" in response)) throw new Error("Unexpected response to blocks.");
   return response.blocks;
+}
+
+/** Minted-supply history for every registered non-native asset, by id. */
+export async function fetchSeries(): Promise<AssetSeries[]> {
+  const response = decodeResponse(await post("/rpc", seriesRequest()));
+  if ("error" in response) throw failed(response);
+  if (!("series" in response)) throw new Error("Unexpected response to series.");
+  return response.series;
 }
 
 /** Whether a nullifier is spent. */

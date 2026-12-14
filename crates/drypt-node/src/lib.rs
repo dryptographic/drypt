@@ -12,8 +12,9 @@ use drypt_asset::{Asset, AssetError, AssetId, Mint, Registry, Renounce};
 use drypt_crypto::{Blake3Hasher, dsa_sign, dsa_verify, dsa_verifying_key, hash_parts};
 use drypt_ledger::{Block, Ledger, NodeHasher, network_id};
 use drypt_rpc::{
-    AssetView, BlockHead, BlockView, BlockWindow, MAX_BLOCK_WINDOW, NoteView, NullifierView,
-    PROTOCOL_VERSION, Request, Response, RpcError, Status, decode_request, encode_response,
+    AssetSeries, AssetView, BlockHead, BlockView, BlockWindow, MAX_BLOCK_WINDOW, NoteView,
+    NullifierView, PROTOCOL_VERSION, Request, Response, RpcError, SeriesPoint, Status,
+    decode_request, encode_response,
 };
 
 mod store;
@@ -43,13 +44,45 @@ fn block_view(block: &Block) -> BlockView {
 }
 
 /// One applied block without its payload.
-fn block_head(block: &Block) -> BlockHead {
+fn block_head(block: &Block, observed_at: Option<u64>) -> BlockHead {
     BlockHead {
         height: block.header.height,
         id: hex::encode(block.header.id(&Blake3Hasher)),
         notes: block.notes.len() as u64,
         nullifiers: block.nullifiers.len() as u64,
+        observed_at,
     }
+}
+
+/// Most points one asset's supply history returns. A mint is rare, so this
+/// only trims a chain that has minted the same asset hundreds of times; the
+/// shape is kept by sampling evenly and always keeping the latest total.
+pub const MAX_SERIES_POINTS: usize = 128;
+
+/// Wall clock in Unix milliseconds, the unit every observed-at value uses.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
+/// Evenly thins a monotonic series, keeping the first point, the last total
+/// and enough points in between to read the shape.
+fn downsample(mut points: Vec<SeriesPoint>) -> Vec<SeriesPoint> {
+    if points.len() <= MAX_SERIES_POINTS {
+        return points;
+    }
+    let last = points.pop().expect("a series longer than the cap is not empty");
+    let step = points.len().div_ceil(MAX_SERIES_POINTS - 1);
+    let mut kept: Vec<SeriesPoint> = points
+        .into_iter()
+        .enumerate()
+        .filter(|(index, _)| index % step == 0)
+        .map(|(_, point)| point)
+        .collect();
+    kept.push(last);
+    kept
 }
 
 /// One registry entry as the contract's client view.
@@ -125,6 +158,9 @@ pub struct Node {
     store: Option<BlockLog>,
     /// Every applied block in order: the chain a client can browse.
     blocks: Vec<Block>,
+    /// When each block in `blocks` was first seen, Unix ms, parallel to it.
+    /// None is a legacy log line written before arrival times were recorded.
+    seen_at: Vec<Option<u64>>,
     /// The validator set a restricted network accepts blocks from, as key
     /// commitments. Empty is the open devnet, where anyone may extend.
     producers: BTreeSet<[u8; 32]>,
@@ -152,6 +188,7 @@ impl Node {
             assets: Registry::new(),
             store: None,
             blocks: Vec::new(),
+            seen_at: Vec::new(),
             producers: BTreeSet::new(),
             producer_seed: None,
         }
@@ -181,11 +218,12 @@ impl Node {
             assets: Registry::new(),
             store: Some(log),
             blocks: Vec::new(),
+            seen_at: Vec::new(),
             producers: BTreeSet::new(),
             producer_seed: None,
         };
-        for (index, block) in blocks.iter().enumerate() {
-            if let Err(error) = node.apply(block) {
+        for (index, (block, observed_at)) in blocks.iter().enumerate() {
+            if let Err(error) = node.apply(block, *observed_at) {
                 return Err(StoreError::Corrupt {
                     path,
                     line: index as u64 + 1,
@@ -200,7 +238,7 @@ impl Node {
     ///
     /// The issuance rule runs first on a registry copy, so a block that the
     /// ledger accepts can never leave an unverified mint behind.
-    fn apply(&mut self, block: &Block) -> Result<(), String> {
+    fn apply(&mut self, block: &Block, observed_at: Option<u64>) -> Result<(), String> {
         self.check_producer(block)?;
         let first = self.ledger.note_count();
         let mut assets = self.assets.clone();
@@ -210,6 +248,7 @@ impl Node {
         self.assets = assets;
         self.index_notes(block, first);
         self.blocks.push(block.clone());
+        self.seen_at.push(observed_at);
         Ok(())
     }
 
@@ -301,6 +340,17 @@ impl Node {
         &self.ledger
     }
 
+    /// The current chain height.
+    pub fn height(&self) -> u64 {
+        self.ledger.header().height
+    }
+
+    /// When this node first saw the tip block, Unix milliseconds. None at
+    /// genesis, or when the tip came from a legacy log line with no time.
+    pub fn tip_observed_at(&self) -> Option<u64> {
+        self.seen_at.last().copied().flatten()
+    }
+
     /// The asset registry this node serves.
     pub fn assets(&self) -> &Registry {
         &self.assets
@@ -335,6 +385,7 @@ impl Node {
             Request::Note { commitment } => self.note(&commitment),
             Request::Block { height } => Response::Block(self.block(height)),
             Request::Blocks { from, count } => Response::Blocks(self.blocks_window(from, count)),
+            Request::Series => Response::Series(self.asset_series()),
             Request::Nullifier { nullifier } => self.nullifier(&nullifier),
             Request::Assets => Response::Assets(self.assets.list().map(asset_view).collect()),
             Request::Asset { id } => self.asset(&id),
@@ -411,11 +462,60 @@ impl Node {
         let blocks = self
             .blocks
             .iter()
-            .filter(|block| block.header.height >= from)
+            .enumerate()
+            .filter(|(_, block)| block.header.height >= from)
             .take(count.min(MAX_BLOCK_WINDOW) as usize)
-            .map(block_head)
+            .map(|(index, block)| block_head(block, self.seen_at.get(index).copied().flatten()))
             .collect();
         BlockWindow { from, tip, blocks }
+    }
+
+    /// Minted-supply history per registered asset, oldest first.
+    ///
+    /// A mint is chain state, so the whole series is re-derived from the block
+    /// log: no index is trusted and a restart cannot change it. The native
+    /// unit is excluded because its devnet faucet total is sandbox state, not
+    /// chain state. `minted` is a decimal string because it is a `u128`.
+    fn asset_series(&self) -> Vec<AssetSeries> {
+        let mut totals: BTreeMap<AssetId, u128> = BTreeMap::new();
+        let mut points: BTreeMap<AssetId, Vec<SeriesPoint>> = BTreeMap::new();
+        for (index, block) in self.blocks.iter().enumerate() {
+            let observed_at = self.seen_at.get(index).copied().flatten();
+            for raw in &block.mints {
+                let Ok(mint) = Mint::decode(raw) else {
+                    debug_assert!(false, "a stored block carried an undecodable mint");
+                    continue;
+                };
+                let total = totals.entry(mint.asset).or_insert(0);
+                *total = total.saturating_add(u128::from(mint.amount));
+                points.entry(mint.asset).or_default().push(SeriesPoint {
+                    height: block.header.height,
+                    observed_at,
+                    minted: total.to_string(),
+                });
+            }
+        }
+        // The zero total held from the first block this node saw until the
+        // first mint, so the genesis point carries that first known time.
+        let first_seen = self.seen_at.iter().flatten().next().copied();
+        self.assets
+            .list()
+            .filter(|asset| asset.id != drypt_asset::NATIVE_ASSET)
+            .map(|asset| {
+                let mut series = vec![SeriesPoint {
+                    height: 0,
+                    observed_at: first_seen,
+                    minted: String::from("0"),
+                }];
+                series.extend(points.remove(&asset.id).unwrap_or_default());
+                AssetSeries {
+                    id: hex::encode(asset.id),
+                    symbol: asset.descriptor.symbol.clone(),
+                    decimals: asset.descriptor.decimals,
+                    points: downsample(series),
+                }
+            })
+            .collect()
     }
 
     /// Whether a nullifier is spent. Answered by nullifier alone: no
@@ -566,8 +666,9 @@ impl Node {
                 error.to_string(),
             ));
         }
+        let observed_at = now_ms();
         if let Some(log) = &mut self.store {
-            if let Err(error) = log.append(&block) {
+            if let Err(error) = log.append(&block, observed_at) {
                 return Response::Error(RpcError::new(RpcError::INTERNAL, error.to_string()));
             }
         }
@@ -575,6 +676,7 @@ impl Node {
         self.assets = assets;
         self.index_notes(&block, first);
         self.blocks.push(block);
+        self.seen_at.push(Some(observed_at));
         Response::Submitted { block_id }
     }
 }
@@ -818,6 +920,10 @@ mod tests {
                 assert_eq!(window.blocks[0].height, 1);
                 assert_eq!(window.blocks[0].notes, 1);
                 assert_eq!(window.blocks[0].nullifiers, 1);
+                assert!(
+                    window.blocks[0].observed_at.is_some(),
+                    "an applied block records when this node saw it"
+                );
             }
             other => panic!("expected blocks, got {other:?}"),
         }
@@ -1028,7 +1134,7 @@ mod tests {
         let dir = data_dir("reopen");
         let note_a = [11u8; 32];
         let note_b = [12u8; 32];
-        {
+        let stored_times = {
             let mut node = Node::open(&dir).expect("open");
             let side = Ledger::new(Blake3Hasher);
             let first = draft(&side, vec![note_a], Vec::new());
@@ -1041,9 +1147,26 @@ mod tests {
                 node.handle(Request::Submit { block: second }),
                 Response::Submitted { .. }
             ));
-        }
+            match node.handle(Request::Blocks { from: 1, count: 10 }) {
+                Response::Blocks(window) => {
+                    let times: Vec<_> = window.blocks.iter().map(|head| head.observed_at).collect();
+                    assert!(times.iter().all(Option::is_some), "every block is timed");
+                    times
+                }
+                other => panic!("expected blocks, got {other:?}"),
+            }
+        };
         {
             let mut node = Node::open(&dir).expect("reopen");
+            // Arrival times are node metadata persisted beside the chain, so a
+            // replay reproduces exactly the times the first run recorded.
+            match node.handle(Request::Blocks { from: 1, count: 10 }) {
+                Response::Blocks(window) => {
+                    let times: Vec<_> = window.blocks.iter().map(|head| head.observed_at).collect();
+                    assert_eq!(times, stored_times, "observed-at survives a reopen");
+                }
+                other => panic!("expected blocks, got {other:?}"),
+            }
             let status = status(&mut node);
             assert_eq!(status.height, 2);
             assert_eq!(status.notes, 2);
@@ -1109,6 +1232,31 @@ mod tests {
             ));
         }
         assert_eq!(Node::open(&dir).expect("third open").ledger().header().height, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_legacy_log_line_replays_without_a_time() {
+        let dir = data_dir("legacy");
+        std::fs::create_dir_all(&dir).expect("create data dir");
+        let side = Ledger::new(Blake3Hasher);
+        let raw = draft(&side, vec![[31u8; 32]], Vec::new());
+        let encoded = hex::encode(Block::decode(&hex::decode(&raw).expect("hex")).expect("block").encode());
+        // The format before arrival times were recorded: bare hex, no prefix.
+        std::fs::write(dir.join(BLOCKS_FILE), format!("{encoded}\n")).expect("write legacy log");
+
+        let mut node = Node::open(&dir).expect("a legacy line still opens");
+        assert_eq!(status(&mut node).height, 1);
+        match node.handle(Request::Blocks { from: 1, count: 1 }) {
+            Response::Blocks(window) => {
+                assert_eq!(window.blocks.len(), 1);
+                assert_eq!(
+                    window.blocks[0].observed_at, None,
+                    "a legacy line carries no time and none is invented"
+                );
+            }
+            other => panic!("expected blocks, got {other:?}"),
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1220,6 +1368,33 @@ mod tests {
                 assert_eq!(view.issuer, Some(hex::encode(descriptor.issuer.expect("issuer"))));
             }
             other => panic!("expected assets, got {other:?}"),
+        }
+        // The supply history is derived from the same block that set the total.
+        match node.handle(Request::Series) {
+            Response::Series(series) => {
+                let entry = series
+                    .iter()
+                    .find(|entry| entry.id == hex::encode(id))
+                    .expect("the minted asset has a series");
+                assert_eq!(entry.symbol, descriptor.symbol);
+                assert_eq!(entry.decimals, descriptor.decimals);
+                assert_eq!(entry.points.first().map(|point| point.minted.as_str()), Some("0"));
+                assert!(
+                    entry.points.first().and_then(|point| point.observed_at).is_some(),
+                    "the zero point is placed at the first block this node saw"
+                );
+                assert!(
+                    series
+                        .iter()
+                        .all(|entry| entry.id != hex::encode(drypt_asset::NATIVE_ASSET)),
+                    "the native faucet total is sandbox state, not a chain series"
+                );
+                let last = entry.points.last().expect("a series has a last point");
+                assert_eq!(last.minted, "250");
+                assert_eq!(last.height, 1);
+                assert!(last.observed_at.is_some(), "the mint's block is timed");
+            }
+            other => panic!("expected series, got {other:?}"),
         }
 
         // A restart re-derives the total from the block log alone.

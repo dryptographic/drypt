@@ -53,6 +53,9 @@
         "nullifier": "2222222222222222222222222222222222222222222222222222222222222222"
       }
     },
+    "series": {
+      "method": "series"
+    },
     "status": {
       "method": "status"
     },
@@ -117,7 +120,8 @@
             "height": 1,
             "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "notes": 1,
-            "nullifiers": 0
+            "nullifiers": 0,
+            "observed_at": 1700000000000
           }
         ],
         "from": 1,
@@ -150,6 +154,27 @@
         "nullifier": "2222222222222222222222222222222222222222222222222222222222222222",
         "spent": true
       }
+    },
+    "series": {
+      "series": [
+        {
+          "decimals": 6,
+          "id": "abababababababababababababababababababababababababababababababab",
+          "points": [
+            {
+              "height": 0,
+              "minted": "0",
+              "observed_at": null
+            },
+            {
+              "height": 2,
+              "minted": "1000",
+              "observed_at": 1700000000000
+            }
+          ],
+          "symbol": "SOLR"
+        }
+      ]
     },
     "status": {
       "status": {

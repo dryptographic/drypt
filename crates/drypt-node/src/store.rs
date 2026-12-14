@@ -1,11 +1,16 @@
 //! The durable block log behind a persistent node.
 //!
-//! One append-only file of hex-encoded blocks. Every append is flushed and
-//! synced before the node reports the block as submitted, so an acknowledged
-//! block survives a crash. A torn final line (a crash mid-write) is truncated
-//! away when the log is opened; a malformed line anywhere else is reported as
+//! One append-only file of stored blocks. Every append is flushed and synced
+//! before the node reports the block as submitted, so an acknowledged block
+//! survives a crash. A torn final line (a crash mid-write) is truncated away
+//! when the log is opened; a malformed line anywhere else is reported as
 //! corruption rather than silently skipped, because everything before the tail
 //! was acknowledged and must still be there.
+//!
+//! A line is either `<unix_ms> <hex of the canonical block encoding>` or, for
+//! logs written before arrival times were recorded, the bare hex. The time is
+//! node metadata, not consensus: it is never committed by the block id and a
+//! replay that ignores it produces exactly the same chain.
 
 use std::{
     fs::OpenOptions,
@@ -49,7 +54,8 @@ impl BlockLog {
     ///
     /// A torn final line is truncated back to the last complete block. Any
     /// other undecodable line is an error: it sits before acknowledged data.
-    pub fn open(dir: &Path) -> Result<(Vec<Block>, Self), StoreError> {
+    #[allow(clippy::type_complexity)]
+    pub fn open(dir: &Path) -> Result<(Vec<(Block, Option<u64>)>, Self), StoreError> {
         std::fs::create_dir_all(dir).map_err(|source| StoreError::Io {
             path: dir.to_path_buf(),
             source,
@@ -90,8 +96,8 @@ impl BlockLog {
                 }
                 line += 1;
                 match decode_line(&raw) {
-                    Ok(block) => {
-                        blocks.push(block);
+                    Ok(stored) => {
+                        blocks.push(stored);
                         good += read as u64;
                     }
                     // No newline means the write was cut short: only that tail
@@ -116,7 +122,7 @@ impl BlockLog {
     /// Appends one block durably: written, flushed and synced before it
     /// returns. On failure the file is rolled back to its previous length, so
     /// a later append can never land after a torn line.
-    pub fn append(&mut self, block: &Block) -> Result<(), StoreError> {
+    pub fn append(&mut self, block: &Block, observed_at: u64) -> Result<(), StoreError> {
         let mut file = OpenOptions::new()
             .append(true)
             .open(&self.path)
@@ -131,7 +137,7 @@ impl BlockLog {
                 source,
             })?
             .len();
-        let line = format!("{}\n", hex::encode(block.encode()));
+        let line = format!("{observed_at} {}\n", hex::encode(block.encode()));
         let written = file
             .write_all(line.as_bytes())
             .and_then(|()| file.flush())
@@ -152,9 +158,20 @@ impl BlockLog {
     }
 }
 
-/// One line of the log: hex of the canonical block encoding.
-fn decode_line(raw: &str) -> Result<Block, String> {
+/// One line of the log: an optional arrival time, then hex of the canonical
+/// block encoding. A bare hex line is a legacy entry and carries no time.
+fn decode_line(raw: &str) -> Result<(Block, Option<u64>), String> {
     let line = raw.trim_end_matches(['\r', '\n']);
-    let bytes = hex::decode(line).map_err(|error| format!("not hex: {error}"))?;
-    Block::decode(&bytes).map_err(|error| error.to_string())
+    let (observed_at, encoded) = match line.split_once(' ') {
+        Some((prefix, rest)) if !prefix.is_empty() && prefix.bytes().all(|byte| byte.is_ascii_digit()) => {
+            let at = prefix
+                .parse::<u64>()
+                .map_err(|error| format!("bad arrival time: {error}"))?;
+            (Some(at), rest)
+        }
+        _ => (None, line),
+    };
+    let bytes = hex::decode(encoded).map_err(|error| format!("not hex: {error}"))?;
+    let block = Block::decode(&bytes).map_err(|error| error.to_string())?;
+    Ok((block, observed_at))
 }

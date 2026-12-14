@@ -15,8 +15,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use drypt_rpc::{
-    AssetView, BlockHead, BlockView, BlockWindow, NoteView, NullifierView, PROTOCOL_VERSION,
-    Request, Response, RpcError, Status,
+    AssetSeries, AssetView, BlockHead, BlockView, BlockWindow, NoteView, NullifierView,
+    PROTOCOL_VERSION, Request, Response, RpcError, SeriesPoint, Status,
 };
 use serde_json::json;
 
@@ -32,6 +32,7 @@ fn render() -> String {
         "note": serde_json::to_value(Request::Note { commitment: "00ff".into() }).expect("request"),
         "block": serde_json::to_value(Request::Block { height: 2 }).expect("request"),
         "blocks": serde_json::to_value(Request::Blocks { from: 1, count: 10 }).expect("request"),
+        "series": serde_json::to_value(Request::Series).expect("request"),
         "nullifier": serde_json::to_value(Request::Nullifier {
             nullifier: "22".repeat(32),
         })
@@ -85,8 +86,27 @@ fn render() -> String {
                 id: "aa".repeat(32),
                 notes: 1,
                 nullifiers: 0,
+                observed_at: Some(1_700_000_000_000),
             }],
         }))
+        .expect("response"),
+        "series": serde_json::to_value(Response::Series(vec![AssetSeries {
+            id: "ab".repeat(32),
+            symbol: "SOLR".into(),
+            decimals: 6,
+            points: vec![
+                SeriesPoint {
+                    height: 0,
+                    observed_at: None,
+                    minted: "0".into(),
+                },
+                SeriesPoint {
+                    height: 2,
+                    observed_at: Some(1_700_000_000_000),
+                    minted: "1000".into(),
+                },
+            ],
+        }]))
         .expect("response"),
         "nullifier": serde_json::to_value(Response::Nullifier(NullifierView {
             nullifier: "22".repeat(32),

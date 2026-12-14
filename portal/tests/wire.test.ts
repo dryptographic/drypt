@@ -20,6 +20,7 @@ import {
   encodeRequest,
   noteRequest,
   nullifierRequest,
+  seriesRequest,
   statusRequest,
   submitRequest,
 } from "../src/wire.ts";
@@ -46,6 +47,7 @@ test("request builders match the Rust contract", () => {
     JSON.parse(encodeRequest(nullifierRequest("22".repeat(32)))),
     fixture.requests.nullifier,
   );
+  assert.deepEqual(JSON.parse(encodeRequest(seriesRequest())), fixture.requests.series);
   assert.deepEqual(JSON.parse(encodeRequest(assetsRequest())), fixture.requests.assets);
   assert.deepEqual(
     JSON.parse(encodeRequest(assetRequest("00".repeat(32)))),
@@ -100,7 +102,12 @@ test("the decoder rejects anything off-contract", () => {
     ["a block whose note is not a string", { block: { height: 1, id: "aa", prev: "bb", notes_root: "cc", nullifier_root: "dd", notes: [7], nullifiers: [] } }],
     ["a block window without a tip", { blocks: { from: 1, blocks: [] } }],
     ["a block window whose list is not an array", { blocks: { from: 1, tip: 1, blocks: {} } }],
-    ["a block head with a negative height", { blocks: { from: 1, tip: 1, blocks: [{ height: -1, id: "aa", notes: 0, nullifiers: 0 }] } }],
+    ["a block head with a negative height", { blocks: { from: 1, tip: 1, blocks: [{ height: -1, id: "aa", notes: 0, nullifiers: 0, observed_at: null }] } }],
+    ["a block head with a string time", { blocks: { from: 1, tip: 1, blocks: [{ height: 1, id: "aa", notes: 0, nullifiers: 0, observed_at: "now" }] } }],
+    ["a block head missing its time", { blocks: { from: 1, tip: 1, blocks: [{ height: 1, id: "aa", notes: 0, nullifiers: 0 }] } }],
+    ["a series that is not an array", { series: {} }],
+    ["a series point with a numeric minted total", { series: [{ id: "ab", symbol: "S", decimals: 0, points: [{ height: 1, observed_at: null, minted: 5 }] }] }],
+    ["a series missing its decimals", { series: [{ id: "ab", symbol: "S", points: [] }] }],
     ["a nullifier status that is not a boolean", { nullifier: { nullifier: "22", spent: "yes" } }],
     ["a nullifier status missing the nullifier", { nullifier: { spent: true } }],
     ["a block id that is not a string", { submitted: { block_id: 7 } }],

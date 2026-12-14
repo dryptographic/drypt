@@ -97,7 +97,8 @@ pub fn receive_card_message(
 ///
 /// 1: status/note/block/blocks/nullifier/assets/asset/draft/submit, /vault, /amm, /asset
 /// 2: /directory and the asset mark action
-pub const API_LEVEL: u32 = 2;
+/// 3: the series method and observed-at on block heads
+pub const API_LEVEL: u32 = 3;
 
 /// A request from a client to a drypt node.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,6 +114,9 @@ pub enum Request {
     /// A window of block summaries, oldest first. The node caps `count` at
     /// [`MAX_BLOCK_WINDOW`].
     Blocks { from: u64, count: u64 },
+    /// Minted-supply history for every registered non-native asset, ordered
+    /// by id. Every point is re-derived from the block log.
+    Series,
     /// Whether a nullifier has been spent. It is answered by nullifier alone:
     /// the node never links it to the commitment that produced it.
     Nullifier { nullifier: String },
@@ -142,6 +146,7 @@ pub enum Response {
     Note(Option<NoteView>),
     Block(Option<BlockView>),
     Blocks(BlockWindow),
+    Series(Vec<AssetSeries>),
     Nullifier(NullifierView),
     Assets(Vec<AssetView>),
     Asset(Option<AssetView>),
@@ -201,6 +206,31 @@ pub struct BlockHead {
     pub id: String,
     pub notes: u64,
     pub nullifiers: u64,
+    /// When this node first saw the block, Unix milliseconds. Node metadata,
+    /// not consensus: the header has no clock and the block id never commits
+    /// to this. None for a legacy log line stored before arrival times.
+    pub observed_at: Option<u64>,
+}
+
+/// One point in an asset's minted-supply history.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeriesPoint {
+    /// The block that moved the total, or 0 for the genesis point.
+    pub height: u64,
+    /// When this node first saw that block, Unix milliseconds.
+    pub observed_at: Option<u64>,
+    /// Total minted after the block, as a decimal string: it is a `u128`.
+    pub minted: String,
+}
+
+/// The minted-supply history of one asset, oldest first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssetSeries {
+    pub id: String,
+    pub symbol: String,
+    /// Display precision of the asset, so a client can format a point.
+    pub decimals: u8,
+    pub points: Vec<SeriesPoint>,
 }
 
 /// A window of the chain, oldest first.
@@ -368,6 +398,7 @@ mod tests {
                     id: "aa".into(),
                     notes: 1,
                     nullifiers: 0,
+                    observed_at: Some(1_700_000_000_000),
                 }],
             }),
             Response::Nullifier(NullifierView {
