@@ -207,7 +207,7 @@ fn node_healthy(endpoint: &str) -> bool {
 ///
 /// Kept in step with `drypt_rpc::API_LEVEL`; the shell does not depend on the
 /// rpc crate, and a node that does not advertise this level is not reused.
-const REQUIRED_API: u64 = 2;
+const REQUIRED_API: u64 = 3;
 
 /// What an already-running node on the configured endpoint can offer.
 #[derive(Debug, PartialEq, Eq)]
@@ -888,9 +888,11 @@ mod tests {
                         let read = stream.read(&mut buffer).unwrap_or(0);
                         let request = String::from_utf8_lossy(&buffer[..read]);
                         let body = if request.starts_with("GET /health") {
-                            "{\"status\":\"ok\",\"protocol\":\"drypt/0\",\"api\":2}"
+                            format!(
+                                "{{\"status\":\"ok\",\"protocol\":\"drypt/0\",\"api\":{REQUIRED_API}}}"
+                            )
                         } else {
-                            "{}"
+                            "{}".to_owned()
                         };
                         let response = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
