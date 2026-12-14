@@ -39,7 +39,9 @@ chmod 0600 /etc/drypt/node.env
 ```
 
 A **seed node** runs the same unit without a producer seed or key, and with
-only `--p2p` published: seeds serve blocks, they never produce them.
+only `--p2p` published: seeds serve blocks, they never produce them. A seed
+must not list itself in `--seed` (it would dial itself): give each seed the
+other seeds, or none, and let peer exchange fill the book.
 
 ## 4. Run
 

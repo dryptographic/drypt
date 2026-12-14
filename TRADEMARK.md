@@ -1,8 +1,10 @@
 # Trademark
 
 The name **drypt**, the wordmark, and the droplet mark identify this project.
-They are held in trust by the drypt organisation for the contributors - not
-by a company and not by any one maintainer.
+They are held in trust by the dryptographic organisation for the contributors -
+not by a company and not by any one maintainer. (`drypt` is the product's short
+name; `dryptographic` is the organisation, `drypto` the currency and `d` the
+mark.)
 
 ## What you may do without asking
 

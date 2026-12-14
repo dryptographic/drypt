@@ -1,0 +1,33 @@
+# The public drypt web portal, one origin.
+#
+# Caddy serves the built portal and reverse-proxies the node's API paths to
+# `drypt serve` on loopback. Because the page and the API share an origin, the
+# browser never sends a cross-origin request: no CORS grant is needed and the
+# bundle carries no bearer token.
+#
+# Replace the site address before deploying; Caddy obtains TLS for it.
+
+portal.drypt.network {
+	root * /var/www/drypt/portal
+	encode zstd gzip
+
+	@api path /rpc /vault /amm /asset /directory /health
+	reverse_proxy @api 127.0.0.1:8787
+
+	# The portal routes on the hash, but a deep link or a future path route
+	# must still land on the app rather than a 404.
+	try_files {path} /index.html
+	file_server
+
+	header {
+		# The app ships its own CSP meta (portal/index.html). This header
+		# repeats it exactly - two policies intersect, so any difference would
+		# silently break the app - and adds frame-ancestors, which a meta
+		# cannot express. Keep the two in sync.
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:* https:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		-Server
+	}
+}

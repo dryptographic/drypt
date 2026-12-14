@@ -10,6 +10,8 @@ Orientation for agents and humans working in this repository.
 - `docs/` - integration notes, e.g. `docs/thaypley-connector.md`, and the
   constitution, `docs/dryptographic-manifest.md` - read it before changing an
   invariant; `docs/adr/` records the decisions behind the primitives.
+  `docs/launch-readiness.md` is the gate scorecard, `docs/run-a-node.md` the
+  operator guide and `docs/mirroring.md` the remote policy.
 
 ## Rust workspace
 
@@ -125,7 +127,13 @@ HOME into the workspace:
 
 - `drypt serve --data-dir PATH` persists the served state: `blocks.log`
   (the chain) and `sandbox.jsonl` (vault/pool/asset actions) are replayed at
-  boot. Without it everything lives in memory.
+  boot. Without it everything lives in memory. A `blocks.log` line is
+  `<unix_ms> <hex block>`; a legacy bare-hex line still replays, with no time.
+- A block header carries **no timestamp** (`Header` in `drypt-ledger`). The
+  arrival time is node metadata: `BlockHead.observed_at` on the wire, and the
+  `series` RPC re-derives each asset's minted history from the block log. The
+  portal's dryp wave (`portal/src/wave.ts`, `wave-data.ts`) is built on exactly
+  that - never on a guessed time.
 - `drypt-wasm` bindings are gated to `wasm32`. The portal prefers the HTTP
   node by default and can run the node in the page with
   `VITE_DRYPT_TRANSPORT=wasm` once `pnpm wasm` has produced the bundle.
@@ -136,10 +144,12 @@ HOME into the workspace:
   public, so `tests/fuzz_sandbox_json.rs` can fuzz them (answers stay faithful
   to the engines, refused actions never move them).
 - CORS is an allowlist, not `*`: `drypt serve` echoes only
-  `http://localhost:5173`, `http://127.0.0.1:5173` and the Tauri origins
-  (`tauri://localhost`, `http(s)://tauri.localhost`), and refuses a preflight
-  from anything else. Requests without an `Origin` (curl, the shell's health
-  probe) still work and get no CORS headers.
+  `http://localhost:5173`, `http://127.0.0.1:5173` (debug builds) and the Tauri
+  origins (`tauri://localhost`, `http(s)://tauri.localhost`), plus any origin
+  the operator configured with `--cors-origin` or `DRYPT_CORS_ORIGINS`
+  (comma-separated, validated, never `*`), and refuses a preflight from
+  anything else. Requests without an `Origin` (curl, the shell's health probe)
+  still work and get no CORS headers.
 - The desktop shell spawns its sidecar with a per-launch bearer token
   (`DRYPT_SERVE_TOKEN`) and hands it to the portal through `node_token`;
   `DRYPT_SERVE_TOKEN` still works for manual runs, paired with

@@ -131,8 +131,9 @@ pnpm -C portal dev    # :5173, proxying /rpc /vault /amm /asset /directory /heal
 Seven screens: **Home, Wallet, Create, Market, Stable, Network, Settings**.
 The Wallet unlocks from a recovery phrase, keeps sealed notes in custody and
 spends them; Create mints a coin, publishes its mark and renounces the mint;
-Market trades over real AMM pools; Network is a chain browser; Stable drives
-the CDP engine.
+Market trades over real AMM pools and draws the dryp waves (droplets on a
+waterline, one mark per observation - never a candle); Network is a chain
+browser; Stable drives the CDP engine.
 
 The in-page wasm transport is optional:
 
@@ -183,6 +184,10 @@ compares the bytes.
 - `docs/dryptographic-manifest.md` - the constitution: claims, obligations, gates.
 - `docs/audit-scope.md` - what an external audit covers, and the invariants.
 - `docs/network.md` - chain id, producer seals, peer sync.
+- `docs/dryp-wave.md` - the dryp mark: what a wave encodes, and what it refuses to.
+- `docs/run-a-node.md` - what a node needs, laptop vs VPS, and who pays for it.
+- `docs/launch-readiness.md` - what can ship now, what the gates still block.
+- `docs/mirroring.md` - GitHub as authority, twigpine as backup when added.
 - `docs/adr/` - the decisions behind the primitives, proofs, consensus and money.
 - `docs/research-spikes.md` - open research questions with exit criteria.
 - `AGENT.md` - orientation for working in the repo.
