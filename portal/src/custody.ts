@@ -24,6 +24,7 @@ export const VAULT_SCHEMA = 2;
 export const SLOTS = [
   "notes",
   "issuers",
+  "marks",
   "minted",
   "tracked",
   "contacts",
@@ -38,6 +39,7 @@ export type Slot = (typeof SLOTS)[number];
 export const LEGACY_KEYS: Record<Slot, string> = {
   notes: "drypt.notes.v1",
   issuers: "drypt.issuers",
+  marks: "drypt.pending-marks",
   minted: "drypt.minted",
   tracked: "drypt.tracked",
   contacts: "drypt.addressbook.v1",

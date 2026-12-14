@@ -62,6 +62,7 @@ function cipher(key = "k1"): CustodyCipher {
 const LEGACY: Record<Slot, string> = {
   notes: JSON.stringify([{ commitment: "ab".repeat(32), sealed: {} }]),
   issuers: JSON.stringify({ ["cd".repeat(32)]: "ef".repeat(32) }),
+  marks: JSON.stringify({ ["ab".repeat(32)]: "bc".repeat(24) }),
   minted: JSON.stringify([{ asset: "00".repeat(32) }]),
   tracked: JSON.stringify(["ab".repeat(32)]),
   contacts: JSON.stringify([]),

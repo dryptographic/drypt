@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 11/168 tasks open · updated 2026-12-14T18:05:59.507Z
+> dabba perpetual ledger — 11/168 tasks open · updated 2026-12-14T18:44:30.337Z
 
 ## Goal
 
@@ -547,6 +547,18 @@ audit and a push (no remote in this sandbox).
 
 ## Log
 
+### 2026-12-14T18:44:30.337Z — session close (write)
+- closed by: pause · tasks 157/168 done
+- paused after 7 iterations
+
+### 2026-12-14T18:34:51.365Z — session close (write)
+- closed by: done · tasks 157/168 done
+- Verified the mint custody flow is already fully hardened in the committed code (seed stored before registration, note tracked before read-back, renounce recoverable via the pending sweep, watch wallet
+
+### 2026-12-14T18:24:08.026Z — session close (write)
+- closed by: done · tasks 157/168 done
+- drypt's public-readiness pass is shipped and fully verified, committed as a3a6ea1 on local main. - **Repo** - README rewritten as the front door: what drypt is, why it matters, walkthroughs for the de
+
 ### 2026-12-14T18:05:59.507Z — session close (write)
 - closed by: pause · tasks 157/168 done
 - paused after 39 iterations
@@ -684,13 +696,3 @@ audit and a push (no remote in this sandbox).
 ### 2026-12-11T21:41:28.133Z — loop session 22 (write)
 - closed by: done · tasks 62/64 done
 - Loop session 22: took client-side mint signing (the spec's next open question), fixed a real custody gap it exposed, and reconciled the ledger. Seven local commits, nothing pushed. - **Protocol / wasm
-
-### 2026-12-11T21:18:36Z — loop session 22 (write)
-- closed by: done · tasks 62/64 done (2 externally blocked)
-- reconciled the stale issuance sub-checklist: eight duplicate entries checked off with evidence at HEAD (workspace 21 binaries / 228 tests 0 failures, portal 33 tests + typecheck + build, wire fixture green)
-- client-side mint signing (the spec's open question): new wasm `sign_mint` builds the signed `Mint` record in the page; the Assets screen seals the mint note with `WasmWallet.seal_note` and calls `draft`/`submit` itself, so the issuer seed never reaches the node. The shared wasm-answer decoders moved to `portal/src/sealing.ts` (Wallet + Assets read one contract)
-- verified: `drypt-wasm` 9 tests + clippy `-D warnings` clean, the rebuilt wasm artifact signs a mint in `pnpm wasm:check`, portal 33 tests + typecheck + build, and a live headless-Chrome run: register SOLR (issued), mint 40 signed in the page, the wallet opened the receipt, and the node registry still reports 40 after a restart
-- the two `[~]` tasks re-confirmed externally blocked (auditor; remote/credentials)
-- follow-on slice: a minted note now lands in the wallet's custody store (`notes.ts`), so the Wallet screen can spend what the Assets screen minted; a failed custody write warns instead of losing the funds (fadb3b5, live-verified: mint 5 → Wallet shows 1 note held)
-- `portal/src/sealing.ts` (the shared wasm-answer decoders) gained four tests, teeth proven by dropping the address check and watching the suite fail (03a0760)
-- final gate at the shipped tree: workspace 21 binaries / 229 tests 0 failures, portal 37 tests + typecheck + build, audit snapshot 11/11 OK

@@ -92,6 +92,58 @@ function forgetIssuer(issuer: string): void {
   }
 }
 
+const MARKS_KEY = "drypt.pending-marks";
+
+/**
+ * Sealed marks awaiting publication, by asset id. A mark is public identity -
+ * sealed to a key anyone can derive from the id - so this store holds no
+ * secret; it exists only so a failed publication can be retried.
+ */
+type PendingMarks = Record<string, string>;
+
+function readPendingMarks(): PendingMarks {
+  try {
+    const parsed: unknown = JSON.parse(
+      custodyValue("marks") ?? localStorage.getItem(MARKS_KEY) ?? "{}",
+    );
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    const out: PendingMarks = {};
+    for (const [asset, sealed] of Object.entries(parsed)) {
+      if (/^[0-9a-f]{64}$/.test(asset) && typeof sealed === "string" && /^([0-9a-f]{2})+$/.test(sealed)) {
+        out[asset] = sealed;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writePendingMarks(raw: string): void {
+  if (setCustodyValue("marks", raw)) return;
+  localStorage.setItem(MARKS_KEY, raw);
+}
+
+/** Best effort: without it the mark can still be published now, only not retried. */
+function savePendingMark(asset: string, sealed: string): void {
+  try {
+    writePendingMarks(JSON.stringify({ ...readPendingMarks(), [asset]: sealed }));
+  } catch {
+    // Storage is full or blocked; the publication attempt right after decides.
+  }
+}
+
+function forgetPendingMark(asset: string): void {
+  const marks = readPendingMarks();
+  if (!(asset in marks)) return;
+  delete marks[asset];
+  try {
+    writePendingMarks(JSON.stringify(marks));
+  } catch {
+    // A leftover sealed mark is public data and harmless.
+  }
+}
+
 /** A fresh 32-byte signing seed, generated in the page. */
 function newSeed(): string {
   const bytes = new Uint8Array(32);
@@ -616,22 +668,18 @@ export function mountAssets(root: HTMLElement): () => void {
       if (!created) throw new Error("The node accepted the registration but did not return the coin.");
 
       if (draft.logo && issuer && seed) {
+        const coinId = created.id;
         try {
           say("Sealing your mark to the coin…");
-          const sealed = await sealMark(created.id, draft.logo.bytes);
-          const signed = await signMark({ seed, asset: created.id, sealed });
-          if (!signed) throw new Error("The signing helper is unavailable. Build the wasm bundle with `pnpm wasm`.");
-          const marked = await asset({
-            action: "mark",
-            asset: created.id,
-            sealed,
-            issuer_key: signed.issuer_key,
-            signature: signed.signature,
-          });
-          if (marked.error) throw new Error(marked.error);
+          const sealed = await sealMark(coinId, draft.logo.bytes);
+          // Keep the sealed mark before anything can fail: it is public
+          // identity, and it is what a later retry re-signs.
+          savePendingMark(coinId, sealed);
+          await publishMark(created, seed, sealed);
           markPublished = true;
         } catch (error) {
-          warnings.push(`The coin exists, but its mark was not published: ${message(error)}`);
+          const retry = readPendingMarks()[coinId] ? " Retry it from Unfinished mints." : "";
+          warnings.push(`The coin exists, but its mark was not published: ${message(error)}${retry}`);
         }
       }
 
@@ -639,8 +687,16 @@ export function mountAssets(root: HTMLElement): () => void {
       if (created.issuer && seed) {
         const minted = await mintIssued(session.wallet, created, seed, draft.supply);
         if (minted.warning) warnings.push(minted.warning);
-        say(`Fixing ${draft.symbol}'s supply…`);
-        await renounce(created, seed);
+        if (readPendingMarks()[created.id]) {
+          // The key can still publish the mark, so the mint stays open:
+          // renouncing now would burn the only key that can sign it.
+          warnings.push(
+            `The mint is open until you fix it: publish ${draft.symbol}'s mark or renounce it in Unfinished mints.`,
+          );
+        } else {
+          say(`Fixing ${draft.symbol}'s supply…`);
+          await renounce(created, seed);
+        }
       } else {
         const minted = await asset({
           action: "mint",
@@ -757,6 +813,8 @@ export function mountAssets(root: HTMLElement): () => void {
     const state = await asset({ action: "renounce", asset: entry.id, renounce: signed.renounce });
     if (state.error) throw new Error(state.error);
     forgetIssuer(entry.issuer);
+    // The key is gone, so the mark can never be signed again.
+    forgetPendingMark(entry.id);
   }
 
   /** Keeps a minted note in wallet custody; returns why it could not. */
@@ -774,6 +832,21 @@ export function mountAssets(root: HTMLElement): () => void {
     }
   }
 
+  /** Re-signs a sealed mark and carries it to the node. */
+  async function publishMark(entry: AssetView, seed: string, sealed: string): Promise<void> {
+    const signed = await signMark({ seed, asset: entry.id, sealed });
+    if (!signed) throw new Error("The signing helper is unavailable. Build the wasm bundle with `pnpm wasm`.");
+    const marked = await asset({
+      action: "mark",
+      asset: entry.id,
+      sealed,
+      issuer_key: signed.issuer_key,
+      signature: signed.signature,
+    });
+    if (marked.error) throw new Error(marked.error);
+    forgetPendingMark(entry.id);
+  }
+
   /**
    * Coins whose mint stayed open: their seed is still here and the node has
    * not seen a renunciation. Finishing is the only action - never a mint.
@@ -785,6 +858,7 @@ export function mountAssets(root: HTMLElement): () => void {
       controlledSlot.replaceChildren();
       return;
     }
+    const marks = readPendingMarks();
     const rows = open.map((entry) => {
       const fix = el("button", { class: "button ghost", type: "button" }, `Fix ${entry.symbol}'s supply`);
       fix.addEventListener("click", () => {
@@ -800,6 +874,25 @@ export function mountAssets(root: HTMLElement): () => void {
             fix.disabled = false;
           });
       });
+      const sealed = marks[entry.id];
+      let mark: HTMLButtonElement | null = null;
+      if (sealed !== undefined) {
+        const button = el("button", { class: "button ghost", type: "button" }, `Publish ${entry.symbol}'s mark`);
+        button.addEventListener("click", () => {
+          button.disabled = true;
+          say(`Publishing ${entry.symbol}'s mark…`);
+          publishMark(entry, issuers[entry.issuer!], sealed)
+            .then(() => {
+              say(`${entry.symbol}'s mark is published.`, "ok");
+              void loadRegistry();
+            })
+            .catch((error: unknown) => say(message(error), "error"))
+            .finally(() => {
+              button.disabled = false;
+            });
+        });
+        mark = button;
+      }
       return el(
         "li",
         { class: "controlled-row" },
@@ -807,6 +900,7 @@ export function mountAssets(root: HTMLElement): () => void {
         el("span", { class: "asset-name" }, entry.name),
         el("span", { class: "grow" }),
         el("span", { class: "asset-minted" }, `minted ${entry.minted}`),
+        ...(mark ? [mark] : []),
         fix,
       );
     });
@@ -818,7 +912,7 @@ export function mountAssets(root: HTMLElement): () => void {
         el(
           "p",
           { class: "card-note" },
-          "These coins were registered here but their supply was never fixed. Finishing burns the mint authority for good.",
+          "These coins were registered here but their mint was not finished. Fixing the supply burns the mint authority for good; a mark can only be published while its key is still here.",
         ),
         el("ul", { class: "asset-list" }, ...rows),
       ),
