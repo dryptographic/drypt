@@ -6,13 +6,23 @@ issuer-gated asset registry, a USD-denominated stable unit, an ownerless AMM,
 connectors, an agent runtime, a web portal and a Tauri desktop shell: on
 standardized post-quantum primitives.
 
+[![drypt · Hydrologic: the mark as a water vessel, an 18-second seamless loop](docs/media/hydrologic-poster.jpg)](docs/media/hydrologic-loop.mp4)
+
+_The mark as a water vessel: vapour, a glass droplet, a waterline. Click the
+still for the 720p loop (18 s, 353 KB)._
+
 > **Status: devnet, unaudited.** Spend authorisation, range proofs and
 > value-conservation proofs are not implemented yet, so the ledger does not
 > verify that a spent nullifier belongs to a note or that value balances. Do
-> not put real funds anywhere near it. `docs/dryptographic-manifest.md` states
+> not put real funds anywhere near it. `docs/dryptographi-manifest.md` states
 > exactly what is claimed and which gates have not passed.
 
-## Why drypt exists
+## About drypt
+
+drypt is the product, **dryptographi** the organisation, **drypto** the currency
+and **d** the mark. The three names are one thing: post-quantum money built from
+notes and hashes, with no chain above it, no account table in it and no custodian
+behind it.
 
 Money on the internet today is either custodial, transparent, or secured by
 assumptions a quantum computer would break. drypt takes the opposite position:
@@ -49,7 +59,7 @@ the device, and a node small enough to run on a laptop.
 | Consensus with finality | **devnet sequencer only** |
 | External audit | **not done** |
 
-The full statement is `docs/dryptographic-manifest.md`; the audit brief is
+The full statement is `docs/dryptographi-manifest.md`; the audit brief is
 `docs/audit-scope.md`.
 
 ## Quick start
@@ -187,7 +197,7 @@ compares the bytes.
 
 ## Documentation
 
-- `docs/dryptographic-manifest.md`: the constitution: claims, obligations, gates.
+- `docs/dryptographi-manifest.md`: the constitution: claims, obligations, gates.
 - `docs/audit-scope.md`: what an external audit covers, and the invariants.
 - `docs/network.md`: chain id, producer seals, peer sync.
 - `docs/dryp-wave.md`: the dryp mark: what a wave encodes, and what it refuses to.
@@ -202,6 +212,16 @@ compares the bytes.
 
 `HANDOFF.md` and `TODO.md` are the development ledger and work list, kept in
 the open on purpose; they are not user documentation.
+
+## Built with Savant
+
+This repository is an entry for [SubQ's Context Max](https://subq.ai/contextmax),
+and essentially everything in it was built by **Savant**, SubQ's model: the Rust
+workspace (crypto, note, wallet, ledger, rpc, node, asset, stable, amm,
+connectors, agent, consensus, wasm and the CLI), the portal's eight screens, the
+Tauri desktop shell, the test suites, the documentation and the Hydrologic loop
+above. The human half was direction: the brief, the decisions, the gates, and
+the review of every claim.
 
 ## Security
 

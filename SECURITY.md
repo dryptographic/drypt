@@ -26,7 +26,7 @@ and the impact you believe it has.
 
 In scope: `crates/`, `portal/`, `desktop/`, and the build scripts. The
 auditable invariants and the current audit scope are in `docs/audit-scope.md`
-and `docs/dryptographic-manifest.md`.
+and `docs/dryptographi-manifest.md`.
 
 Out of scope: the devnet sequencer being a single machine (a known,
 documented limitation), and anything in `crates/drypt-research`; it is a

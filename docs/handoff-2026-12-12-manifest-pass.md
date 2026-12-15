@@ -22,7 +22,7 @@ below came from this session; the work is committed in slices after this file.
 
 ## Shipped
 
-- `docs/dryptographic-manifest.md`: the constitution, Articles 1-15, linked
+- `docs/dryptographi-manifest.md`: the constitution, Articles 1-15, linked
   from `README.md` and `AGENT.md`.
 - Portal P0 accessibility: the vault gate now makes `#app` inert and traps
   Tab; the node chip's summary carries its full text, with only the phase in

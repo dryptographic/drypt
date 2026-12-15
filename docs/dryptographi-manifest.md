@@ -1,4 +1,4 @@
-# The dryptographic manifest
+# The dryptographi manifest
 
 Version 0.1 · 2026-12-12 · the constitution drypt is judged against
 
@@ -7,7 +7,7 @@ Where it describes an obligation, it says so. Nothing here is marketing.
 
 ## Article 1 · The name
 
-dryptography is the discipline. dryptocurrency is the money. d is the mark.
+dryptographi is the discipline. dryptocurrency is the money. d is the mark.
 drypt is the system. One thing, three names. (`docs/product-spec.md`)
 
 ## Article 2 · The note is the atom

@@ -22,6 +22,14 @@ Audit findings should be filed against the invariants by ID.
   dependency edges in the lockfile and a test-only `draft()` call gaining its
   renounce argument. No in-scope crypto or stable logic changed, but an auditor
   should verify that diff rather than take this note for it.
+- The pin was refreshed again on 2026-12-15: the 2026-12-14 pin at `8d498c7`
+  predated the staking work. The whole delta is reproducible with
+  `git diff 8d498c7..HEAD -- Cargo.lock Cargo.toml crates/drypt-crypto/tests/fuzz_decoders.rs crates/drypt-stable/src/lib.rs`:
+  the `drypt-staking` crate joining the workspace (two lines in `Cargo.toml`,
+  its dependency edges in `Cargo.lock`), a comment-only punctuation change in
+  the crypto fuzz test, and a new exact `mul_div_rem` helper in the stable
+  engine plus its test (a pure addition: no existing function changed). An
+  auditor should verify that diff rather than take this note for it.
 - Gates, all run offline: `cargo test -p drypt-crypto -p drypt-stable` (43
   passed: crypto 14 + 4 known-answer vectors + 2 mutation-fuzz, stable 23), and
   `cargo clippy -p drypt-crypto -p drypt-stable --all-targets --no-deps --

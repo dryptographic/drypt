@@ -104,7 +104,7 @@ recorded; a pid that is no longer alive is detected and removed.
 ## Who pays for it
 
 drypt has no token sale and no company above it
-([`docs/dryptographic-manifest.md`](dryptographic-manifest.md), Articles 11-12),
+([`docs/dryptographi-manifest.md`](dryptographi-manifest.md), Articles 11-12),
 so there is no protocol treasury that owes a node operator a VPS. That is a
 feature of the trust model, not a funding plan. Realistic sources, in order of
 what actually works early:

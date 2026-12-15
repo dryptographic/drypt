@@ -2,7 +2,7 @@
 
 **Status: on hold** (decided 2026-12-15). The twigpine mirror is deliberately
 not created until the repository is ready for public release. GitHub
-`dryptographic/drypt` remains the first remote. The procedure below is kept so
+`dryptographi/drypt` remains the first remote. The procedure below is kept so
 the mirror can be added in one pass when that decision changes.
 
 ## The rule: one authority, one backup

@@ -1,7 +1,7 @@
 # ADR 0005: The USD rail
 
 - Status: proposed
-- Gate: G4 in `docs/dryptographic-manifest.md`
+- Gate: G4 in `docs/dryptographi-manifest.md`
 
 ## Context
 

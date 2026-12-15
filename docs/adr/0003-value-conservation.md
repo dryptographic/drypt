@@ -1,7 +1,7 @@
 # ADR 0003: Value conservation and spend authorisation
 
 - Status: proposed
-- Gate: G0 in `docs/dryptographic-manifest.md`
+- Gate: G0 in `docs/dryptographi-manifest.md`
 
 ## Context
 

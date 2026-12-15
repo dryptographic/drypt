@@ -610,7 +610,7 @@ export function mountTrade(root: HTMLElement): () => void {
             "div",
             {},
             el("p", { class: "eyebrow" }, "Observatory"),
-            el("h2", {}, "Dryptographic waves"),
+            el("h2", {}, "dryptographi waves"),
           ),
           el(
             "p",

@@ -2,7 +2,7 @@
 
 ## Before you start
 
-Read `docs/dryptographic-manifest.md` and `AGENT.md`. `TODO.md` is the
+Read `docs/dryptographi-manifest.md` and `AGENT.md`. `TODO.md` is the
 human-facing work list; `HANDOFF.md` is the loop ledger. For anything that
 changes consensus, cryptography, or an invariant, open an RFC first
 (`GOVERNANCE.md`).

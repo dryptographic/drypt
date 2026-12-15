@@ -1,7 +1,7 @@
 # Launch readiness
 
 _2026-12-14. What can ship, what cannot, and the evidence for each answer. The
-constitution is [`docs/dryptographic-manifest.md`](dryptographic-manifest.md);
+constitution is [`docs/dryptographi-manifest.md`](dryptographi-manifest.md);
 its gates G0-G5 are the launch decision, not a marketing checklist._
 
 ## The one-line answer
@@ -15,7 +15,7 @@ devnet launch with a real network behind it.
 
 | Gate | Requirement | State | Evidence | What closes it |
 | --- | --- | --- | --- | --- |
-| **G0** | Proofs I1-I3: spend authorisation, range + conservation, non-inclusion | **Not met** | `README.md` status table: I1/I2 not implemented, I3 prototype. `docs/dryptographic-manifest.md` Article 14 | A post-quantum-plausible proof system (ADR 0002) in the ledger path |
+| **G0** | Proofs I1-I3: spend authorisation, range + conservation, non-inclusion | **Not met** | `README.md` status table: I1/I2 not implemented, I3 prototype. `docs/dryptographi-manifest.md` Article 14 | A post-quantum-plausible proof system (ADR 0002) in the ledger path |
 | **G1** | Authenticated consensus | **Partial** | Producer seals, PoA rotation, chain id, peer sync (`docs/network.md`); attestation finality exists in `drypt-consensus` but the running node does not use it | The node half of attestation finality, then an open validator set |
 | **G2** | External audit of the whole money path | **Not met** | `docs/audit-scope.md` is an internal package for `drypt-crypto` + `drypt-stable`; no auditor engaged | An outside auditor, a scope covering the money path, public findings |
 | **G3** | Multi-node testnet | **Ready to deploy** | `deploy/testnet/` runbook + unit, peer sync and peer book, DNS seeds, web deploy kit (`deploy/web/`) | Running the nodes and publishing the seeds |
@@ -80,9 +80,18 @@ shasum -a 256 -c docs/audit-snapshot.sha256
 
 ### Repository
 
-- [ ] GitHub `dryptographic/drypt`, private, pushed.
+- [ ] GitHub `dryptographi/drypt`, private, pushed.
+- [ ] GitHub About, pasted by hand: description _Post-quantum money built from
+      notes and hashes: commitment ledger, shielded notes, stable unit, AMM,
+      portal and desktop shell on ML-KEM-768, ML-DSA-65 and BLAKE3._ and topics
+      `post-quantum`, `cryptography`, `rust`, `ml-kem`, `ml-dsa`, `blake3`,
+      `wallet`, `ledger`, `amm`, `tauri`.
 - [ ] Release tags pushed with the commits.
 - [ ] twigpine mirror only when the tree is published there (not yet).
+
+The organisation is `dryptographi`. The git remote keeps the URL that resolves
+today; after an organisation rename on GitHub, the old URL redirects and the
+remote can be pointed at the new one.
 
 ## Audit engagement
 
@@ -113,6 +122,6 @@ reported, no launch may call itself audited.
 | --- | --- |
 | Launch scope | Public testnet + web portal now; money after G0-G2 |
 | Audit | Engage an external auditor now for the money path |
-| Repository | GitHub `dryptographic/drypt`, private |
+| Repository | GitHub `dryptographi/drypt`, private |
 | Mirror | None yet; GitHub authoritative when twigpine is added |
-| Naming | drypt = product, dryptographic = organisation, drypto = currency, d = mark |
+| Naming | drypt = product, dryptographi = organisation, drypto = currency, d = mark |

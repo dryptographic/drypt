@@ -1,6 +1,6 @@
 [Unit]
 Description=drypt node (public testnet)
-Documentation=https://github.com/dryptographic/drypt
+Documentation=https://github.com/dryptographi/drypt
 After=network-online.target
 Wants=network-online.target
 

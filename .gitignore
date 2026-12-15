@@ -13,3 +13,6 @@ portal/public/wasm
 .env.*
 .list-check
 .test-bins
+# Video masters and design sources stay local; the shipped loop is in docs/media
+/assets designed by savant*/
+/assets/assets designed by savant*/

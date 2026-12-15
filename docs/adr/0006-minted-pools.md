@@ -4,7 +4,7 @@
   remains proposed under G0
 - Gate: G0 for the swap proof; nothing here claims it
 - Related: ADR 0002 (proof system), ADR 0003 (value conservation),
-  `docs/dryptographic-manifest.md` Articles 2, 6, 7 and 14
+  `docs/dryptographi-manifest.md` Articles 2, 6, 7 and 14
 
 ## Context
 

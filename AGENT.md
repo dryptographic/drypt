@@ -8,7 +8,7 @@ Orientation for agents and humans working in this repository.
   connectors, agent, consensus, wasm, research prototypes, and the `drypt` CLI.
 - `portal/`: the Vite + TypeScript web portal (wallet, vault, trade, cloud).
 - `docs/`: integration notes, e.g. `docs/thaypley-connector.md`, and the
-  constitution, `docs/dryptographic-manifest.md`: read it before changing an
+  constitution, `docs/dryptographi-manifest.md`: read it before changing an
   invariant; `docs/adr/` records the decisions behind the primitives.
   `docs/launch-readiness.md` is the gate scorecard, `docs/run-a-node.md` the
   operator guide and `docs/mirroring.md` the remote policy.

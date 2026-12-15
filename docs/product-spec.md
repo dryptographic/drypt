@@ -6,7 +6,7 @@ drypt is a post-quantum monetary substrate: shielded notes on an append-only
 commitment ledger, a native unit, a fungible asset registry, an ownerless AMM,
 a stable unit, and a portal + desktop shell that make it usable.
 
-The three names are one thing: **dryptography** is the discipline, **drypto
+The three names are one thing: **dryptographi** is the discipline, **drypto
 currency** is the money, **d** is the mark.
 
 ## Decisions

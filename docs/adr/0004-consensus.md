@@ -1,7 +1,7 @@
 # ADR 0004: Consensus
 
 - Status: proposed
-- Gate: G1 in `docs/dryptographic-manifest.md`
+- Gate: G1 in `docs/dryptographi-manifest.md`
 
 ## Context
 

@@ -38,9 +38,9 @@ this session proved and what is still open.
   `Cargo.lock` and `crates/drypt-crypto/src/lib.rs`; the whole drift since the
   old pin (`55ff837`) is a lockfile edge change and a test-only `draft()` call,
   recorded in `docs/audit-scope.md`. The pin now verifies 11/11.
-- **Naming.** `drypt` is the product, `dryptographic` the organisation, `drypto`
+- **Naming.** `drypt` is the product, `dryptographi` the organisation, `drypto`
   the currency, `d` the mark. `TRADEMARK.md` names the org; the testnet unit's
-  Documentation URL points at `github.com/dryptographic/drypt`.
+  Documentation URL points at `github.com/dryptographi/drypt`.
 
 ## Verified
 
@@ -58,14 +58,14 @@ this session proved and what is still open.
 
 ## Blocked / open
 
-- **The GitHub org push is blocked, not done.** `dryptographic` exists, but the
+- **The GitHub org push is blocked, not done.** `dryptographi` exists, but the
   available token has no admin access to it:
-  `POST /orgs/dryptographic/repos` answered **403 "You need admin access to the
+  `POST /orgs/dryptographi/repos` answered **403 "You need admin access to the
   organization"**. The local `gh` config is unreadable in this sandbox and there
   are no SSH keys. On a machine with org access:
 
   ```sh
-  gh repo create dryptographic/drypt --private --source=. --remote=origin
+  gh repo create dryptographi/drypt --private --source=. --remote=origin
   git push -u origin main
   ```
 
@@ -88,7 +88,7 @@ this session proved and what is still open.
 
 ## Next session
 
-- [ ] Push to `dryptographic/drypt` once the org token has access.
+- [ ] Push to `dryptographi/drypt` once the org token has access.
 - [ ] Deploy the testnet node and the web portal from `deploy/web/`.
 - [ ] Extend the audit brief to the whole money path, then engage the auditor.
 - [ ] Decide on heartbeat blocks after G1, not before.

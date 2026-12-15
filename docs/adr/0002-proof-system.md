@@ -1,7 +1,7 @@
 # ADR 0002: The proof system
 
 - Status: proposed (not accepted; no circuit code depends on it yet)
-- Gate: G0 in `docs/dryptographic-manifest.md`
+- Gate: G0 in `docs/dryptographi-manifest.md`
 
 ## Context
 
