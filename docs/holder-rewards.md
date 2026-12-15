@@ -166,9 +166,11 @@ conservation, monotone k and the deposit-to-claim path against a real
   stakers of A".
 - Tests: the strict decoders mirror the new receipt fields.
 
-The quote breakdown landed in `portal/src/screens/trade.ts`; the strict
-decoders mirror `lp_fee` and `reward_fee`. The stake card waits on a staking
-endpoint the portal does not have yet.
+Landed. The quote breakdown and the stake card are in
+`portal/src/screens/trade.ts`, backed by the `/staking` sandbox `drypt serve`
+serves (`StakeCustody` in `crates/drypt-cli`), and the strict decoders mirror
+`lp_fee`, `reward_fee` and the whole staking state. The sandbox advances block
+height by hand; a node follows the chain.
 
 ### Phase 5: the gate
 - ADR for the split and the unbonding constant.
