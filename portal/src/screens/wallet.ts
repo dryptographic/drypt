@@ -31,7 +31,14 @@ import { loadHistory, record, saveHistory, type HistoryEntry } from "../history.
 import { custodyValue, setCustodyValue } from "../custody.ts";
 import { loadIdentity as storedIdentity, sameAddress } from "../identity.ts";
 import { exact, object, text, wad } from "../json.ts";
-import { draftBlock, fetchAssets, fetchNote, submitBlock, type NoteView } from "../rpc";
+import {
+  draftBlock,
+  fetchAssets,
+  fetchNote,
+  submitBlock,
+  type HandleEntry,
+  type NoteView,
+} from "../rpc";
 import {
   lockSession,
   subscribeSession,
@@ -40,6 +47,7 @@ import {
   walletSession,
 } from "../session.ts";
 import { handleSearch } from "../handle-search.ts";
+import { directoryBrowser } from "../directory-browser.ts";
 import { arm, copyControl, el, message, problem, screenHead, spinner } from "../ui.ts";
 import { signReceive, verifyReceive, type WasmWallet, type WasmWatch } from "../wasm.ts";
 import { decodeReceiveCard, encodeReceiveCard } from "../receive-card.ts";
@@ -276,6 +284,8 @@ function walletCards(
   let own: Address | null = null;
   /** The Send card, hidden while watching; assigned before the first paint. */
   let sendCard: HTMLElement | null = null;
+  /** The people directory; hidden with Send because picking fills its fields. */
+  let peopleCard: HTMLElement | null = null;
   /** The last signed card, reused while its second and handle are unchanged. */
   let lastCard: { key: string; text: string } | null = null;
   let notes: StoredNote[] = loadNotes();
@@ -335,6 +345,7 @@ function walletCards(
     // A watch has no spend path, so the whole Send card goes away rather
     // than sitting there disabled.
     if (sendCard) sendCard.hidden = watch !== null;
+    if (peopleCard) peopleCard.hidden = watch !== null;
   }
 
   /** The unlock card, or the portfolio once a phrase (or a watch) is in this session. */
@@ -1334,7 +1345,7 @@ function walletCards(
   void loadRegistry().then(render);
   render();
 
-  const handleSearchBox = handleSearch((entry) => {
+  function pickHandle(entry: HandleEntry | null): void {
     if (!entry) return;
     // The fields changed programmatically: a review card built from the old
     // values must not stay confirmable.
@@ -1343,7 +1354,9 @@ function walletCards(
     toSpend.value = entry.address.spend_pk;
     sendFeedback.textContent = `Sending to @${entry.handle}.`;
     delete sendFeedback.dataset.tone;
-  });
+  }
+
+  const handleSearchBox = handleSearch(pickHandle);
 
   sendCard = el(
     "section",
@@ -1375,10 +1388,16 @@ function walletCards(
     reviewSlot,
   );
 
+  peopleCard = directoryBrowser(pickHandle);
+  // `render` already ran before this card existed; a watch has no Send form
+  // for a pick to fill.
+  peopleCard.hidden = watch !== null;
+
   return [
     sessionSlot,
     holdingsSlot,
     sendCard,
+    peopleCard,
     receiveSlot,
     contactsSlot,
     el(

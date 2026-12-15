@@ -2027,6 +2027,26 @@ summary:focus-visible {
   gap: 10px;
 }
 
+/* The people directory: a bounded list, so 4096 names cannot push the
+   Wallet's balance and Send form off the screen. */
+.directory-list {
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.directory-list .note-row {
+  align-items: baseline;
+}
+
+.directory-list .copy {
+  min-width: 5.5rem;
+}
+
+.directory .feedback {
+  margin: 0;
+}
+
 /* The find action hugs its label; it is not a second field. */
 .handle-search .form-row {
   grid-template-columns: minmax(0, 1fr) auto;
