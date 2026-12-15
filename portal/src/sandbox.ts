@@ -4,7 +4,7 @@
  *
  * These shapes are not `drypt-rpc`: they are the stable engine and the pool
  * rendered as JSON for the Vault and Trade screens. Like `wire.ts`, the mirror
- * carries strict decoders - every field is checked by name and type, and a
+ * carries strict decoders: every field is checked by name and type, and a
  * shape with an unknown, missing or mistyped field is rejected instead of
  * being half-read.
  */

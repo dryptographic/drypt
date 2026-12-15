@@ -5,8 +5,8 @@ weight of the thing that was observed. It replaces a candle because drypt
 cannot honestly draw one. A candle needs a public open, high, low and close
 for a fixed interval. drypt hides amounts, block headers carry no consensus
 clock, and a pool price is a live reading of public reserves rather than a
-recorded trade. So the market draws what is known - where the price sat when
-someone observed it - and never invents the rest.
+recorded trade. So the market draws what is known: where the price sat when
+someone observed it; and never invents the rest.
 
 ## Where a price comes from
 
@@ -47,7 +47,7 @@ venue and its timestamp:
 ```
 
 - `asset`: the 64-hex asset id.
-- `quote`: the unit the price is in - a 64-hex asset id (the zero id is the
+- `quote`: the unit the price is in: a 64-hex asset id (the zero id is the
   native DRYPT unit) or a short token such as `USD`.
 - `price`: a non-negative decimal **string**. A JSON float would already
   have lost precision before the decoder saw it.
@@ -63,7 +63,7 @@ that is present and unreadable is reported in the Market.
 There are three clocks, and the UI never conflates them:
 
 - **Arrival time** (`observed_at`): when this node first saw a block. It is
-  node metadata, not consensus - the header has no clock and the block id
+  node metadata, not consensus: the header has no clock and the block id
   never commits to it. Legacy blocks stored before arrival times are dropped
   from timed waves, never placed at a guessed time.
 - **Venue time**: the `at` a price feed claims for its quote.
@@ -76,4 +76,4 @@ The wave axis is UTC and every mark's tooltip carries its own time.
 A price is only as public as its venue. The pool price is verifiable by
 anyone reading the same reserves. A feed quote is a claim by its `source`
 until quotes are signed, and even a signed quote is only as trustworthy as
-the key you choose to trust - the market shows the source, not a verdict.
+the key you choose to trust: the market shows the source, not a verdict.

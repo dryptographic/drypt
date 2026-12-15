@@ -151,12 +151,12 @@ No decoration that implies data.
 
 The mark is a droplet because the system is a cycle.
 
-- **Vapour** - a note is sealed before it enters the ledger.
-- **Precipitation** - issuance and the faucet.
-- **Subterranean waterways** - the commitment MMR and nullifier set move
+- **Vapour**: a note is sealed before it enters the ledger.
+- **Precipitation**: issuance and the faucet.
+- **Subterranean waterways**: the commitment MMR and nullifier set move
   value unseen.
-- **Aquifer** - pools and vaults hold reserves.
-- **Spring** - spend and redemption return value to the surface.
+- **Aquifer**: pools and vaults hold reserves.
+- **Spring**: spend and redemption return value to the surface.
 
 This is identity language, not architecture. The architecture is Articles 2-9.
 
@@ -167,9 +167,9 @@ Holding today: C1-C8 for crypto, S1-S8 for the stable engine
 
 Missing and named:
 
-- **I1 spend authorisation** - a nullifier must prove it belongs to a note.
-- **I2 value conservation and range** - outputs equal inputs, within range.
-- **I3 non-inclusion** - a light client must be able to verify unspentness.
+- **I1 spend authorisation**: a nullifier must prove it belongs to a note.
+- **I2 value conservation and range**: outputs equal inputs, within range.
+- **I3 non-inclusion**: a light client must be able to verify unspentness.
 
 The nullifier set is linear today (`crates/drypt-ledger/src/lib.rs`).
 

@@ -4,7 +4,7 @@
  * `wire.ts` and `sandbox.ts` are the untrusted boundary: a node the portal
  * does not control can answer any JSON at all, and the trust model says it
  * may answer wrongly. The fixture and shape tests pin what is accepted; this
- * suite pins what must never happen - a decoder crashing with anything but
+ * suite pins what must never happen: a decoder crashing with anything but
  * its own `Malformed` error, or accepting a shape that is not canonical.
  *
  * Mutations are deterministic (splitmix64, the same PRNG as the Rust fuzz

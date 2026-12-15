@@ -3,7 +3,7 @@
 **Post-quantum money built from notes and hashes.** drypt is a sovereign
 monetary substrate: an append-only commitment ledger, shielded notes, an
 issuer-gated asset registry, a USD-denominated stable unit, an ownerless AMM,
-connectors, an agent runtime, a web portal and a Tauri desktop shell - on
+connectors, an agent runtime, a web portal and a Tauri desktop shell: on
 standardized post-quantum primitives.
 
 > **Status: devnet, unaudited.** Spend authorisation, range proofs and
@@ -19,16 +19,16 @@ assumptions a quantum computer would break. drypt takes the opposite position:
 notes instead of accounts, hashes instead of pairings, keys that never leave
 the device, and a node small enough to run on a laptop.
 
-- **Post-quantum by construction** - ML-KEM-768 for note sealing, ML-DSA-65 for
+- **Post-quantum by construction**: ML-KEM-768 for note sealing, ML-DSA-65 for
   signatures, BLAKE3 for commitments, ChaCha20-Poly1305 for payloads,
   Argon2id for the vault key. Every claim names its assumption: MLWE/SIS for
   the lattice primitives, hash security for BLAKE3. No "quantum-safe" sticker.
-- **Private by default** - a note is a commitment to `(amount, owner, rho,
+- **Private by default**: a note is a commitment to `(amount, owner, rho,
   asset)`, sealed so only its owner can open it. The node sees commitments and
   nullifiers, never notes, and there is no user table.
-- **Sovereign** - no chain above it, no rollup, no token sale, no KYC inside
+- **Sovereign**: no chain above it, no rollup, no token sale, no KYC inside
   the protocol. A full node, the portal and the desktop shell run locally.
-- **Honest about the gap** - a commitment without a range proof and a
+- **Honest about the gap**: a commitment without a range proof and a
   conservation proof is a promise, not money. The manifest names that
   obligation instead of hiding it.
 
@@ -130,13 +130,13 @@ pnpm -C portal dev    # :5173, proxying /rpc /vault /amm /asset /directory /heal
 ```
 
 Eight screens: **Welcome, Home, Wallet, Create, Market, Stable, Network,
-Settings**. Welcome is the landing - the water cycle of the product in six
+Settings**. Welcome is the landing: the water cycle of the product in six
 stops, each linking to the screen that does the thing, plus the first-mint
 walkthrough, the laptop-node steps and moving custody between machines.
 The Wallet unlocks from a recovery phrase, keeps sealed notes in custody and
 spends them; Create mints a coin, publishes its mark and renounces the mint;
 Market trades over real AMM pools and draws the dryp waves (droplets on a
-waterline, one mark per observation - never a candle); Network is a chain
+waterline, one mark per observation; never a candle); Network is a chain
 browser; Stable drives the CDP engine.
 
 Screen-by-screen previews, captured from the real app: [`docs/walkthrough/`](docs/walkthrough/README.md).
@@ -164,13 +164,13 @@ minutes.
 
 ## Layout
 
-- `crates/` - the Rust workspace: crypto, note, wallet, ledger, rpc, node,
+- `crates/`: the Rust workspace: crypto, note, wallet, ledger, rpc, node,
   asset, stable, amm, connectors, agent, consensus, wasm, research prototypes,
   and the `drypt` CLI.
-- `portal/` - the Vite + TypeScript portal.
-- `desktop/` - the Tauri 2 macOS shell.
-- `deploy/testnet/` - the testnet runbook and systemd unit.
-- `docs/` - the manifest, audit scope, ADRs, network design and research notes.
+- `portal/`: the Vite + TypeScript portal.
+- `desktop/`: the Tauri 2 macOS shell.
+- `deploy/testnet/`: the testnet runbook and systemd unit.
+- `docs/`: the manifest, audit scope, ADRs, network design and research notes.
 
 ## Testing
 
@@ -187,18 +187,18 @@ compares the bytes.
 
 ## Documentation
 
-- `docs/dryptographic-manifest.md` - the constitution: claims, obligations, gates.
-- `docs/audit-scope.md` - what an external audit covers, and the invariants.
-- `docs/network.md` - chain id, producer seals, peer sync.
-- `docs/dryp-wave.md` - the dryp mark: what a wave encodes, and what it refuses to.
-- `docs/run-a-node.md` - what a node needs, laptop vs VPS, who pays for it, and
+- `docs/dryptographic-manifest.md`: the constitution: claims, obligations, gates.
+- `docs/audit-scope.md`: what an external audit covers, and the invariants.
+- `docs/network.md`: chain id, producer seals, peer sync.
+- `docs/dryp-wave.md`: the dryp mark: what a wave encodes, and what it refuses to.
+- `docs/run-a-node.md`: what a node needs, laptop vs VPS, who pays for it, and
   running it headless with `drypt node`.
-- `docs/walkthrough/` - the eight screens and the node panel, captured.
-- `docs/launch-readiness.md` - what can ship now, what the gates still block.
-- `docs/mirroring.md` - GitHub as authority, twigpine as backup when added.
-- `docs/adr/` - the decisions behind the primitives, proofs, consensus and money.
-- `docs/research-spikes.md` - open research questions with exit criteria.
-- `AGENT.md` - orientation for working in the repo.
+- `docs/walkthrough/`: the eight screens and the node panel, captured.
+- `docs/launch-readiness.md`: what can ship now, what the gates still block.
+- `docs/mirroring.md`: GitHub as authority, twigpine as backup when added.
+- `docs/adr/`: the decisions behind the primitives, proofs, consensus and money.
+- `docs/research-spikes.md`: open research questions with exit criteria.
+- `AGENT.md`: orientation for working in the repo.
 
 `HANDOFF.md` and `TODO.md` are the development ledger and work list, kept in
 the open on purpose; they are not user documentation.
@@ -216,5 +216,5 @@ need a quorum; no single maintainer can change one alone.
 
 ## License
 
-MIT - see `LICENSE`. The name and the droplet mark are covered by
+MIT: see `LICENSE`. The name and the droplet mark are covered by
 `TRADEMARK.md`.

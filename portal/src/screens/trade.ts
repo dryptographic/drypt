@@ -340,7 +340,7 @@ export function mountTrade(root: HTMLElement): () => void {
   function renderRegistry(): void {
     if (registry.length === 0) {
       // `load` owns the in-flight spinner; reaching here empty means the
-      // registry really is empty - say so instead of spinning forever.
+      // registry really is empty: say so instead of spinning forever.
       registrySlot.replaceChildren(
         el(
           "section",
@@ -575,7 +575,7 @@ export function mountTrade(root: HTMLElement): () => void {
               : "Block activity · notes + nullifiers",
           tone: waveLayer === "flow" ? "notes" : "nullifiers",
           summary: "Marks sit where this node first saw a block; drypt headers carry no clock.",
-          empty: "No timed blocks yet - this node has not recorded arrival times.",
+          empty: "No timed blocks yet; this node has not recorded arrival times.",
         }),
       );
     }
@@ -759,7 +759,7 @@ export function mountTrade(root: HTMLElement): () => void {
           el(
             "p",
             { class: "card-note" },
-            "No pool for this pair yet. Add liquidity below and you become its first provider - the price is set by the geometric mean of both deposits.",
+            "No pool for this pair yet. Add liquidity below and you become its first provider: the price is set by the geometric mean of both deposits.",
           ),
         ),
       );

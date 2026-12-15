@@ -54,7 +54,7 @@ export RUSTFLAGS
 #
 # The debug map also records the object-file paths the linker was handed
 # (N_OSO entries), which path remapping cannot rewrite, so strip -S drops the
-# debug symbols first. What remains is code, data, symbols and the UUID - and
+# debug symbols first. What remains is code, data, symbols and the UUID; and
 # the UUID is zeroed because it is random by design, not build nondeterminism.
 normalized() {
     case $(uname -s) in

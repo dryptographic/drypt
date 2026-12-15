@@ -14,7 +14,7 @@ import { el } from "../ui";
  * last did. The identity header is the account line every money app owes its
  * user; the activity ledger is read from custody, so Home says something true
  * even with the node off. Symbols resolve from the node when it answers and
- * degrade to bounded ids when it does not - the node chip already owns outage
+ * degrade to bounded ids when it does not: the node chip already owns outage
  * reporting.
  */
 export function mountHome(root: HTMLElement): () => void {
@@ -52,7 +52,7 @@ export function mountHome(root: HTMLElement): () => void {
       : el(
           "p",
           { class: "account-address" },
-          "No named identity in this vault yet - the unlock gate will ask for one.",
+          "No named identity in this vault yet: the unlock gate will ask for one.",
         ),
     el("p", { class: "lede" }, "Your money, held by you. Every payment is a sealed note only you can open."),
   );
@@ -83,7 +83,7 @@ export function mountHome(root: HTMLElement): () => void {
   const index = el(
     "nav",
     { class: "index", "aria-label": "Where to go next" },
-    indexRow("01", "#/wallet", "Wallet", "Hold, send and receive - claim an @handle so people can find you."),
+    indexRow("01", "#/wallet", "Wallet", "Hold, send and receive: claim an @handle so people can find you."),
     indexRow("02", "#/create", "Create", "Name a coin, choose who can mint it, publish a scannable mark."),
     indexRow("03", "#/market", "Market", "Search every minted coin and trade on the node's devnet pools.", "sandbox"),
     indexRow("04", "#/stable", "Stable", "Borrow the dollar unit against collateral on the devnet sandbox.", "sandbox"),
@@ -102,7 +102,7 @@ export function mountHome(root: HTMLElement): () => void {
     el(
       "p",
       { class: "card-note" },
-      "The cryptography is documented and the build is reproducible, but no external auditor has reviewed it. Treat funds as test funds - the brief is in docs/audit-scope.md.",
+      "The cryptography is documented and the build is reproducible, but no external auditor has reviewed it. Treat funds as test funds: the brief is in docs/audit-scope.md.",
     ),
   );
 
@@ -129,7 +129,7 @@ export function mountHome(root: HTMLElement): () => void {
           "div",
           { class: "activity-empty" },
           el("p", {}, "Nothing has moved through this browser yet."),
-          el("p", { class: "card-note" }, "Receive a note, send one, or mint a coin - each action lands here as a receipt."),
+          el("p", { class: "card-note" }, "Receive a note, send one, or mint a coin: each action lands here as a receipt."),
         ),
       );
       return;

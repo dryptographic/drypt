@@ -3,7 +3,7 @@
  * `assets/icons/drypt_transparent_background_icon.svg`.
  *
  * Inline SVG rather than an image file, so it stays crisp at any size and
- * costs no request. The geometry and both fills are the official ones - the
+ * costs no request. The geometry and both fills are the official ones: the
  * mark is drawn, not retraced.
  */
 

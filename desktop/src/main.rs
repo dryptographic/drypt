@@ -151,7 +151,7 @@ fn connect(endpoint: &str, timeout: Duration) -> Option<TcpStream> {
 /// One HTTP exchange against a node endpoint: status code and body.
 ///
 /// The node speaks plain HTTP/1.1 with `Connection: close`, so one read to
-/// EOF is the whole response - no chunked framing to decode.
+/// EOF is the whole response; no chunked framing to decode.
 fn http_exchange(
     endpoint: &str,
     method: &str,
@@ -336,8 +336,8 @@ fn sidecar_binary(app: &AppHandle) -> Option<PathBuf> {
 ///
 /// A remote endpoint is never second-guessed: if it is unreachable the shell
 /// reports that instead of spawning a local node on the same port. The
-/// failure is stored on the state as well as returned, because the portal -
-/// not a terminal - is where the user finds out.
+/// failure is stored on the state as well as returned, because the portal,
+/// not a terminal, is where the user finds out.
 fn start_node(app: &AppHandle, state: &NodeState) -> Result<(), String> {
     if state.starting.swap(true, Ordering::SeqCst) {
         return Ok(());
@@ -469,8 +469,8 @@ fn node_args(bind: &str, data_dir: Option<&Path>) -> Vec<String> {
 
 /// Stops the sidecar this launch started and drops its token.
 ///
-/// A node the shell did not spawn - an operator's `drypt serve`, another app
-/// instance - has no handle to kill, so it is reported instead of being
+/// A node the shell did not spawn: an operator's `drypt serve`, another app
+/// instance: has no handle to kill, so it is reported instead of being
 /// silently left alone. Stopping is also what quitting does.
 fn stop_node(state: &NodeState) -> Result<(), String> {
     let mut slot = state.child.lock().unwrap();

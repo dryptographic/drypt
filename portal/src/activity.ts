@@ -3,7 +3,7 @@
  *
  * History keeps asset ids and base-unit amounts, because that is what the
  * chain settles. A person reads symbols, decimals and dates. This module is
- * the whole translation - pure, so the Home screen only lays out what it is
+ * the whole translation: pure, so the Home screen only lays out what it is
  * given, and the registry is optional: an id the node has not answered for
  * still produces an honest, bounded label instead of a blank.
  */

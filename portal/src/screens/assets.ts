@@ -95,8 +95,8 @@ function forgetIssuer(issuer: string): void {
 const MARKS_KEY = "drypt.pending-marks";
 
 /**
- * Sealed marks awaiting publication, by asset id. A mark is public identity -
- * sealed to a key anyone can derive from the id - so this store holds no
+ * Sealed marks awaiting publication, by asset id. A mark is public identity,
+ * sealed to a key anyone can derive from the id, so this store holds no
  * secret; it exists only so a failed publication can be retried.
  */
 type PendingMarks = Record<string, string>;
@@ -505,7 +505,7 @@ export function mountAssets(root: HTMLElement): () => void {
             el(
               "span",
               { class: "card-note" },
-              "You get the opening holding. At genesis the mint is renounced, so nobody - including you - can create more.",
+              "You get the opening holding. At genesis the mint is renounced, so nobody, including you, can create more.",
             ),
           ),
         ),
@@ -554,7 +554,7 @@ export function mountAssets(root: HTMLElement): () => void {
         draft.logo
           ? draft.gated
             ? "sealed at mint"
-            : "none - a display-only coin cannot sign a mark"
+            : "none: a display-only coin cannot sign a mark"
           : "none",
       ],
     ]) {
@@ -621,7 +621,7 @@ export function mountAssets(root: HTMLElement): () => void {
         "p",
         { class: "card-note" },
         result?.mark
-          ? "Scan the mark to read the coin's id - the code is plain text, so any camera can show it."
+          ? "Scan the mark to read the coin's id: the code is plain text, so any camera can show it."
           : "Your coin is live. The mark could not be published (see below).",
       ),
       el("div", { class: "mint-mark" }, mark),
@@ -814,8 +814,8 @@ export function mountAssets(root: HTMLElement): () => void {
 
   /**
    * Ends the mint for good: signs the renunciation, carries it in a block,
-   * and destroys the issuer seed. Once this returns, no key - here or anywhere
-   * - can raise the supply.
+   * and destroys the issuer seed. Once this returns, no key, here or anywhere,
+   * can raise the supply.
    */
   async function renounce(entry: AssetView, seed: string): Promise<void> {
     if (!entry.issuer) throw new Error("This coin has no issuer key.");
@@ -869,7 +869,7 @@ export function mountAssets(root: HTMLElement): () => void {
 
   /**
    * Coins whose mint stayed open: their seed is still here and the node has
-   * not seen a renunciation. Finishing is the only action - never a mint.
+   * not seen a renunciation. Finishing is the only action; never a mint.
    */
   function renderPending(): void {
     const issuers = readIssuers();

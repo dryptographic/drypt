@@ -34,7 +34,7 @@
   --slow: 360ms;
   /* STALPH is the voice of the app, but it ships one 400 cut over 83
      glyphs: letters, digits and basic punctuation only. Missing glyphs -
-     < > [ ] _ and the typographic marks - fall through to a sans, never a
+     < > [ ] _ and the typographic marks: fall through to a sans, never a
      serif, so one word never mixes two families. */
   --font-display: "STALPH", -apple-system, BlinkMacSystemFont, "SF Pro Text", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "STALPH", -apple-system, BlinkMacSystemFont, "SF Pro Text", ui-sans-serif, system-ui, sans-serif;
@@ -304,7 +304,7 @@ h1 {
 }
 
 /* An engraved plate: a hairline, a faint top light, and darkness beneath.
-   Nothing floats - the material is the hierarchy. */
+   Nothing floats: the material is the hierarchy. */
 .card {
   position: relative;
   padding: clamp(18px, 3vw, 26px);
@@ -2986,7 +2986,7 @@ input[type="file"]::file-selector-button:hover {
   background: rgba(169, 186, 225, 0.1);
 }
 
-/* Checkboxes are squares of light, like the state lamps - not OS widgets. */
+/* Checkboxes are squares of light, like the state lamps; not OS widgets. */
 input[type="checkbox"] {
   appearance: none;
   display: inline-grid;

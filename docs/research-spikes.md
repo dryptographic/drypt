@@ -34,13 +34,13 @@ lattice threshold results, e.g. a compact lattice threshold signature
 (https://eprint.iacr.org/2025/1566).
 
 **Options.**
-- Threshold ML-DSA variant from the literature - closest to the existing key
+- Threshold ML-DSA variant from the literature: closest to the existing key
   type, least mature proofs.
 - Policy multisig (`n` independent ML-DSA signatures against a committed
-  policy) - deployable now, no new cryptography, `n ×` the signature size.
-- Hash-based multisig for custody (many one-time keys, conservative security) -
+  policy): deployable now, no new cryptography, `n ×` the signature size.
+- Hash-based multisig for custody (many one-time keys, conservative security):
   large signatures, simple assumptions.
-- MPC-in-the-head / garbled-circuit signing - strong assumptions, heavy
+- MPC-in-the-head / garbled-circuit signing: strong assumptions, heavy
   interaction.
 
 **Risks.** An unproven threshold scheme silently weakens custody; a bespoke
@@ -100,10 +100,10 @@ evaluate and about 1 ms to verify. Its restriction is decisive for leader
 election: it is a _few-time_ VRF, the number of outputs per key is bounded.
 
 **Options.**
-- Commit-reveal randomness beacon (hash chain + delayed reveal) - no VRF, but
+- Commit-reveal randomness beacon (hash chain + delayed reveal); no VRF, but
   post-quantum with symmetric assumptions only.
-- Lattice VRF from the literature - verifiable output, uncertain efficiency.
-- Threshold randomness from a PQ signature scheme - depends on spike 1.
+- Lattice VRF from the literature: verifiable output, uncertain efficiency.
+- Threshold randomness from a PQ signature scheme: depends on spike 1.
 
 **Risks.** Biasability: a leader who can grind a reveal must not be able to
 choose the epoch randomness. Any construction must bind the epoch and the
@@ -148,7 +148,7 @@ slashing or double-sign detection impossible.
 nullifiers and per-epoch pseudonyms (`drypt-connectors::epoch_nullifier`), which
 is the natural shape for a validator identity: one identity per epoch, no link
 to past or future epochs. A shielded bond additionally needs a proof that the
-committed amount is in range and that the note is unspent - drypt has an
+committed amount is in range and that the note is unspent: drypt has an
 append-only MMR and inclusion proofs but no general proof system yet.
 
 **Options.**
@@ -181,7 +181,7 @@ Transitions and what each touches:
   the amount too), the epoch. Private: the amount (stage 2), the owner, the
   opening.
 - **Activate.** The validator identity for epoch `e` is
-  `epoch_nullifier(pseudonym_key, e)` - one identity per epoch, no link to past
+  `epoch_nullifier(pseudonym_key, e)`: one identity per epoch, no link to past
   or future epochs, reusing the connector shape `drypt-connectors` already has.
   Public: the epoch identity and the epoch key. Private: the bond it derives
   from.
@@ -242,9 +242,9 @@ bridge but the wasm target is blocked in this sandbox. Proof size and verifier
 time are therefore first-class, not an afterthought.
 
 **Options.**
-- Hash-based STARK-style proofs - PQ with symmetric assumptions, big proofs.
-- Lattice folding/SNARK - smaller proofs, newer assumptions, heavier verifier.
-- MPC-in-the-head - simplest assumptions, too slow for now.
+- Hash-based STARK-style proofs: PQ with symmetric assumptions, big proofs.
+- Lattice folding/SNARK: smaller proofs, newer assumptions, heavier verifier.
+- MPC-in-the-head: simplest assumptions, too slow for now.
 
 **Risks.** A proof system on the consensus-critical path that later fails an
 audit is a protocol rewrite. New constructions also carry the risk that the
@@ -260,7 +260,7 @@ audit first.
 worst case and verifies in 4.4 µs; ML-DSA-65 verifies in 101 µs; a 128-peer
 commit-reveal round costs 69.6 µs. For scale, a lattice argument's ~100 KB
 proof is about three times a full devnet block payload (1,024 entries × 32 B =
-32 KB) and about 140 MMR proofs - proof size, not verification, is the binding
+32 KB) and about 140 MMR proofs: proof size, not verification, is the binding
 constraint for a per-transfer proof. A hash-only range proof is not an
 alternative: a Merkle path can prove membership of a committed value in a table,
 but a hash commitment is not homomorphic, so it cannot link a hidden value
@@ -278,7 +278,7 @@ trace 256 rows, evaluation domain 4,096. Release measurements
 measurement for one real statement.
 
 Limitations, stated plainly: there is no zero-knowledge masking, so the 16
-queried trace rows are opened in the clear - the prototype measures cost, not
+queried trace rows are opened in the clear: the prototype measures cost, not
 privacy. Parameters are fixed and the query count is 16. It is audited by
 nobody.
 
@@ -288,7 +288,7 @@ installed in this sandbox.
 
 **Decision.** Feasible and affordable, not yet adoptable. A 93 KiB proof is
 about three times a devnet block payload while 1.2 ms of verification is fine
-for a browser, so proof size - not verifier time - is the constraint to attack
+for a browser, so proof size, not verifier time, is the constraint to attack
 (batching, recursion, fewer bits per proof). Hash-based STARKs and lattice
 arguments land in the same order of magnitude (~100 KB), so neither wins on
 size alone. No proof system is adopted: adoption requires the external audit.

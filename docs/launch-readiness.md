@@ -30,7 +30,7 @@ The testnet drop, not a money launch:
   producer set fixed and peer sync working;
 - the web portal served same-origin over TLS, the desktop DMG alongside it;
 - a visitor can create a vault, take a handle, mint a coin with a mark, open a
-  pool, swap, drive the stable sandbox, browse the chain, and see the waves -
+  pool, swap, drive the stable sandbox, browse the chain, and see the waves,
   against **test funds**, with the unaudited-devnet notice on screen;
 - `blocks.log` survives a restart, and `/health` plus height are monitored.
 
@@ -97,7 +97,7 @@ delta is recorded in the brief, and an auditor should still check it.
 Two honest gaps before an engagement:
 
 1. **Scope**: the package covers `drypt-crypto` and `drypt-stable`. The manifest
-   requires the whole money path - the ledger, the node, the wallet, portal
+   requires the whole money path: the ledger, the node, the wallet, portal
    custody, the issuance rule, the consensus producer. Either extend this brief
    or run two engagements.
 2. **Engagement**: a human must choose a firm and send it. Nothing in this

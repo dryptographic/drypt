@@ -1,7 +1,7 @@
 /**
  * The header's node chip: one glance at whether the node answers, and a
- * popover with the endpoint it dialed, the last error, Retry, and - in the
- * desktop shell - the sidecar's log tail.
+ * popover with the endpoint it dialed, the last error, Retry, and: in the
+ * desktop shell: the sidecar's log tail.
  *
  * Like the Cloud screen it refreshes on a self-scheduling timeout and only
  * touches the DOM when a value actually changed, so a dead node does not

@@ -25,7 +25,7 @@ fn fixture_path() -> PathBuf {
 }
 
 /// The fixture document, rendered from the real types so it cannot be stale
-/// by construction - only the file on disk can be.
+/// by construction; only the file on disk can be.
 fn render() -> String {
     let requests = json!({
         "status": serde_json::to_value(Request::Status).expect("request"),

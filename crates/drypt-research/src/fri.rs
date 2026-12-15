@@ -4,7 +4,7 @@
 //! challenge per round, then checks that the final layer is the constant
 //! polynomial: with a rate-`1/8` domain, a function far from the degree bound
 //! survives the fold-and-query checks with probability that decays
-//! exponentially in the query count. This is a prototype - it has no
+//! exponentially in the query count. This is a prototype; it has no
 //! zero-knowledge masking and its parameters are for measurement, not launch.
 
 use drypt_crypto::hash_parts;
@@ -82,7 +82,7 @@ fn fold(evals: &[F], alpha: F) -> Vec<F> {
 }
 
 /// Proves that `evals` is close to a polynomial of degree `< evals.len() /
-/// final_size * something` - see the module docs. Returns the layer-0 root.
+/// final_size * something`: see the module docs. Returns the layer-0 root.
 pub fn prove(evals: &[F], final_size: usize, queries: usize) -> (Node, FriProof) {
     let size = evals.len();
     assert!(size.is_power_of_two() && final_size.is_power_of_two());

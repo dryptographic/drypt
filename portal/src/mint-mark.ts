@@ -4,7 +4,7 @@
  *
  * The image is encrypted with AES-GCM under a key derived from the asset id,
  * so the node stores ciphertext and any client that knows the id can show the
- * mark - it is a public identity, not a secret. The code is a QR at error
+ * mark; it is a public identity, not a secret. The code is a QR at error
  * correction H with the logo in its center. It carries plain text
  * (`drypt asset <id>`): a phone camera shows that verbatim, while a
  * `drypt://` scheme is rejected as unusable until a drypt app is installed.
@@ -163,7 +163,7 @@ export type MintMarkOptions = {
 let clipCounter = 0;
 
 /**
- * The mark as an SVG element: quiet zone, QR at H, and - when there is a logo -
+ * The mark as an SVG element: quiet zone, QR at H, and, when there is a logo,
  * a round white badge holding it in the center.
  */
 export function mintMarkSvg(options: MintMarkOptions): SVGSVGElement {

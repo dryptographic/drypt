@@ -5,7 +5,7 @@
 //! block, no honest node may switch away from it, even to a longer chain.
 //!
 //! An [`Attestation`] is one validator's signature over the chain id and a
-//! block id - the same identity the producer seal uses, so finality speaks
+//! block id: the same identity the producer seal uses, so finality speaks
 //! about exactly the blocks the network already produces. A [`Certificate`]
 //! is a set of distinct attestations for one block that reaches a strict
 //! two-thirds quorum. [`Finality`] collects attestations and yields the

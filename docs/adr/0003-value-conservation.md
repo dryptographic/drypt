@@ -1,4 +1,4 @@
-# ADR 0003 - Value conservation and spend authorisation
+# ADR 0003: Value conservation and spend authorisation
 
 - Status: proposed
 - Gate: G0 in `docs/dryptographic-manifest.md`
@@ -16,10 +16,10 @@ to nobody.
 
 Three missing invariants, named in the manifest:
 
-- **I1 spend authorisation** - a nullifier must prove it belongs to a note.
-- **I2 value conservation and range** - outputs equal inputs per asset, and
+- **I1 spend authorisation**: a nullifier must prove it belongs to a note.
+- **I2 value conservation and range**: outputs equal inputs per asset, and
   every amount is in range.
-- **I3 non-inclusion** - a light client must be able to verify unspentness;
+- **I3 non-inclusion**: a light client must be able to verify unspentness;
   the nullifier set is a linear set today (`crates/drypt-ledger/src/lib.rs`).
 
 ## Decision

@@ -44,12 +44,12 @@ this session proved and what is still open.
 
 ## Verified
 
-- `cargo test --workspace` - exit 0, every crate's suite green.
-- `cargo clippy --workspace --all-targets -- -D warnings` - exit 0.
+- `cargo test --workspace`: exit 0, every crate's suite green.
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0.
 - Desktop: `cargo test` 23 passed; `cargo clippy --all-targets -- -D warnings`
   exit 0.
 - Portal: `pnpm test` 115 passed; `pnpm typecheck` and `pnpm build` green.
-- `shasum -a 256 -c docs/audit-snapshot.sha256` - 11/11 OK.
+- `shasum -a 256 -c docs/audit-snapshot.sha256`: 11/11 OK.
 - Focused: `drypt-node` 22 unit + 3 fuzz; `drypt-rpc` 7 unit + the wire
   fixture; `drypt-cli` 26 unit + 3 fuzz.
 - The wave renderer was compiled from the real `wave.ts` and screenshotted in
@@ -76,7 +76,7 @@ this session proved and what is still open.
   decision is to engage now for the money path, but a human must choose a firm
   and send it. The current brief covers `drypt-crypto` and `drypt-stable` only;
   the manifest's money-path gate needs more scope.
-- **Launch gates G0, G2, G4 are not met and G1 is partial** - see
+- **Launch gates G0, G2, G4 are not met and G1 is partial**: see
   `docs/launch-readiness.md`. A testnet + web portal can ship; a money launch
   cannot.
 - **Heartbeat blocks: recommended against for now.** The chain produces only

@@ -3,7 +3,7 @@
 #
 # The node defaults to 8788, not 8787: a `drypt serve` from an older build may
 # already hold 8787, and the portal needs /amm and /asset as well as /rpc and
-# /vault. This script never touches a port it did not start - if the port is
+# /vault. This script never touches a port it did not start: if the port is
 # taken it says so and exits. Ctrl-C stops the node it started.
 set -eu
 
@@ -47,11 +47,11 @@ in_use() {
 }
 
 if in_use "$node_port"; then
-    echo "port $node_port is already in use - pass --node-port N" >&2
+    echo "port $node_port is already in use: pass --node-port N" >&2
     exit 1
 fi
 if in_use "$portal_port"; then
-    echo "port $portal_port is already in use - pass --portal-port N" >&2
+    echo "port $portal_port is already in use: pass --portal-port N" >&2
     exit 1
 fi
 

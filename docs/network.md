@@ -72,11 +72,11 @@ why a public deployment is a testnet.
 
 ## Milestones
 
-- **Now** - chain id, producer authentication, batched peer sync, peer book,
+- **Now**: chain id, producer authentication, batched peer sync, peer book,
   DNS seeds, PoA rotation, testnet deployment artifacts.
-- **Next** - attestation-based finality (a validator quorum signs off a block,
+- **Next**: attestation-based finality (a validator quorum signs off a block,
   and a follower refuses to switch away from a finalized branch), reorg support,
   and peer discovery refresh while running.
-- **Later** - an open validator set (joining, leaving, stake accounting) and the
+- **Later**: an open validator set (joining, leaving, stake accounting) and the
   shielded AMM that lets minted supply be traded as notes rather than
   accounting entries.

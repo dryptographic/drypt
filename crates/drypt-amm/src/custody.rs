@@ -4,7 +4,7 @@
 //! rather than to a key. The program is `(pair, rule version)`, and its owner
 //! tag and nullifier key are public by design: a spend is authorised by the
 //! pool's rule (constant product, fee, slippage bound), not by a signature.
-//! Pool notes are therefore public notes - no KEM envelope is involved, and a
+//! Pool notes are therefore public notes; no KEM envelope is involved, and a
 //! node can recompute every commitment and nullifier from data it already has.
 //!
 //! A side's reserve is held as many notes because a note amount is a `u64`
@@ -14,7 +14,7 @@
 //! The unit a node validates is the transition: the notes spent and the notes
 //! created by one swap. [`MintedPool::replay`] re-derives that transition from
 //! the prior state and refuses anything that differs. Until the swap circuit
-//! exists, this re-derivation is the trust anchor - the same one the ledger
+//! exists, this re-derivation is the trust anchor: the same one the ledger
 //! already has for every nullifier.
 
 use drypt_asset::AssetId;

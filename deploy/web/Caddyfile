@@ -21,8 +21,8 @@ portal.drypt.network {
 
 	header {
 		# The app ships its own CSP meta (portal/index.html). This header
-		# repeats it exactly - two policies intersect, so any difference would
-		# silently break the app - and adds frame-ancestors, which a meta
+		# repeats it exactly: two policies intersect, so any difference would
+		# silently break the app, and adds frame-ancestors, which a meta
 		# cannot express. Keep the two in sync.
 		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:* https:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 		X-Content-Type-Options nosniff

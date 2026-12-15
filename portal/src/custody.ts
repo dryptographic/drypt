@@ -1,8 +1,8 @@
 /**
  * Encrypted custody: one sealed document for everything this browser holds.
  *
- * The plaintext stores - sealed notes, issuer seeds, minted notes, tracked
- * commitments, contacts and activity - migrate into `drypt.vault.v1` when the vault is
+ * The plaintext stores: sealed notes, issuer seeds, minted notes, tracked
+ * commitments, contacts and activity: migrate into `drypt.vault.v1` when the vault is
  * installed, and a legacy key is deleted only after the encrypted write that
  * carries it succeeded. The screens keep their synchronous read/write shape:
  * an installed vault is an in-memory document that persists in the background,

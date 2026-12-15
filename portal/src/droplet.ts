@@ -1,6 +1,6 @@
 /**
  * The drypt droplet: a calm caustic mark that opens into the network it
- * stands for - three rings of notes, nullifiers, and assets/issuers, pulsed
+ * stands for: three rings of notes, nullifiers, and assets/issuers, pulsed
  * by new blocks.
  *
  * The expanded view is a canvas (device pixel ratio capped at 2, paused while

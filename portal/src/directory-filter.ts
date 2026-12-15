@@ -2,7 +2,7 @@
  * The @handle directory's view logic, kept free of the DOM so it can be
  * tested directly.
  *
- * A handle is public by design - the node's directory returns every claim -
+ * A handle is public by design: the node's directory returns every claim,
  * so filtering is a convenience, never a privacy boundary. Prefix matches
  * rank above substring matches, then the list is alphabetical.
  */

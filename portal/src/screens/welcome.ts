@@ -1,5 +1,5 @@
 /**
- * The launch landing: drypt as the water cycle it already is - a spring of
+ * The launch landing: drypt as the water cycle it already is, a spring of
  * keys, a stream of notes, a well of a node, rain when a coin is minted, an
  * estuary of pools, and the tide of the stable unit.
  *
@@ -58,7 +58,7 @@ const STAGES: Stage[] = [
     index: "05",
     phase: "estuary",
     title: "market",
-    body: "coins meet in ownerless pools. a price is an observation on a waterline - a dryp mark, not a candle.",
+    body: "coins meet in ownerless pools. a price is an observation on a waterline: a dryp mark, not a candle.",
     route: "market",
   },
   {
@@ -77,14 +77,14 @@ const SIPS: Sip[] = [
   {
     index: "01",
     title: "open the wallet",
-    body: "the vault is already unlocked for this session. notes, addresses and history live here - and the passphrase never leaves the device.",
+    body: "the vault is already unlocked for this session. notes, addresses and history live here, and the passphrase never leaves the device.",
     route: "wallet",
     action: "open wallet",
   },
   {
     index: "02",
     title: "name the coin",
-    body: "on create, set a name, a symbol and decimals. the asset id is a hash of that descriptor - anyone can recompute it.",
+    body: "on create, set a name, a symbol and decimals. the asset id is a hash of that descriptor: anyone can recompute it.",
     route: "create",
     action: "open create",
   },
@@ -98,7 +98,7 @@ const SIPS: Sip[] = [
   {
     index: "04",
     title: "sign, then publish",
-    body: "the issuer key signs the mint record in the page; the node checks it when the block applies. keep the issuer seed safe - it never reaches the node.",
+    body: "the issuer key signs the mint record in the page; the node checks it when the block applies. keep the issuer seed safe; it never reaches the node.",
     route: "create",
     action: "open create",
   },
@@ -176,7 +176,7 @@ function hero(jump: HTMLButtonElement): HTMLElement {
       el(
         "p",
         { class: "lede" },
-        "drypt is a post-quantum monetary substrate: sealed notes on an append-only ledger, a native unit, coins anyone can issue, and pools that never need an owner. this is the whole cycle - from your phrase to your first mint - and the well that keeps it flowing.",
+        "drypt is a post-quantum monetary substrate: sealed notes on an append-only ledger, a native unit, coins anyone can issue, and pools that never need an owner. this is the whole cycle, from your phrase to your first mint, and the well that keeps it flowing.",
       ),
       el(
         "div",
@@ -282,7 +282,7 @@ function nodeCard(): HTMLElement {
         "li",
         {},
         el("strong", {}, "keep the lid open."),
-        " disable sleep, stay wired, and leave disk headroom for blocks.log. a seed needs a stable public 8788/tcp; behind cgnat, run a follower instead - it can still dial out and sync.",
+        " disable sleep, stay wired, and leave disk headroom for blocks.log. a seed needs a stable public 8788/tcp; behind cgnat, run a follower instead: it can still dial out and sync.",
       ),
       el(
         "li",
@@ -305,7 +305,7 @@ function nodeCard(): HTMLElement {
           "curl -s 127.0.0.1:8787/health",
           `curl -s 127.0.0.1:8787/rpc -d '{"method":"status"}'`,
         ]),
-        " a height that never moves means no peers, no producer turn, or a stalled validator set - the chain has no finality yet.",
+        " a height that never moves means no peers, no producer turn, or a stalled validator set: the chain has no finality yet.",
       ),
       el(
         "li",
@@ -321,7 +321,7 @@ function nodeCard(): HTMLElement {
       el(
         "p",
         {},
-        "no treasury owes a node a vps: drypt has no token sale and no company above it. run it because you want the network to exist - this fixed-set devnet has no staking reward. for anything long-lived, use the systemd unit in deploy/testnet: an unprivileged user, ",
+        "no treasury owes a node a vps: drypt has no token sale and no company above it. run it because you want the network to exist; this fixed-set devnet has no staking reward. for anything long-lived, use the systemd unit in deploy/testnet: an unprivileged user, ",
         el("code", {}, "ProtectSystem=strict"),
         ", and a private tmp.",
       ),
@@ -339,7 +339,7 @@ function moveCard(): HTMLElement {
     el(
       "p",
       { class: "wl-card-lede" },
-      "the wallet is not the laptop. keys come from the phrase, and the sealed notes are the funds - carry those, not the machine.",
+      "the wallet is not the laptop. keys come from the phrase, and the sealed notes are the funds: carry those, not the machine.",
     ),
     el(
       "ol",
@@ -348,13 +348,13 @@ function moveCard(): HTMLElement {
         "li",
         {},
         el("strong", {}, "on the old machine:"),
-        " export the recovery kit from Settings first, then lock the vault. also write the recovery phrase and every issuer seed down offline - never in a chat, a cloud note or a screenshot.",
+        " export the recovery kit from Settings first, then lock the vault. also write the recovery phrase and every issuer seed down offline; never in a chat, a cloud note or a screenshot.",
       ),
       el(
         "li",
         {},
         el("strong", {}, "take custody with you:"),
-        " the kit is the portable copy of the vault: sealed notes and issuer keys, encrypted by your passphrase. a note is the money - if its ciphertext is lost the funds are gone, and the kit is useless without the passphrase.",
+        " the kit is the portable copy of the vault: sealed notes and issuer keys, encrypted by your passphrase. a note is the money: if its ciphertext is lost the funds are gone, and the kit is useless without the passphrase.",
       ),
       el(
         "li",
@@ -366,13 +366,13 @@ function moveCard(): HTMLElement {
         "li",
         {},
         el("strong", {}, "import, then verify:"),
-        " check the address and the balance before spending. the node only ever saw commitments and nullifiers - it cannot reconstruct your wallet for you.",
+        " check the address and the balance before spending. the node only ever saw commitments and nullifiers; it cannot reconstruct your wallet for you.",
       ),
       el(
         "li",
         {},
         el("strong", {}, "retire the old one:"),
-        " wipe it only after the new machine holds and spends. never spend one note from both - the first spend's nullifier burns it.",
+        " wipe it only after the new machine holds and spends. never spend one note from both: the first spend's nullifier burns it.",
       ),
     ),
     el(

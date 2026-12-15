@@ -1,4 +1,4 @@
-# Handoff - 2026-12-12 - the manifest pass
+# Handoff, 2026-12-12, the manifest pass
 
 Branch `main`, local-only: no remote exists in `.git/config`. The decisions
 below came from this session; the work is committed in slices after this file.
@@ -22,7 +22,7 @@ below came from this session; the work is committed in slices after this file.
 
 ## Shipped
 
-- `docs/dryptographic-manifest.md` - the constitution, Articles 1-15, linked
+- `docs/dryptographic-manifest.md`: the constitution, Articles 1-15, linked
   from `README.md` and `AGENT.md`.
 - Portal P0 accessibility: the vault gate now makes `#app` inert and traps
   Tab; the node chip's summary carries its full text, with only the phase in
@@ -39,12 +39,12 @@ below came from this session; the work is committed in slices after this file.
   card is gone.
 - Typography: STALPH is one 400 cut, so display headings request 400 with
   `font-synthesis: none` instead of asking the browser for a fake 500.
-- `crates/drypt-research/src/noninclusion.rs` - an I3 prototype: sorted-set
+- `crates/drypt-research/src/noninclusion.rs`: an I3 prototype: sorted-set
   non-inclusion from Merkle adjacency plus two bounded-gap range proofs.
   Six tests. I1 (spend authorisation) is **not** prototyped: it needs a hash
   gate in the circuit, which this prototype does not have. Do not fake it.
 - ADRs 0002 (proof system), 0003 (value conservation), 0004 (consensus),
-  0005 (USD rail) - all `proposed`.
+  0005 (USD rail): all `proposed`.
 - Governance: `GOVERNANCE.md`, `SECURITY.md`, `CONTRIBUTING.md`,
   `CODE_OF_CONDUCT.md`, `TRADEMARK.md`.
 

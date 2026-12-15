@@ -4,7 +4,7 @@
 //! bits of entropy plus an 8-bit BLAKE3 checksum, and the phrase text itself is
 //! what a wallet expands (see `Wallet::from_phrase`). It is not a BIP32 seed
 //! and no PBKDF2 is involved, so the checksum only catches transcription
-//! mistakes - it never adds or removes security.
+//! mistakes; it never adds or removes security.
 
 use drypt_crypto::hash_parts;
 
@@ -2087,7 +2087,7 @@ pub fn phrase(entropy: &[u8; 32]) -> String {
 /// Why `phrase` is not a drypt phrase, or None when it checks out.
 ///
 /// This is advisory: any text derives a wallet, so a phrase that fails here
-/// still works - it just cannot be guaranteed free of typos.
+/// still works; it just cannot be guaranteed free of typos.
 pub fn check(phrase: &str) -> Option<&'static str> {
     let words: Vec<&str> = phrase.split_whitespace().collect();
     if words.len() != 24 {

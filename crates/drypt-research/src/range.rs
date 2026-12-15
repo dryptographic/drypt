@@ -10,7 +10,7 @@
 //!
 //! Since each amount is a non-negative integer and every sum stays far below
 //! the modulus, `sum(a_i b_i) = P` over the field implies conservation over the
-//! integers - provided every `b_i` really is a bit, which is what the circuit
+//! integers: provided every `b_i` really is a bit, which is what the circuit
 //! enforces.
 //!
 //! The proof is a STARK: an execution trace of `N` rows holds the bits and a
@@ -150,7 +150,7 @@ fn composed(
     let vanishing = x.pow(n).sub(F::ONE);
     let bit_constraint = bit.mul(bit.sub(F::ONE));
     // The transition holds on every row but the last: the accumulator wraps
-    // there, so it is multiplied by (x - last) before dividing.
+    // there, so it is multiplied by (x: last) before dividing.
     let transition = acc_next.sub(acc).sub(coefficient.mul(bit)).mul(x.sub(last));
     let first = weights[0]
         .mul(bit_constraint)

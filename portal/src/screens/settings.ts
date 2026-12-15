@@ -19,7 +19,7 @@ import { el, message, nodeProblem, problem, screenHead } from "../ui.ts";
  * Settings: the vault's lock behavior, what the app shows, where it dials,
  * a recovery kit, and the one irreversible action.
  *
- * Every change is explicit - nothing applies until Save - and the node
+ * Every change is explicit, nothing applies until Save, and the node
  * section reports whether the saved configuration actually answers.
  */
 export function mountSettings(root: HTMLElement): () => void {
@@ -179,7 +179,7 @@ export function mountSettings(root: HTMLElement): () => void {
       el(
         "p",
         { class: "card-note" },
-        "This vault is sealed with the master key in your keychain, and that key is the recovery root. A recovery kit cannot open it on another machine - keep the keychain (and its login) backed up instead.",
+        "This vault is sealed with the master key in your keychain, and that key is the recovery root. A recovery kit cannot open it on another machine: keep the keychain (and its login) backed up instead.",
       ),
     );
   } else {
@@ -202,7 +202,7 @@ export function mountSettings(root: HTMLElement): () => void {
       link.click();
       URL.revokeObjectURL(url);
       exportSlot.replaceChildren(
-        el("p", { class: "feedback" }, "Kit downloaded. It is only as safe - and as useful - as your passphrase."),
+        el("p", { class: "feedback" }, "Kit downloaded. It is only as safe, and as useful, as your passphrase."),
       );
     });
     exportSlot.append(

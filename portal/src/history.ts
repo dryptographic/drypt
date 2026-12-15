@@ -4,7 +4,7 @@
  * A receipt that scrolls away is not a record. Every send and import appends
  * one entry here (in custody beside the notes), so a user can answer "what did
  * I do with that note?" after the toast is gone. Entries are display metadata
- * only - the sealed notes remain the funds - and the list is capped so it can
+ * only, the sealed notes remain the funds, and the list is capped so it can
  * never grow without bound.
  */
 

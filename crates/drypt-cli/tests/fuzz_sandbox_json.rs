@@ -305,7 +305,7 @@ fn corpus(route: Route) -> Vec<String> {
     bodies
 }
 
-/// How many answers accepted and how many refused - the run must exercise both.
+/// How many answers accepted and how many refused: the run must exercise both.
 #[derive(Default)]
 struct Stats {
     accepted: usize,

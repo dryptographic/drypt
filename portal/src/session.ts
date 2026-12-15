@@ -11,7 +11,7 @@ import { addressOf, type Address } from "./sealing.ts";
 import { loadWasmWallet, loadWasmWatch, type WasmWallet, type WasmWatch } from "./wasm.ts";
 
 /**
- * The session is either a full wallet - it can read and spend - or a watch:
+ * The session is either a full wallet, it can read and spend, or a watch:
  * a view key that can only read what arrives at one address. Surfaces narrow
  * on `mode` before touching a spend path.
  */

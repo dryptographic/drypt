@@ -5,10 +5,10 @@
 Everything below is implemented, tested and committed locally (`drypt` has no
 remote by decision, so nothing was pushed). The full gate is green:
 
-- `cargo test --workspace` - every binary, 0 failures
-- `cargo clippy --workspace --all-targets -- -D warnings` - clean
-- `pnpm -C portal test` - 99 tests, 0 failures
-- `pnpm -C portal typecheck` and `pnpm -C portal build` - green
+- `cargo test --workspace`: every binary, 0 failures
+- `cargo clippy --workspace --all-targets -- -D warnings`: clean
+- `pnpm -C portal test`: 99 tests, 0 failures
+- `pnpm -C portal typecheck` and `pnpm -C portal build`: green
 - `dist/Drypt.dmg` rebuilt and `codesign --verify --strict` clean. The visual
   review in the packaged shell was **not** done: `open` is not permitted in
   this sandbox.
@@ -18,7 +18,7 @@ Run pnpm with `HOME=$PWD/.pnpm-home`, and cargo with
 
 ## What is done
 
-- **Minted pools** - `docs/adr/0006-minted-pools.md` is the design, and
+- **Minted pools**: `docs/adr/0006-minted-pools.md` is the design, and
   `crates/drypt-amm/src/custody.rs` is the executable model. A minted pool is a
   program-owned note holder: the owner tag and nullifier key derive from
   `(pair, rule)`, so no secret owns the pool and the rule authorises a spend.
@@ -28,17 +28,17 @@ Run pnpm with `HOME=$PWD/.pnpm-home`, and cargo with
   their nullifiers and created notes, and `MintedPool::replay` re-derives a
   witness from the prior state. No LP shares: a minted pool grows by fees and
   donations only.
-- **Attestation finality (consensus core)** -
+- **Attestation finality (consensus core)**:
   `crates/drypt-consensus/src/finality.rs`: ML-DSA attestations over
   `chain_id ‖ block`, strict >2/3 quorum certificates, a forward-only bounded
   tracker. `Chain` keeps a finalized checkpoint: `insert` refuses any block
   that does not descend from it, `finalize` cannot move sideways or backward,
   and finality overrides fork choice by replaying the tip onto the finalized
   branch.
-- **Live peer dialing** - `crates/drypt-cli/src/p2p.rs`: links report learned
+- **Live peer dialing**: `crates/drypt-cli/src/p2p.rs`: links report learned
   addresses to one supervisor, which persists each once and spawns a dialer for
   new ones while running. The peer book is capped at `MAX_PEERS`.
-- **Desktop** - the DMG was rebuilt from the current tree.
+- **Desktop**: the DMG was rebuilt from the current tree.
 
 ## What remains, in priority order
 
@@ -74,7 +74,7 @@ Run pnpm with `HOME=$PWD/.pnpm-home`, and cargo with
 
 ---
 
-## 2026-12-13 - the premium pass (Obsidian vault)
+## 2026-12-13: the premium pass (Obsidian vault)
 
 ### The mandate
 
@@ -83,7 +83,7 @@ The owner's brief, recorded in substance:
 > When a user experiences drypt, they should not feel like they are on another
 > boring carbon copy application. This is where their life's currency lives,
 > the premium dollar sign of existence, and it needs a premiere treatment. The
-> UI gets the job done but does not feel like managing lifeblood - it feels like
+> UI gets the job done but does not feel like managing lifeblood; it feels like
 > toying with a demo of a demo. Refine it into a work of art while advancing the
 > technology years into the future, as drypt is post-quantum in design. Develop,
 > after auditing the entire system, a platform that becomes the universal
@@ -96,7 +96,7 @@ Asked as a multiple-choice questionnaire; the owner answered:
 | Question | Decision |
 | --- | --- |
 | Where the work lands | The drypt portal in this repo. "daloop" was resolved with the owner as the portal, implemented as a loop. |
-| Visual direction | **Obsidian vault** - keep the dark-blue DNA, engrave the surfaces, reserve light for value, make the gates feel like vault doors. |
+| Visual direction | **Obsidian vault**: keep the dark-blue DNA, engrave the surfaces, reserve light for value, make the gates feel like vault doors. |
 | What Home leads with | **Identity account header** (@handle, address, session state) **plus activity**. |
 | Scope | Design system + shell + Home + unlock gates. |
 
@@ -104,7 +104,7 @@ The owner asked for premium treatment rather than a greenfield platform.
 drypt is local-only by decision (no remote), so all of this is committed on
 local `main` and nothing is pushed.
 
-### The audit - why it read as a demo
+### The audit: why it read as a demo
 
 - **Home measured custody, not money.** The first screen led with the count of
   sealed notes. Sealed notes carry no plaintext amount (`portal/src/notes.ts`),
@@ -139,10 +139,10 @@ local `main` and nothing is pushed.
   (`@handle`, view/spend keys, live session chip), the droplet seal, a recent
   activity ledger, a numbered index with arrows, and the audit seal. The ledger
   resolves asset symbols from the node when it answers and degrades to bounded
-  ids when it does not - the node chip already owns outage reporting.
+  ids when it does not: the node chip already owns outage reporting.
 - **`portal/src/activity.ts`** and `portal/tests/activity.test.ts`: registry
   resolution, per-asset decimals, relative dating, counterparty shortening and
-  the newest-first slice - pure, so Home only lays out what it is given.
+  the newest-first slice: pure, so Home only lays out what it is given.
 - **Vault doors.** The gate is a plate with a seal (the droplet inside two
   engraved rings) over a seam of light down the middle of the dark; the
   identity gate, tour and glossary share the material.
@@ -154,17 +154,17 @@ local `main` and nothing is pushed.
 
 ### Verified
 
-- `HOME=$PWD/.pnpm-home pnpm -C portal test` - **104 tests, 0 failures** (99
+- `HOME=$PWD/.pnpm-home pnpm -C portal test`: **104 tests, 0 failures** (99
   before; 5 new in `portal/tests/activity.test.ts`), including the typeface gate.
-- `pnpm -C portal typecheck` - clean.
-- `pnpm -C portal build` - green (41.03 kB CSS / 8.55 kB gzip).
+- `pnpm -C portal typecheck`: clean.
+- `pnpm -C portal build`: green (41.03 kB CSS / 8.55 kB gzip).
 - Live headless-Chrome pass against Vite and the current node on 8788: vault
   gate, identity gate, first-run tour, Home, Wallet, Market, command palette,
   node panel and Settings were each rendered and reviewed, and the defects
   found that way (native LOCK background, unstyled file picker, native
   checkboxes) were fixed. No console errors were observed in the pass.
 
-### What remains - the universal-standard horizon
+### What remains: the universal-standard horizon
 
 Honest next slices, in order, because the premium feel must sit on real money
 state:
@@ -176,7 +176,7 @@ state:
    the existing hide setting. This is the single change that turns the header
    from an identity into a net-worth line.
 2. **A statement, not a list.** A per-asset ledger with a running balance from
-   opened notes, exportable as a signed receipt - the thing a holder trusts
+   opened notes, exportable as a signed receipt: the thing a holder trusts
    more than a toast.
 3. **Profiles at the top.** Multi-profile custody exists (`portal/src/custody.ts`);
    the header should switch profiles, not just display one.

@@ -1,13 +1,13 @@
-# ADR 0007 - Observed time
+# ADR 0007: Observed time
 
 - Status: accepted (2026-12-14)
-- Gate: none - node metadata, not consensus
+- Gate: none: node metadata, not consensus
 
 ## Context
 
 A time-based graph needs a time. A drypt block header has none: `Header`
 (`crates/drypt-ledger/src/lib.rs`) commits to height, the previous id, the note
-and nullifier roots, the issuance root, the chain id and the producer - no
+and nullifier roots, the issuance root, the chain id and the producer; no
 clock. Putting one in the header would change every block id and is a
 consensus change (G1), not a charting detail.
 

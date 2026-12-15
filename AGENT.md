@@ -4,11 +4,11 @@ Orientation for agents and humans working in this repository.
 
 ## Repository layout
 
-- `crates/` - the Rust workspace: crypto, note, ledger, rpc, node, stable, amm,
+- `crates/`: the Rust workspace: crypto, note, ledger, rpc, node, stable, amm,
   connectors, agent, consensus, wasm, research prototypes, and the `drypt` CLI.
-- `portal/` - the Vite + TypeScript web portal (wallet, vault, trade, cloud).
-- `docs/` - integration notes, e.g. `docs/thaypley-connector.md`, and the
-  constitution, `docs/dryptographic-manifest.md` - read it before changing an
+- `portal/`: the Vite + TypeScript web portal (wallet, vault, trade, cloud).
+- `docs/`: integration notes, e.g. `docs/thaypley-connector.md`, and the
+  constitution, `docs/dryptographic-manifest.md`: read it before changing an
   invariant; `docs/adr/` records the decisions behind the primitives.
   `docs/launch-readiness.md` is the gate scorecard, `docs/run-a-node.md` the
   operator guide and `docs/mirroring.md` the remote policy.
@@ -55,7 +55,7 @@ On macOS, `pnpm dist` from the repository root builds both release binaries
 with `VITE_DRYPT_TRANSPORT=wasm` the `/rpc` calls run in the page and the vault
 sandbox keeps using HTTP; without the bundle it falls back to HTTP. The same
 bundle carries `WasmWallet`, which the Wallet screen uses to derive keys from a
-phrase and spend notes in the page - the portal's Spend card needs it even when
+phrase and spend notes in the page: the portal's Spend card needs it even when
 the node transport is HTTP. It also carries the issuer helpers
 (`issuer_commitment`, `sign_mint`): the Assets screen generates an issuer seed,
 keeps it in local storage, seals the mint note and signs the mint record in the
@@ -104,7 +104,7 @@ HOME into the workspace:
   `portal/src/sandbox.ts` strictly decodes both sandbox shapes (their golden
   shapes are covered by `portal/tests/sandbox.test.ts`).
 - `POST /asset` is the portal's asset sandbox (status, register, mint, mark,
-  reset) over the node's `drypt-asset` registry - the same registry the
+  reset) over the node's `drypt-asset` registry: the same registry the
   `assets` and `asset` RPC methods read, so the sandbox and the contract
   cannot disagree. `mark` publishes an issuer-signed image sealed to the asset
   id (AES-GCM); the state carries it per asset and `reset` keeps only marks
@@ -134,7 +134,7 @@ HOME into the workspace:
   arrival time is node metadata: `BlockHead.observed_at` on the wire, and the
   `series` RPC re-derives each asset's minted history from the block log. The
   portal's dryp wave (`portal/src/wave.ts`, `wave-data.ts`) is built on exactly
-  that - never on a guessed time.
+  that; never on a guessed time.
 - `drypt-wasm` bindings are gated to `wasm32`. The portal prefers the HTTP
   node by default and can run the node in the page with
   `VITE_DRYPT_TRANSPORT=wasm` once `pnpm wasm` has produced the bundle.

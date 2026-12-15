@@ -1,4 +1,4 @@
-# ADR 0006 - Minted pools, the genesis split and note custody
+# ADR 0006: Minted pools, the genesis split and note custody
 
 - Status: accepted for the custody model and the economics; the swap circuit
   remains proposed under G0
@@ -25,7 +25,7 @@ Three constraints shape every choice:
    working prototype is the range and conservation STARK in
    `crates/drypt-research` (93 KiB, 18.9 ms prove, 1.2 ms verify).
 
-## Decision 1 - the pool is a program, not a key holder
+## Decision 1: the pool is a program, not a key holder
 
 A minted pool is a **program**: `(canonical pair, rule version)`. Its notes
 carry
@@ -37,7 +37,7 @@ carry
 Both the owner tag and the nullifier key are **public by design**. That is the
 whole idea: a pool note is not owned by a secret, it is owned by a rule, and
 the node checks the rule. The nullifier is a double-spend tag, not a
-capability - knowing it authorises nothing on its own.
+capability: knowing it authorises nothing on its own.
 
 Pool notes are therefore ordinary public notes with no KEM envelope. The
 opening `(amount, owner, rho, asset)` is derivable from pool state, so anyone
@@ -47,12 +47,12 @@ Implemented in `crates/drypt-amm/src/custody.rs`: `Program`, `PoolNote`,
 `Reserve`, `MintedPool`, `SwapNotes`, `MintedPool::replay`.
 
 **The honest boundary.** Without the circuit, a node that validates the
-transition is the trust anchor. That is not worse than the ledger today - it
+transition is the trust anchor. That is not worse than the ledger today; it
 inserts every submitted nullifier without proving ownership (manifest Article
-7) - but it is *ownerless by rule*, not yet *ownerless by proof*. This ADR does
+7), but it is *ownerless by rule*, not yet *ownerless by proof*. This ADR does
 not claim the latter.
 
-## Decision 2 - the genesis split
+## Decision 2: the genesis split
 
 At asset creation the issuer mints the **entire supply** to the pool's first
 note:
@@ -82,7 +82,7 @@ Two bootstraps:
   owe phantom B. It keeps the CPMM formula exact but adds a parameter and a
   cap; it is a follow-up, not v0.
 
-## Decision 3 - the pool grows by fees, never by owners
+## Decision 3: the pool grows by fees, never by owners
 
 A minted pool has **no LP shares**. There is deliberately no redemption path
 for the minted supply: that is what makes "held by no one" operational rather
@@ -119,17 +119,17 @@ For one swap, let the pool's notes before be the multisets `P_a`, `P_b` and
 after be `P'_a`, `P'_b`, and let the trader contribute `t_in` and receive
 `t_out`.
 
-1. **Ownership** - every pool note has `owner = H(program)` and
+1. **Ownership**: every pool note has `owner = H(program)` and
    `rho = H(program || side || serial)`.
-2. **Nullifiers** - every spent pool note reveals `nf = H(nullifier_key, rho)`;
+2. **Nullifiers**: every spent pool note reveals `nf = H(nullifier_key, rho)`;
    the spent set is exactly the debit set.
-3. **Freshness** - every created note's serial is greater than any serial ever
+3. **Freshness**: every created note's serial is greater than any serial ever
    used for that side; no nullifier repeats.
-4. **Range** - every amount is in `[0, 2^64)`.
-5. **Conservation, per asset** - `sum(P) + t_in = sum(P') + t_out`.
-6. **Curve** - `P'` is exactly the constant-product fill of `P` with the fee:
+4. **Range**: every amount is in `[0, 2^64)`.
+5. **Conservation, per asset**: `sum(P) + t_in = sum(P') + t_out`.
+6. **Curve**: `P'` is exactly the constant-product fill of `P` with the fee:
    `a' * b' >= a * b`, with the output bounded below by `min_out`.
-7. **Bound** - `t_out >= min_out`.
+7. **Bound**: `t_out >= min_out`.
 
 Why these and not more: conservation keeps the pool from creating value;
 ownership plus nullifiers make the notes the pool's and un-replayable; range
@@ -149,7 +149,7 @@ Pool notes carry no KEM envelope (they are public), so their on-chain cost is
 a 32-byte commitment and a 32-byte nullifier each. The proof is the expensive
 part: in the prototype, one spend is ~93 KiB and ~19 ms to prove. A swap
 touches at least three spends (two pool notes and the trader's input) and two
-outputs, so ~300 KiB and ~60 ms of client proving - inside the 4 MiB wire frame
+outputs, so ~300 KiB and ~60 ms of client proving: inside the 4 MiB wire frame
 (`crates/drypt-consensus/src/wire.rs`) but a serious block budget that must be
 measured before minted pools become chain state. Plonky3 (ADR 0002) is expected
 to shrink the proof; the note format does not change either way.
@@ -165,7 +165,7 @@ to shrink the proof; the note format does not change either way.
 - No shares means no claim-based liquidity: minted pools grow by fees and
   donations only. That is the price of "held by no one", paid deliberately.
 - The genesis price comes from the seed ratio. An issuer who wants a different
-  start donates a different seed - visible and permanent.
+  start donates a different seed: visible and permanent.
 - Until G0, node validation is the trust anchor, exactly as it already is for
   every nullifier.
 
@@ -182,7 +182,7 @@ to shrink the proof; the note format does not change either way.
   the end state needs the pool to be a note holder, and it leaves the pool
   outside the note tree. Rejected as the end state (it is today's sandbox).
 - **Mint the supply to a black hole.** Provably unspendable, but nothing is
-  purchasable - it removes the market instead of making it ownerless. Rejected.
+  purchasable; it removes the market instead of making it ownerless. Rejected.
 - **A fixed-price primary sale or an LBP bootstrap.** Workable, but the virtual
   reserve keeps the exact CPMM math and needs no auction machinery.
 

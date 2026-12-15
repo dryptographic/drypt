@@ -1,7 +1,7 @@
 /**
  * The ⌘K palette: one input over the app's destinations and actions.
  *
- * It is a modal dialog with the same contract as the other overlays - focus
+ * It is a modal dialog with the same contract as the other overlays: focus
  * moves in on open, Tab stays inside, Escape closes and focus returns. The
  * caller owns the items and decides what a pick means.
  */

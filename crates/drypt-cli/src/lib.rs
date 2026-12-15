@@ -6,7 +6,7 @@
 //! and the consent-gated agent.
 //!
 //! The binary (`src/main.rs`) is only a wrapper around [`run`]. The serving
-//! surface lives here so the sandbox handlers - which parse untrusted JSON -
+//! surface lives here so the sandbox handlers, which parse untrusted JSON,
 //! are reachable from an integration test and can be fuzzed.
 
 use std::collections::BTreeMap;
@@ -760,7 +760,7 @@ const JOURNAL_FILE: &str = "sandbox.jsonl";
 /// The append-only journal that carries the sandbox engines across restarts.
 ///
 /// Every vault and pool request is written and synced before it runs, so a
-/// replay reproduces the exact state - including failed actions, which are
+/// replay reproduces the exact state: including failed actions, which are
 /// deterministic and leave the engine unchanged. A torn final line from a
 /// crash is dropped on open, like the node's block log.
 #[derive(Clone, Debug)]
@@ -892,8 +892,8 @@ fn record_if_mutating(state: &mut ServeState, route: &str, body: &str) -> Result
     state.record(route, body)
 }
 
-/// Origins the local node answers to a browser: the Tauri webview, and - in a
-/// debug build only - the Vite dev server. A release binary must not answer a
+/// Origins the local node answers to a browser: the Tauri webview, and: in a
+/// debug build only: the Vite dev server. A release binary must not answer a
 /// page from localhost:5173, so the dev origins are compiled out of it.
 /// Anything else is never echoed and its preflight is refused.
 fn allowed_origin<'a>(origin: Option<&'a str>, extra: &[String]) -> Option<&'a str> {
@@ -1333,7 +1333,7 @@ fn asset_state(
 /// Applies one asset action and returns the full registry state.
 ///
 /// `replay` restores journaled state at boot: registry mutations are applied,
-/// but a mint never seals or submits again - the note was created once and the
+/// but a mint never seals or submits again: the note was created once and the
 /// node's block log already holds its commitment.
 pub fn handle_asset(state: &mut ServeState, body: &str, replay: bool) -> String {
     let request: serde_json::Value = match serde_json::from_str(body) {
@@ -2259,7 +2259,7 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
                 Err(_) => ("unavailable".to_owned(), 0, None),
             };
             // The height and the tip's arrival time make a monitor able to
-            // tell "alive" from "answering but stalled" - the chain has no
+            // tell "alive" from "answering but stalled": the chain has no
             // heartbeat block, so a quiet mempool is a flat height by design.
             let last_block_at = last_block_at
                 .map(|at| at.to_string())

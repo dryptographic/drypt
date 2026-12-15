@@ -1,4 +1,4 @@
-# ADR 0004 - Consensus
+# ADR 0004: Consensus
 
 - Status: proposed
 - Gate: G1 in `docs/dryptographic-manifest.md`
@@ -29,7 +29,7 @@ Proposed, in order:
 2. A proof-of-authority testnet: a small fixed validator set with ML-DSA
    keys, deterministic round-robin, and the existing FIFO mempool.
 3. Stake-weighted proof of stake only after (a) a post-quantum VRF decision
-   and (b) note-backed stake - stake must be notes with the same proof
+   and (b) note-backed stake: stake must be notes with the same proof
    obligations as money, or PoS is a table the ledger cannot prove.
 
 Until step 1 lands, keep the single sequencer and call it one.

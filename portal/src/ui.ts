@@ -73,7 +73,7 @@ const STATE_LABELS: Record<StateKind, { label: string; title: string }> = {
   live: { label: "live", title: "Custody: these are your keys and your money." },
   sandbox: {
     label: "devnet sandbox",
-    title: "Served by the node's demo state - not connected to your wallet's money.",
+    title: "Served by the node's demo state; not connected to your wallet's money.",
   },
   readonly: { label: "read-only", title: "Read from the chain; nothing here can spend." },
 };
@@ -164,7 +164,7 @@ function endpointOf(error: unknown): string | null {
 /**
  * The one line a pane shows when the node cannot be read: what happened,
  * which node it dialed, and the single action that can fix it. The advice
- * differs by shell - inside the desktop app the node is the shell's own
+ * differs by shell: inside the desktop app the node is the shell's own
  * sidecar, so "run drypt serve" would send the user to the wrong place.
  */
 export function nodeProblem(error: unknown): string {
@@ -179,7 +179,7 @@ export function nodeProblem(error: unknown): string {
   );
   if (mismatch) {
     const fix = isDesktop()
-      ? " Quit the old node process, then use the node chip's Retry - the app ships its own current node."
+      ? " Quit the old node process, then use the node chip's Retry: the app ships its own current node."
       : " Restart it with this build's `drypt serve`, then retry.";
     return `${detail}${where} This node does not speak this app's contract: it is probably an older drypt build.${fix}`;
   }

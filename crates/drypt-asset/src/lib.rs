@@ -9,11 +9,11 @@
 //! faucet claim: [`Registry::apply_mint`] checks that the verifying key
 //! revealed in the record hashes to the descriptor's issuer and that the issuer
 //! signed exactly `(asset id, amount, note commitment)`. Without an issuer a
-//! descriptor is display metadata only - nothing can be minted against it.
+//! descriptor is display metadata only: nothing can be minted against it.
 //!
 //! The registry tracks **minted** amounts, not circulating supply: shielding
 //! hides amounts, so a supply figure would need a range proof or a public burn.
-//! Minting is checked and atomic - a failure leaves the registry unchanged.
+//! Minting is checked and atomic: a failure leaves the registry unchanged.
 
 #![forbid(unsafe_code)]
 

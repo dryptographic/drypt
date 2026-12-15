@@ -5,7 +5,7 @@
  * runtime dependencies, so the encoder lives here. It follows ISO/IEC 18004:
  * data codewords, Reed-Solomon blocks, function patterns, zigzag placement,
  * the eight masks and their penalty score. Versions 1-10 hold up to 213 bytes
- * at M and 119 at H - far more than a `drypt://asset/<id>` link.
+ * at M and 119 at H: far more than a `drypt://asset/<id>` link.
  *
  * `portal/tests/qr.test.ts` pins structure and capacity; a real camera
  * decoder is the external check.

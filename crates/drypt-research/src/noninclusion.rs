@@ -1,7 +1,7 @@
 //! Non-inclusion for a sorted commitment set (invariant I3).
 //!
 //! The statement: `target` is not in the committed set. For a sorted set it
-//! suffices to show two *adjacent* leaves `low < target < high` - the
+//! suffices to show two *adjacent* leaves `low < target < high`: the
 //! verifier checks the two Merkle paths at consecutive indices, and the
 //! arithmetic that both gaps are non-negative is delegated to
 //! [`crate::range`], which proves each gap is a bounded integer.

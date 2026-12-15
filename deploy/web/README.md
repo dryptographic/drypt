@@ -8,8 +8,8 @@ first is the one to use for launch.
 
 The web portal is the product; the desktop app is one shell around the same
 `portal/dist` (it adds the OS keychain, a bundled node sidecar and window
-chrome). Build and ship the portal first - it is the only surface a phone or a
-second machine can open - and treat the desktop build as packaging, not a
+chrome). Build and ship the portal first; it is the only surface a phone or a
+second machine can open; and treat the desktop build as packaging, not a
 separate app. Nothing in `portal/src` requires Tauri: `isDesktop()` is false in
 a browser and every shell command degrades to a no-op (`portal/src/desktop.ts`).
 
@@ -66,4 +66,4 @@ This is a **public testnet** deployment. The node API is open by design: anyone
 may submit notes, nullifiers and mint records, and production is gated by the
 producer set, not by the API. The chain has no finality yet
 ([`docs/network.md`](../../docs/network.md)). The portal is unaudited devnet
-software - read the manifest before calling it money.
+software: read the manifest before calling it money.

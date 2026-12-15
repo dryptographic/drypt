@@ -64,7 +64,7 @@ first. Never force-push twigpine from a guess.
 
 ## What is never mirrored
 
-- A working data directory (`node-data/`, `target/`, `.pnpm-home/`) - the
+- A working data directory (`node-data/`, `target/`, `.pnpm-home/`): the
   `.gitignore` already covers build output.
 - Secrets: `node.env`, producer seeds, vault keys. Neither remote is a place
   for them, private or not.

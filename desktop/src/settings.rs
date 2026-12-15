@@ -2,8 +2,8 @@
 //!
 //! The shell keeps a small JSON document in the app's local data directory:
 //! the node endpoint the portal talks to and the last window placement. Reads
-//! are tolerant by design - a missing file falls back to defaults and a corrupt
-//! one is quarantined, never silently overwritten - while writes are atomic so
+//! are tolerant by design: a missing file falls back to defaults and a corrupt
+//! one is quarantined, never silently overwritten: while writes are atomic so
 //! a crash mid-save cannot truncate the document.
 
 use std::{

@@ -11,7 +11,7 @@ and no controlling shareholder.
    measured against it, not against a roadmap.
 2. Invariants change slowly and publicly. Anything in the manifest's
    Article 14, or an audited invariant in `docs/audit-scope.md`, needs a
-   public RFC and a maintainer quorum - never one person.
+   public RFC and a maintainer quorum; never one person.
 3. Code is sovereign: no hosted service is required to use drypt, and no
    telemetry is accepted.
 4. Consensus is rough but real: lazy consensus on routine changes, an

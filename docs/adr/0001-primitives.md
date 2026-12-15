@@ -1,4 +1,4 @@
-# ADR 0001 - Post-quantum primitives
+# ADR 0001: Post-quantum primitives
 
 - Status: accepted (prototype, unaudited)
 - Cited from `crates/drypt-ledger/src/lib.rs` as the rationale for the
@@ -7,8 +7,8 @@
 ## Context
 
 drypt is a monetary substrate meant to outlive the classical assumptions its
-users start under. Every place a primitive is chosen - hashing the ledger
-tree, sealing a note, signing a connector claim - the choice must stay secure
+users start under. Every place a primitive is chosen: hashing the ledger
+tree, sealing a note, signing a connector claim: the choice must stay secure
 against an adversary holding a quantum computer, and it must be one the
 protocol can change later without rewriting the data structures.
 
@@ -33,7 +33,7 @@ notes verifies in 4.4 µs.
 
 The ledger does not name the hash at all. It consumes the `NodeHasher` trait
 (`crates/drypt-ledger/src/lib.rs:25`), so the same state machine runs under a
-future parameter set - a standardised PQ hash, or a different tree arity -
+future parameter set: a standardised PQ hash, or a different tree arity,
 without a rewrite. `drypt-crypto` supplies `Blake3Hasher` in production; the
 ledger's own tests use a non-cryptographic mixer to exercise the data
 structure on its own.

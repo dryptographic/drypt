@@ -239,7 +239,7 @@ export function mountVaultGate(): Promise<void> {
       reset.addEventListener("click", () => {
         if (!armed) {
           armed = true;
-          reset.textContent = "Click again to erase it - its notes become unrecoverable";
+          reset.textContent = "Click again to erase it: its notes become unrecoverable";
           return;
         }
         localStorage.removeItem(VAULT_KEY);
@@ -479,7 +479,7 @@ export function mountVaultGate(): Promise<void> {
         } else {
           title.textContent = "Create your vault";
           lede.textContent =
-            "A master key is generated once and kept in your keychain - never in a settings file.";
+            "A master key is generated once and kept in your keychain; never in a settings file.";
           submit.textContent = "Create vault";
         }
         form.append(submit);

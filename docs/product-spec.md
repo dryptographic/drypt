@@ -20,11 +20,11 @@ currency** is the money, **d** is the mark.
 
 ## Actors
 
-- **Holder** - owns notes, moves funds, trades. Never needs a server account.
-- **Issuer** - registers a fungible asset and mints it.
-- **Trader / LP** - swaps and provides liquidity to the AMM.
-- **Node operator** - runs `drypt serve`; sees commitments and nullifiers, never owners.
-- **Auditor** - reads `docs/audit-scope.md`, reproduces the build, checks the invariants.
+- **Holder**: owns notes, moves funds, trades. Never needs a server account.
+- **Issuer**: registers a fungible asset and mints it.
+- **Trader / LP**: swaps and provides liquidity to the AMM.
+- **Node operator**: runs `drypt serve`; sees commitments and nullifiers, never owners.
+- **Auditor**: reads `docs/audit-scope.md`, reproduces the build, checks the invariants.
 
 ## Asset model
 
@@ -44,16 +44,16 @@ re-registering an existing id fails. Minting accumulates `minted` with checked
 arithmetic; a failure leaves the registry unchanged.
 
 Issuance is issuer-gated. A descriptor may commit to an issuer: the BLAKE3 hash
-of an ML-DSA-65 verifying key. A mint is a signed record - `(asset id, amount,
-note commitment)` plus the descriptor and the verifying key - carried inside a
+of an ML-DSA-65 verifying key. A mint is a signed record: `(asset id, amount,
+note commitment)` plus the descriptor and the verifying key: carried inside a
 block, so the node verifies it when the block applies and a restart rebuilds
 the minted totals from the block log. A record registers its own descriptor and
 must back a note the same block creates, so an authorisation cannot be
 separated from the note it minted. The portal generates an issuer seed in the
 page and keeps it in encrypted custody (the vault; plain local storage only
 when no vault is installed), and it never reaches the node. A sealed mark
-awaiting publication is stashed in custody too - it is public identity, not a
-secret - so a failed publication can be retried while the key still exists. The native unit
+awaiting publication is stashed in custody too; it is public identity, not a
+secret; so a failed publication can be retried while the key still exists. The native unit
 has no issuer and stays on the devnet faucet, whose total is journaled.
 
 The remaining limits: a mint authorises a *public* amount but the note it backs
@@ -103,10 +103,10 @@ the security aesthetic: every pixel that is not information is removed.
 
 ## Open questions
 
-- ~~Consensus-enforced issuance~~ - landed: the issuer key is committed in the
+- ~~Consensus-enforced issuance~~: landed: the issuer key is committed in the
   descriptor and each mint is a signed record in a block. Remaining: bind the
   hidden note amount to the public mint amount with a range proof.
-- ~~Client-side mint signing~~ - landed for the portal: the Assets screen
+- ~~Client-side mint signing~~: landed for the portal: the Assets screen
   seals the note and signs the mint record in the page (`sign_mint` in the wasm
   wallet), then drafts and submits the block, so an issuer seed never reaches
   the node. The `/asset` sandbox keeps its seed-taking mint action as a devnet

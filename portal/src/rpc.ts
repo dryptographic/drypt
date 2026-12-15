@@ -2,7 +2,7 @@
  * Transport for the drypt-rpc contract (crates/drypt-rpc) plus the vault and
  * pool sandboxes served by `drypt serve`.
  *
- * The contract itself - types, request builders, strict decoders - lives in
+ * The contract itself, types, request builders, strict decoders, lives in
  * `wire.ts`, which is the half pinned to the Rust fixture. This file only
  * chooses where a request runs (HTTP or the in-page wasm node) and unwraps the
  * answer.

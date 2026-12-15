@@ -7,10 +7,10 @@ account.
 
 There are two roles, and they have different needs:
 
-- **Follower / seed** - serves blocks and peers, never produces. This is the
+- **Follower / seed**: serves blocks and peers, never produces. This is the
   role that makes the network alive, and it can run anywhere with an outbound
   connection.
-- **Producer** - one of the validator set; it seals blocks in its turn. Its
+- **Producer**: one of the validator set; it seals blocks in its turn. Its
   seed is a secret and belongs in `/etc/drypt/node.env` (mode 0600), never in a
   shell history.
 
@@ -33,7 +33,7 @@ A seed node needs a stable, publicly reachable `8788/tcp`. Many home
 connections are behind CGNAT and cannot accept inbound peers; a follower can
 still dial out and sync, but it cannot be a seed. If the laptop is the
 kickoff, disable sleep, keep it wired, and either get a public port or accept
-that it is a follower. The desktop app is also a node - it just is not always
+that it is a follower. The desktop app is also a node; it just is not always
 on.
 
 ## Setup
@@ -61,7 +61,7 @@ with `ProtectSystem=strict`, no capabilities and a private tmp.
 
 The desktop shell starts its node as a sidecar and stops it when the app
 quits; the node chip and Settings both offer Start/Stop. When you want the node
-without the window - on a laptop where the webview's memory matters - the CLI
+without the window, on a laptop where the webview's memory matters, the CLI
 runs the same binary detached:
 
 ```sh
@@ -91,7 +91,7 @@ recorded; a pid that is no longer alive is detected and removed.
   version, the API level and the chain id.
 - **Progress**: `curl -s 127.0.0.1:8787/rpc -d '{"method":"status"}'` reports the
   height. A height that never moves means no producer turn, no peers, or a
-  stalled validator set - the chain has no finality yet.
+  stalled validator set: the chain has no finality yet.
 - **Peers**: the peer book is `peers.txt` beside the chain; it is disposable
   and rebuilt from seeds and peer exchange.
 - **Backups**: the data directory *is* the chain. Copy `blocks.log` and
@@ -113,7 +113,7 @@ what actually works early:
    seed. This is the recommended kickoff.
 2. **Grants and donations** to the drypt organisation, spent on shared seed
    infrastructure. This needs a legal recipient and public accounting.
-3. **Sponsored infrastructure** - a university, a company or a community member
+3. **Sponsored infrastructure**: a university, a company or a community member
    donating a box or a VPS, disclosed as such.
 4. **Many small nodes** instead of one big one: the network needs peers, not a
    data centre.

@@ -1,14 +1,14 @@
 /**
  * Note custody for the wallet: the sealed notes this browser holds.
  *
- * The ledger only ever sees a commitment, so the sealed note *is* the funds -
+ * The ledger only ever sees a commitment, so the sealed note *is* the funds:
  * lose the ciphertext and the money is unrecoverable. Notes are small JSON
  * objects, so they live in browser custody (encrypted once the vault is
  * unlocked) until the user spends them.
  *
  * Nothing here can spend a note: opening one needs the wallet's keys, which
  * never leave `WasmWallet`. This module only parses, stores and lists
- * ciphertexts, and every field is checked strictly - a half-read note is a
+ * ciphertexts, and every field is checked strictly: a half-read note is a
  * lost note.
  */
 
@@ -69,7 +69,7 @@ export function parseSealedNote(raw: string): SealedNote {
  * Reads the stored notes, dropping entries that no longer decode.
  *
  * Storage is written whole by this module, so an undecodable entry means
- * tampering or a partial write from another version - it is skipped rather
+ * tampering or a partial write from another version; it is skipped rather
  * than blocking the wallet, and never silently rewritten until the user acts.
  */
 export function loadNotes(storage: NoteStorage = localStorage): StoredNote[] {

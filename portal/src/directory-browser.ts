@@ -3,7 +3,7 @@
  *
  * The Wallet's exact lookup answers "who is @alice"; this answers "who is
  * here at all". A name is public node state, so the list is honest about it,
- * and picking a row only fills the Send form - the address shown beside each
+ * and picking a row only fills the Send form: the address shown beside each
  * name is what the sender verifies before paying it.
  */
 

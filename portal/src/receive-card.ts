@@ -3,8 +3,8 @@
  * them together.
  *
  * The card is what one person hands another so a send needs no 130-character
- * key pasted by hand. It is decoded strictly - unknown or missing fields are
- * rejected - and the signature is checked by the wasm verifier, never here.
+ * key pasted by hand. It is decoded strictly: unknown or missing fields are
+ * rejected; and the signature is checked by the wasm verifier, never here.
  */
 
 import { count, exact, malformed, object, text } from "./json.ts";

@@ -4,7 +4,7 @@
 //! handshake, then batched catch-up by height and periodic tip announcements.
 //! Every block a peer serves is submitted through the node's own `Submit`, so
 //! the chain id, the producer seal and the issuance rule are checked exactly
-//! as they are for a block that arrives over HTTP - a peer is never trusted.
+//! as they are for a block that arrives over HTTP: a peer is never trusted.
 //!
 //! Discovery is a seed list plus the addresses peers exchange. Every learned
 //! address is persisted in the book beside the chain and handed to a dial

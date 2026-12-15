@@ -1,6 +1,6 @@
 # drypt, screen by screen
 
-Every image here is the real portal - the Vite app in `portal/` - captured in
+Every image here is the real portal, the Vite app in `portal/`, captured in
 headless Chromium (Brave) over the DevTools protocol against a local
 `drypt serve` node. The chain was seeded through
 the same public sandbox APIs the UI uses (asset registry, AMM pools, stable
@@ -24,7 +24,7 @@ this gate.
 ![Welcome](01-welcome.png)
 
 The landing: money flows like water, you hold the spring. Six stops map the
-whole cycle - phrase, wallet, note, mint, pool, market - each linking to the
+whole cycle, phrase, wallet, note, mint, pool, market, each linking to the
 screen that does the thing.
 
 ### 02 · Home
@@ -45,7 +45,7 @@ address, note and asset counts, and the active handle.
 
 ![Create](04-create.png)
 
-The four-step mint wizard - name it, control it, review, mark - with the
+The four-step mint wizard, name it, control it, review, mark, with the
 issuer key staying in this browser.
 
 ### 05 · Market
@@ -83,7 +83,7 @@ watch-only state and recovery.
 ![The node panel](09-node-panel.png)
 
 The header chip's disclosure: the endpoint this launch resolved, the protocol,
-the network id, and - in the desktop shell - Start/Stop for the sidecar and its
+the network id, and, in the desktop shell, Start/Stop for the sidecar and its
 log tail.
 
 ### The people directory
@@ -92,4 +92,4 @@ log tail.
 
 Every `@handle` this node knows, filtered as you type. Each name is a signed
 claim over its receiving address, so picking a row fills the Send form with
-keys the directory verified - one owner per handle, never a silent rebind.
+keys the directory verified: one owner per handle, never a silent rebind.

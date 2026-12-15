@@ -291,7 +291,7 @@ export function mountIdentityGate(): Promise<void> {
     function showUnnamed(): void {
       title.textContent = "Name your wallet";
       lede.textContent =
-        "Your @handle is how people find you. It is signed by your wallet and attached to its address - not stored on any server that could take it away.";
+        "Your @handle is how people find you. It is signed by your wallet and attached to its address, not stored on any server that could take it away.";
 
       const choice = el("div", { class: "gate-choice", role: "tablist", "aria-label": "Wallet source" });
       const createTab = el("button", { class: "tab", type: "button", role: "tab" }, "Create a wallet");
@@ -354,7 +354,7 @@ export function mountIdentityGate(): Promise<void> {
       });
       const form = el("form", { class: "gate-form" });
       form.append(
-        el("p", { class: "card-note" }, "These 24 words are your wallet. Anyone who reads them can spend what it holds, and no one - not this app, not the node - can restore them for you."),
+        el("p", { class: "card-note" }, "These 24 words are your wallet. Anyone who reads them can spend what it holds, and no one, not this app, not the node, can restore them for you."),
         words,
         el("label", { class: "check" }, wrote, el("span", {}, "I wrote the 24 words down")),
         el("div", { class: "form-row" }, el("label", { class: "field" }, el("span", {}, "Handle"), handle)),

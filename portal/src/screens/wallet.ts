@@ -674,8 +674,8 @@ function walletCards(
       if (active) {
         const read = openedNote(active.open_note(JSON.stringify(note.sealed)));
         if (read.commitment !== note.commitment) {
-          // ML-KEM decapsulation rejects implicitly, so the commitment - not an
-          // error - is what proves the note is really addressed to this wallet.
+          // ML-KEM decapsulation rejects implicitly, so the commitment, not an
+          // error, is what proves the note is really addressed to this wallet.
           opened.set(note.commitment, { kind: "foreign" });
         } else {
           const onChain = await fetchNote(note.commitment);

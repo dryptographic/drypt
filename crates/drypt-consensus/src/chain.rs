@@ -237,7 +237,7 @@ impl Chain {
 
     /// Marks `id` final: no later tip may leave its branch.
     ///
-    /// Finality only moves forward - a block that does not descend from the
+    /// Finality only moves forward: a block that does not descend from the
     /// already-finalized one is refused. If the current tip is on another
     /// branch, finality wins over fork choice: the tip moves to the best
     /// descendant of `id` and its ledger is replayed. Returns whether the tip

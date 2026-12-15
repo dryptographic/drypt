@@ -104,9 +104,9 @@ Seven files are this session's edits. `HANDOFF.md` is the perpetual ledger, upda
 
 > The blank window is fixed at its root: the DMG's shell was compiled in Tauri dev mode.
 >
-> - **Root cause** — `desktop/Cargo.toml` never enabled Tauri's `custom-protocol` feature, so the release binary loaded `devUrl` (`http://localhost:5173`) instead of the embedded portal. With no Vite server running, WKWebView rendered exactly what the screenshot shows: a blank white page.
-> - **Build** — added a `custom-protocol` feature, and rewrote `desktop/bundle-macos.sh` to build the portal, the `drypt` sidecar and the shell itself, passing the feature.
-> - **Boot resilience** — `portal/src/main.ts` now registers its error surface before any DOM mutation and only clears the static fallback inside a guarded block.
-> - **Lowercase** — app identity/chrome is lowercase: product name and window title, `CFBundleName`/`CFBundleDisplayName`, and the titlebar's CSS uppercase transform.
-> - **Verified** — portal typecheck clean, 37/37 portal tests, 12/12 desktop tests, production mode proven, DMG rebuilt.
-> - **Open** — visual boot verification blocked by the sandbox.
+>: **Root cause** — `desktop/Cargo.toml` never enabled Tauri's `custom-protocol` feature, so the release binary loaded `devUrl` (`http://localhost:5173`) instead of the embedded portal. With no Vite server running, WKWebView rendered exactly what the screenshot shows: a blank white page.
+>: **Build** — added a `custom-protocol` feature, and rewrote `desktop/bundle-macos.sh` to build the portal, the `drypt` sidecar and the shell itself, passing the feature.
+>: **Boot resilience** — `portal/src/main.ts` now registers its error surface before any DOM mutation and only clears the static fallback inside a guarded block.
+>: **Lowercase** — app identity/chrome is lowercase: product name and window title, `CFBundleName`/`CFBundleDisplayName`, and the titlebar's CSS uppercase transform.
+>: **Verified** — portal typecheck clean, 37/37 portal tests, 12/12 desktop tests, production mode proven, DMG rebuilt.
+>: **Open** — visual boot verification blocked by the sandbox.

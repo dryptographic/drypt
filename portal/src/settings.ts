@@ -3,7 +3,7 @@
  *
  * These are preferences, not custody: they live unencrypted in localStorage so
  * the shell can read them before the vault gate renders. The node token is the
- * one secret here, and the settings screen says so plainly - the desktop shell
+ * one secret here, and the settings screen says so plainly: the desktop shell
  * keeps its own per-launch token in the keychain instead.
  */
 

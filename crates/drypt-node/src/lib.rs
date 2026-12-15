@@ -113,7 +113,7 @@ fn node(raw: &str, what: &str) -> Result<[u8; 32], RpcError> {
 /// Enforces the issuance rule over a block's mint records.
 ///
 /// Every record must decode, be authorised by the issuer named in its own
-/// descriptor, be new, and back a note commitment the same block creates -
+/// descriptor, be new, and back a note commitment the same block creates:
 /// an authorisation cannot be separated from the note it minted.
 fn apply_mints(
     assets: &mut Registry,
@@ -198,7 +198,7 @@ impl Node {
     ///
     /// Every block in the log is re-applied through the same path a submitted
     /// block takes, so the commitment index is rebuilt exactly. A stored block
-    /// that no longer applies means the log and this build disagree - that is
+    /// that no longer applies means the log and this build disagree; that is
     /// reported as corruption, never skipped.
     pub fn open(dir: impl AsRef<Path>) -> Result<Self, StoreError> {
         Self::open_with_chain(dir, network_id(&Blake3Hasher, "devnet"))
@@ -277,7 +277,7 @@ impl Node {
     /// On an open devnet: always. On a restricted network: the header's
     /// producer commitment must be a member's, the carried key must hash to
     /// it, and the seal must be that key's signature over the header's seal
-    /// message - which names the chain id, so a seal never crosses networks.
+    /// message; which names the chain id, so a seal never crosses networks.
     fn check_producer(&self, block: &Block) -> Result<(), String> {
         if self.producers.is_empty() {
             // On an open network a seal means nothing, and an uncommitted
@@ -315,7 +315,7 @@ impl Node {
     ///
     /// A data directory is opened before the network's policy is known, so a
     /// node that restricts production verifies its whole chain once the set
-    /// is configured - and refuses to serve a directory from another network.
+    /// is configured; and refuses to serve a directory from another network.
     pub fn verify_producers(&self) -> Result<(), String> {
         for block in &self.blocks {
             self.check_producer(block)?;
@@ -446,8 +446,8 @@ impl Node {
         }))
     }
 
-    /// One block by height. Height 0 is the empty genesis state - no block
-    /// exists there - and a height past the tip is `None`.
+    /// One block by height. Height 0 is the empty genesis state; no block
+    /// exists there; and a height past the tip is `None`.
     fn block(&self, height: u64) -> Option<BlockView> {
         let index = usize::try_from(height.checked_sub(1)?).ok()?;
         self.blocks.get(index).map(block_view)
@@ -598,7 +598,7 @@ impl Node {
     /// Whose turn it is at `height`: validators rotate in sorted order.
     ///
     /// A member produces only in its turn, so two validators never race for the
-    /// same height - at the cost that an offline member stalls the chain until
+    /// same height: at the cost that an offline member stalls the chain until
     /// it returns or the set changes. That is the honest limit of a fixed-set
     /// PoA without time in the header.
     fn turn(&self, height: u64) -> Option<[u8; 32]> {

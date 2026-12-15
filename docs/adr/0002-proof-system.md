@@ -1,4 +1,4 @@
-# ADR 0002 - The proof system
+# ADR 0002: The proof system
 
 - Status: proposed (not accepted; no circuit code depends on it yet)
 - Gate: G0 in `docs/dryptographic-manifest.md`
@@ -37,7 +37,7 @@ post-quantum hash in the FRI configuration.
 Rejected outright: KZG commitments (pairing-based, trusted setup).
 
 Rejected on post-quantum grounds: Halo2 with the IPA commitment. IPA is
-transparent, but it is discrete-log based, so it fails constraint 1 - not for
+transparent, but it is discrete-log based, so it fails constraint 1; not for
 maturity or performance reasons.
 
 Held open: no ZK in v1 is honest only as long as the manifest's devnet
@@ -61,7 +61,7 @@ language stays in place; it cannot pass G0.
 - **Extend the `drypt-research` FRI prototype to production.** Most tailored
   and already measured, but it makes the team the maintainer of a bespoke
   proving system and moves the entire audit burden onto us.
-- **Halo2 (IPA).** Mature ecosystem, but discrete-log soundness - not
+- **Halo2 (IPA).** Mature ecosystem, but discrete-log soundness; not
   post-quantum.
 - **No ZK in v1.** Fastest to ship, but it leaves I1-I3 open and cannot pass
   G0.

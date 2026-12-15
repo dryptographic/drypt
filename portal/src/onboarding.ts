@@ -31,7 +31,7 @@ export const STEPS: OnboardingStep[] = [
     lede: "drypt is a monetary substrate: hash-based commitments for the ledger, ML-KEM and ML-DSA for sealing and signatures. The node settles transactions without learning who owns what.",
     points: [
       "Notes are cash, sealed to your keys and committed on chain.",
-      "The ledger keeps commitments and nullifiers - never owners.",
+      "The ledger keeps commitments and nullifiers, never owners.",
       "Everything runs locally: no telemetry, no cloud.",
     ],
   },
@@ -61,7 +61,7 @@ export const STEPS: OnboardingStep[] = [
     id: "safety",
     eyebrow: "04 · safety",
     title: "Your keys, your custody",
-    lede: "The recovery phrase derives your keys inside the page. No server - including the node - ever sees it.",
+    lede: "The recovery phrase derives your keys inside the page. No server, including the node, ever sees it.",
     points: [
       "Back up the phrase and every issuer seed, offline.",
       "This is an unaudited devnet: treat funds as test funds.",
@@ -72,7 +72,7 @@ export const STEPS: OnboardingStep[] = [
     id: "path",
     eyebrow: "05 · where to start",
     title: "Choose a path",
-    lede: "You can change your mind at any time - Help replays this tour.",
+    lede: "You can change your mind at any time: Help replays this tour.",
     points: [],
   },
 ];

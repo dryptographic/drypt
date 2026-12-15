@@ -29,7 +29,7 @@ auditable invariants and the current audit scope are in `docs/audit-scope.md`
 and `docs/dryptographic-manifest.md`.
 
 Out of scope: the devnet sequencer being a single machine (a known,
-documented limitation), and anything in `crates/drypt-research` - it is a
+documented limitation), and anything in `crates/drypt-research`; it is a
 prototype and is not wired into the protocol.
 
 ## Cryptography

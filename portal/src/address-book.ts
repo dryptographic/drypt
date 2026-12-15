@@ -4,7 +4,7 @@
  * A drypt address is two long keys, and a typo in either is money sent to
  * nobody. Contacts live in the same custody document as notes (encrypted once
  * the vault is unlocked), and every entry is checked strictly on the way back
- * in - an address that no longer decodes is dropped, never guessed at.
+ * in: an address that no longer decodes is dropped, never guessed at.
  */
 
 import { custodyValue, setCustodyValue } from "./custody.ts";
@@ -67,7 +67,7 @@ export function readContact(value: unknown): Contact {
  * Reads the saved contacts, dropping entries that no longer decode.
  *
  * Storage is written whole by this module, so an undecodable entry means
- * tampering or a partial write from another version - it is skipped rather
+ * tampering or a partial write from another version; it is skipped rather
  * than blocking the wallet, and never silently rewritten until the user acts.
  */
 export function loadContacts(storage: ContactStorage = localStorage): Contact[] {

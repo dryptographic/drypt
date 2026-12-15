@@ -15,13 +15,13 @@ _Evidence gathered 2026-12-12. Everything below was verified in this workspace, 
 
 ## Definition of done
 
-A new user, on a fresh machine, can create a vault, finish the tour, import a note, spend it, mint an asset, trade on the AMM and browse the chain against a current node - with **zero console errors** - and every gate is green.
+A new user, on a fresh machine, can create a vault, finish the tour, import a note, spend it, mint an asset, trade on the AMM and browse the chain against a current node, with **zero console errors**, and every gate is green.
 
 ## Tomorrow, in order
 
 - [x] **0. Refresh the dev node (30 min).** `scripts/dev.sh` is now the one command: it builds the CLI, refuses an occupied port (never touching the stale 8787 node), waits for `/health`, runs Vite in the foreground with `DRYPT_NODE` and the token forwarded, and stops its own node on exit. Verified on 8792/8793: node health, portal 200, `/health` and a POST `/rpc` through the proxy.
 - [x] **1. Live E2E per screen (2 h).** Against a fresh node: Assets registered SOLR (issuer seed shown) and minted both the native faucet (1000 DRYPT) and a signed issued mint (50 SOLR, block submitted); Wallet unlocked, spent 400 of the 1000 note (block at height 3, change 600 in custody), removed the change note and re-imported its sealed JSON; Trade opened the DRYPT/SOLR pool (100/100), quoted 1 DRYPT -> 0.9871 SOLR and swapped (reserves 101/99.0128); Vault opened, deposited 100, minted 50 DRIP (200% ratio), pool-deposited 20 and withdrew 20; Network answered a commitment lookup (leaf index 3), a spent nullifier (from block #3) and an unspent one. Six-screen console sweep after all of it: zero errors.
-- [x] **2. Reconcile the ledgers (1 h).** All 20 P0/P1/P2 items verified in the tree with file:line evidence and checked off in HANDOFF.md. That file is left uncommitted on purpose - it already carried the previous session's uncommitted ledger edits.
+- [x] **2. Reconcile the ledgers (1 h).** All 20 P0/P1/P2 items verified in the tree with file:line evidence and checked off in HANDOFF.md. That file is left uncommitted on purpose; it already carried the previous session's uncommitted ledger edits.
 - [x] **3. Gates (1 h).** Re-run 2026-12-12: workspace 237 tests / 38 targets 0 failures, workspace `clippy -D warnings` clean, portal 51 tests + typecheck + build green, audit snapshot re-pinned and 11/11 OK.
 - [ ] **4. Remote (1 h, needs the decision below).** The GitHub MCP is available in this environment; create the private repo if the decision is GitHub, then push the local history. Otherwise record the exact command for a credentialed machine.
 - [ ] **5. Handoff (30 min).** Update HANDOFF.md/TODO.md, commit in focused slices, write the fresh-session pickup.
@@ -30,9 +30,9 @@ A new user, on a fresh machine, can create a vault, finish the tour, import a no
 
 | Decision | Options | Recommended |
 | --- | --- | --- |
-| Where the code lives | private GitHub `thaypley/drypt` · twigpine mesh · stay local | GitHub private - the MCP tools can create and push it from here |
+| Where the code lives | private GitHub `thaypley/drypt` · twigpine mesh · stay local | GitHub private: the MCP tools can create and push it from here |
 | The 8787 node | leave it · restart it on the fresh binary | leave it; run 8788 in parallel |
-| External audit | engage now · after the functional state | after - it gates a launch decision, not functionality |
+| External audit | engage now · after the functional state | after; it gates a launch decision, not functionality |
 
 ## Not in scope for tomorrow
 

@@ -6,29 +6,29 @@ still open.
 
 ## What landed
 
-- **Signed @handle directory** - `POST /directory` (status, lookup, register,
+- **Signed @handle directory**: `POST /directory` (status, lookup, register,
   reset). A claim signs the canonical handle plus the receiving address with a
   key derived from the wallet's spend seed. The node verifies it and enforces
   one owner per handle. Journaled in `sandbox.jsonl`; no consensus change.
   - `drypt-rpc::normalize_handle`, `handle_claim_message`
   - `drypt-wallet::Wallet::sign_handle`
   - wasm `WasmWallet.handle_claim`
-- **Mint marks** - `POST /asset {"action":"mark", ...}` stores an image sealed
+- **Mint marks**: `POST /asset {"action":"mark", ...}` stores an image sealed
   to the asset id (AES-GCM) and signed by the issuer over the asset id and the
   sealed hash. `AssetView` in the asset sandbox carries `mark` per asset.
   - `drypt-asset::mark_message`
   - wasm `sign_mark`
   - `portal/src/mint-mark.ts` (seal/open, square PNG shrink, SVG mark)
   - `portal/src/qr.ts` (byte mode, M/H, versions 1-10, no dependency)
-- **Market screen** - searchable minted registry, per-asset stats, decrypted
+- **Market screen**: searchable minted registry, per-asset stats, decrypted
   mark + scannable code, detail panel, guided pool creation, exact-math
   quote/swap and liquidity. `#/trade` is a legacy alias for `#/market`.
-- **Create screen** - four-step mint wizard with a local file picker; the issuer
+- **Create screen**: four-step mint wizard with a local file picker; the issuer
   seed stays in the page.
-- **Wallet** - one session unlock shared by every screen (`portal/src/session.ts`),
+- **Wallet**: one session unlock shared by every screen (`portal/src/session.ts`),
   a portfolio with holdings by asset, receive/send, @handle claim, and the
   existing spend/change custody.
-- **Desktop** - a node already on the configured port is reused only when it
+- **Desktop**: a node already on the configured port is reused only when it
   advertises the current API level and answers tokenless; otherwise the bundled
   sidecar starts on the next free port for that launch. Titlebar double-click is
   left to Tauri's drag-region handler (the portal's second handler toggled it
@@ -58,7 +58,7 @@ still open.
 - **Live window check** of double-click maximize in the packaged app. The
   duplicate handler is gone and Tauri's drag-region handler is the one path,
   but it needs a human double-click on the built `.app`.
-- **`drypt://` link registration** - the mint mark encodes
+- **`drypt://` link registration**: the mint mark encodes
   `drypt://asset/<id>`. Camera apps show it; opening it needs a deep-link
   registration (desktop `Info.plist` / a future mobile app). The in-app link
   `#/market?asset=<id>` works today.

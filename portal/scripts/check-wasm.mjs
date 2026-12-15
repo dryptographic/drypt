@@ -12,7 +12,7 @@ let glue;
 try {
   glue = await import(glueUrl);
 } catch {
-  console.error("wasm bundle missing - run `pnpm wasm` first.");
+  console.error("wasm bundle missing: run `pnpm wasm` first.");
   process.exit(1);
 }
 

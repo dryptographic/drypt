@@ -204,7 +204,7 @@ pub fn verify<H: NodeHasher>(hasher: &H, root: Node, payload: &[u8], proof: &Mmr
 /// The chain id of the network called `name`.
 ///
 /// Every node derives it from the same name and hasher, so a network needs no
-/// registry to agree on its identity - and two networks never share one.
+/// registry to agree on its identity; and two networks never share one.
 pub fn network_id<H: NodeHasher>(hasher: &H, name: &str) -> Node {
     hasher.inner(
         &hasher.leaf(b"drypt/ledger/chain-id/v0"),

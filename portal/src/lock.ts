@@ -1,7 +1,7 @@
 /**
  * Auto-lock: an idle timeout, a hidden window, or the header button. Locking
  * waits for the queued custody writes, drops custody and the wallet, tells the
- * shell to drop its session key, and reloads into the gate - no decrypted state
+ * shell to drop its session key, and reloads into the gate; no decrypted state
  * survives.
  */
 

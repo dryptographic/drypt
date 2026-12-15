@@ -4,8 +4,8 @@
  * A candle answers "what were the open, high, low and close of a bucket?".
  * drypt cannot answer that honestly: the chain hides amounts, blocks carry no
  * consensus clock, and a pool price is a live observation rather than a
- * recorded trade. So a mark carries only what is known - where the series sat
- * when it was observed, how heavy the observation was, and when it happened -
+ * recorded trade. So a mark carries only what is known: where the series sat
+ * when it was observed, how heavy the observation was, and when it happened,
  * and the waterline connects the marks instead of drawing a body and wicks.
  *
  * The math here is pure and runs outside a browser; only the renderer touches
@@ -139,7 +139,7 @@ function svg<K extends keyof SVGElementTagNameMap>(
 
 /**
  * Renders one wave. With fewer than two timed points it draws what it has and
- * says so - it never invents a time for a mark.
+ * says so; it never invents a time for a mark.
  */
 export function waveElement(points: WavePoint[], options: WaveOptions): HTMLElement {
   const format = options.format ?? compact;

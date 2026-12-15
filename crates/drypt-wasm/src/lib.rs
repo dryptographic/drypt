@@ -586,7 +586,7 @@ fn new_phrase_inner(entropy: &str) -> Result<String, String> {
 /// Checks a typed phrase: `{"ok":true}` or `{"ok":false,"reason":...}`.
 ///
 /// Advisory only: any text derives a wallet, so a phrase that fails still
-/// works - it just cannot be guaranteed free of typos.
+/// works; it just cannot be guaranteed free of typos.
 pub fn check_phrase(phrase: &str) -> String {
     match drypt_wallet::words::check(phrase) {
         None => json!({ "ok": true }).to_string(),

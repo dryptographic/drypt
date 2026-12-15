@@ -3,12 +3,12 @@
 drypt is a cryptography project: the work is judged on the math and the code,
 and the room is judged on how it treats people. The short version:
 
-- **Be precise, not cruel.** Critique the claim, the proof, or the diff - not
+- **Be precise, not cruel.** Critique the claim, the proof, or the diff; not
   the person.
 - **Assume competence.** Beginners and experts share the room; explain the
   step you think is obvious, it may be the one that matters.
 - **No harassment.** Discrimination, threats, sexual attention, doxxing, and
-  sustained disruption are not tolerated, anywhere the project happens -
+  sustained disruption are not tolerated, anywhere the project happens:
   issues, reviews, chat, conferences, private messages about the project.
 - **Credit honestly.** Ideas, code, and bug reports belong to whoever
   produced them.

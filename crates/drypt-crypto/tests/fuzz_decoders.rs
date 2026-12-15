@@ -8,7 +8,7 @@
 //! ciphertext lengths.
 //!
 //! Invariant under every mutation: `scan` and `open` never panic, and when
-//! they do return a plaintext it is the original one - a mutated envelope can
+//! they do return a plaintext it is the original one: a mutated envelope can
 //! never authenticate to a different note.
 
 use drypt_crypto::{

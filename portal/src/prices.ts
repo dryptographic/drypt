@@ -2,7 +2,7 @@
  * Public price sources for the dryp wave.
  *
  * drypt hides amounts, so a price is never read off a transfer: it is an
- * observation published by a venue - this node's pool, an oracle, an exchange
+ * observation published by a venue; this node's pool, an oracle, an exchange
  * - and every observation carries its own timestamp and source. A quote is
  * only ever displayed with the venue that said it, and a feed that fails to
  * decode is reported rather than half-read.
@@ -109,7 +109,7 @@ export function decodePriceFeed(value: unknown): PriceQuote[] {
 }
 
 /**
- * Loads a feed. An absent feed is not an error - no venue has published one -
+ * Loads a feed. An absent feed is not an error; no venue has published one,
  * but a feed that is present and unreadable is reported so the market can say
  * so instead of silently showing nothing.
  */

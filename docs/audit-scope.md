@@ -18,7 +18,7 @@ Audit findings should be filed against the invariants by ID.
 - The pin was refreshed on 2026-12-14: the previous pin was recorded at
   `55ff837` and later commits drifted two in-scope files. The whole delta is
   reproducible with
-  `git diff 55ff837..HEAD -- Cargo.lock crates/drypt-crypto/src/lib.rs` -
+  `git diff 55ff837..HEAD -- Cargo.lock crates/drypt-crypto/src/lib.rs`:
   dependency edges in the lockfile and a test-only `draft()` call gaining its
   renounce argument. No in-scope crypto or stable logic changed, but an auditor
   should verify that diff rather than take this note for it.
@@ -118,7 +118,7 @@ encapsulation is randomized.
 
 ### Fixed
 
-- **F1 (crypto, high) - The payload AAD did not bind `spend_ct`.**
+- **F1 (crypto, high): The payload AAD did not bind `spend_ct`.**
   The old AAD authenticated only `counter ‖ view_ct` (the helper is now
   `associated_data`, `seal.rs:127-132`). The spend ciphertext
   determines the owner tag and the nullifier key, so an attacker could swap it
@@ -128,20 +128,20 @@ encapsulation is randomized.
   regression test (it fails on the old code: `scan` returned the plaintext).
   No persisted envelope format exists yet, so the change has no compatibility
   cost.
-- **F2 (stable, high) - `redeem` could fail after mutating state.**
+- **F2 (stable, high): `redeem` could fail after mutating state.**
   The old loop applied each vault before evaluating the next one's fallible
   `mul_div`, so an overflow on a later vault returned `Err` with earlier vaults
   already debited and totals already moved. `redeem` is now plan-then-apply
   (`lib.rs:548-616`; plan `567-593`, apply `595-616`): every fallible
   computation happens before any mutation.
-- **F3 (stable, high) - `redeem` burned debt the collateral could not cover.**
+- **F3 (stable, high): `redeem` burned debt the collateral could not cover.**
   It redeemed the full vault debt and only capped the collateral payout, so a
   redeemer could burn 6 DRIP for collateral worth 1. Each vault now contributes
   at most what its collateral can pay for (`affordable`, `lib.rs:579-580`), and
   vaults that can cover nothing are skipped (`lib.rs:581-583`). A quotient that overflows `u128` saturates,
   since it can then afford any `u128` debt.
 
-- **F4 (stable, design) - The stability pool's collateral had no exit path.**
+- **F4 (stable, design): The stability pool's collateral had no exit path.**
   Deposits were an aggregate with no per-depositor accounting, so liquidation
   gains could never be withdrawn by the depositors who absorbed the debt.
   Fixed with owner-keyed shares (`PoolShare { stable, collateral }`):
@@ -152,7 +152,7 @@ encapsulation is randomized.
   with a stake, so both sums are exact. `Pool` remains the aggregate and
   always equals the sum of the shares. Distribution is O(depositors) per
   liquidation: exact and auditable, which this engine values over gas.
-- **F5 (stable, medium) - Overflow paths mutated state before they could fail.**
+- **F5 (stable, medium): Overflow paths mutated state before they could fail.**
   `deposit`, `mint` and `liquidate` updated a vault or the pool before a
   fallible `checked_add` on a total, so a failure left the bookkeeping broken
   (violating S1). Reachable with extreme-but-legal values across vaults. Every
@@ -165,25 +165,25 @@ No finding remains open; the external review itself is the remaining step.
 
 ### Notes for the auditor (not fixed, by design or low severity)
 
-- **N1 - resolved, with one boundary.** `seal` now returns `SealError::Rng`
+- **N1: resolved, with one boundary.** `seal` now returns `SealError::Rng`
   instead of panicking when the OS RNG fails to fill the payload nonce. KEM
   encapsulation itself still panics if the OS RNG fails, because the
   RustCrypto API takes an infallible RNG (`UnwrapErr(SysRng)`,
-  `crates/drypt-crypto/src/pq.rs:79`) - the same behavior as the rest of the
+  `crates/drypt-crypto/src/pq.rs:79`): the same behavior as the rest of the
   RustCrypto ecosystem, but an auditor should know where the boundary is.
-- **N2 - resolved.** `NotePlaintext` has a redacting `Debug` (no amount, `rho`
+- **N2: resolved.** `NotePlaintext` has a redacting `Debug` (no amount, `rho`
   or policy), covered by `debug_output_redacts_note_contents`, which now checks
   that no decimal or hex rendering of any field appears in the output and that
   all three fields are redacted.
-- **N3 - resolved by documentation.** `scan` returning `Ok(None)` cannot
+- **N3: resolved by documentation.** `scan` returning `Ok(None)` cannot
   distinguish "not addressed to this view key" from "payload failed
   authentication": they are cryptographically indistinguishable to a view-only
   holder, and a recipient tag would publicly link every envelope sent to an
   address. The doc comment now says exactly that.
-- **N4 - resolved.** ML-DSA sign and verify now use the protocol context
+- **N4: resolved.** ML-DSA sign and verify now use the protocol context
   string `DSA_CONTEXT = b"drypt/mldsa/v0"`; the deterministic-signature KAT was
   deliberately updated.
-- **N5 - resolved.** `Params::max_price` (default `u128::MAX`, meaning no
+- **N5: resolved.** `Params::max_price` (default `u128::MAX`, meaning no
   bound) is enforced by `check_price` on every price-taking call, so an
   operator can match the oracle's policy. Ratio overflow is still handled
   conservatively regardless: `None` always means the ratio is at least
@@ -193,7 +193,7 @@ No finding remains open; the external review itself is the remaining step.
   The bad debt is not socialized or written off; it sits on the vault and in
   `total_debt`.
 - **N7** `repay` caps at the vault's debt and returns what was repaid
-  (`lib.rs:345-353`, cap at `350`); it does not move stable tokens - the
+  (`lib.rs:345-353`, cap at `350`); it does not move stable tokens: the
   caller/ledger does.
 - **N8** Redemption skips a vault whose collateral cannot pay for even one wei
   of debt with non-zero collateral out; if every vault is like that the call

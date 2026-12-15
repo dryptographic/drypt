@@ -28,16 +28,16 @@ convention.
 
 ### Fixed
 
-- **A1 (durability, low) - read-only polls were journaled.** Every `POST` body
+- **A1 (durability, low): read-only polls were journaled.** Every `POST` body
   to `/vault`, `/amm` and `/asset` was appended to `sandbox.jsonl` before it ran,
   including `status`, so each screen refresh grew the journal forever. Fixed
   with `record_if_mutating` (`drypt-cli/src/main.rs:667`), covered by
   `read_only_polls_are_not_journaled`.
 
-- **A2 (value accounting, medium) - a restart can resurrect a failed mint.**
+- **A2 (value accounting, medium): a restart can resurrect a failed mint.**
   The `/asset` dispatch journaled the request before running it, boot replay
   applied every journaled action, and `mint_asset` applied the registry
-  increment and returned immediately when replaying - it never repeated the
+  increment and returned immediately when replaying; it never repeated the
   seal or the submission. If the original mint failed *after* the registry
   increment (malformed address, RNG failure, node rejecting the block), the
   registry was unchanged in the original run but the restart applied the mint
@@ -49,14 +49,14 @@ convention.
   `a_failed_mint_is_never_replayed`, which fails on the old code with
   `left: 100, right: 0`.
 
-- **A3 (gap) - no asset surface in the node contract.** `drypt-rpc` had no
+- **A3 (gap); no asset surface in the node contract.** `drypt-rpc` had no
   asset method and `portal/src/wire.ts` had no asset type; the Assets screen
   talked only to the separate `/asset` sandbox. Fixed: the node owns the
   `drypt-asset` registry (the sandbox mutates that same registry), `drypt-rpc`
   gained `assets` and `asset` requests with `AssetView` responses, the wasm
   facade serves them through its existing JSON entry point, and the portal
   mirror decodes them strictly. The Assets screen reads the registry over RPC.
-- **A4 (UX, minor) - the Wallet screen never shows a note's asset.** Fixed, and
+- **A4 (UX, minor): the Wallet screen never shows a note's asset.** Fixed, and
   it was worse than a display gap: the screen still spoke the pre-rename
   `policy` field and sealed every spend output as the native asset, so sending
   a non-native note would have destroyed its asset. It now reads `asset` from
