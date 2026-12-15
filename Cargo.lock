@@ -271,6 +271,7 @@ dependencies = [
  "drypt-note",
  "drypt-rpc",
  "drypt-stable",
+ "drypt-staking",
  "getrandom 0.4.4",
  "hex",
  "libc",

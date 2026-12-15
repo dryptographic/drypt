@@ -26,6 +26,7 @@ drypt-node.workspace = true
 drypt-note.workspace = true
 drypt-rpc.workspace = true
 drypt-stable.workspace = true
+drypt-staking = { path = "../drypt-staking" }
 getrandom.workspace = true
 hex.workspace = true
 libc = "0.2"

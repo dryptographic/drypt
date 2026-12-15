@@ -38,6 +38,7 @@ use drypt_rpc::{
     API_LEVEL, PROTOCOL_VERSION, Request, Response, handle_claim_message, normalize_handle,
 };
 use drypt_stable::{Params, StableEngine, WAD, mul_div, mul_wad};
+use drypt_staking::custody::{StakeCustody, StakeNote};
 
 mod node;
 mod p2p;
@@ -449,6 +450,7 @@ fn run_demo(phrase: &str) -> Result<(), String> {
 
     demo_stable()?;
     demo_amm()?;
+    demo_staking()?;
     demo_connectors(&identity_seed, &verifying_key)?;
     demo_agent(&ledger)?;
     Ok(())
@@ -532,6 +534,61 @@ fn demo_stable() -> Result<(), String> {
     Ok(())
 }
 
+/// Staking: a note frozen, its age gate, the routed fee, and the unbond.
+fn demo_staking() -> Result<(), String> {
+    section("09 · staking");
+    let mut custody = StakeCustody::new();
+    let note = StakeNote {
+        commitment: hash_parts(b"drypt/demo/stake-commitment", &[&[1u8]]),
+        nullifier: hash_parts(b"drypt/demo/stake-nullifier", &[&[1u8]]),
+        amount: 50 * WAD,
+    };
+    let id = custody
+        .stake(note, 100)
+        .map_err(|error| error.to_string())?;
+    let record = *custody.stake_of(&id).ok_or("the stake vanished")?;
+    row(
+        "stake",
+        format!(
+            "{} frozen at {} · earns from {} · unlock at {}",
+            wad(note.amount),
+            record.stake_height(),
+            record.earning_since(),
+            record.unlock_height()
+        ),
+    );
+
+    // The fee a minted pool routes out of its reserve lands here.
+    custody
+        .advance(record.earning_since())
+        .map_err(|error| error.to_string())?;
+    custody.deposit(WAD / 2).map_err(|error| error.to_string())?;
+    row("fee routed", format!("{} to stakers of this asset", wad(WAD / 2)));
+    let accrued = custody.accrued(&id).map_err(|error| error.to_string())?;
+    row("accrued", wad(accrued));
+    let paid = custody
+        .claim(&id, accrued, record.earning_since())
+        .map_err(|error| error.to_string())?;
+    row("claim", format!("{} paid · stake {}", wad(paid), short(&id)));
+
+    match custody.unstake(&id, record.unlock_height() - 1) {
+        Err(error) => row("early unbond", format!("rejected · {error}")),
+        Ok(_) => return Err("an unbond before the unlock height was accepted".into()),
+    }
+    let thawed = custody
+        .unstake(&id, record.unlock_height())
+        .map_err(|error| error.to_string())?;
+    row(
+        "unbond",
+        format!(
+            "{} principal + {} reward",
+            wad(thawed.principal),
+            wad(thawed.reward)
+        ),
+    );
+    Ok(())
+}
+
 /// The AMM: geometric-mean seeding, a fee-paying swap, slippage protection.
 fn demo_amm() -> Result<(), String> {
     section("08 · liquidity pool");
@@ -584,7 +641,7 @@ fn demo_amm() -> Result<(), String> {
 
 /// Connectors: attestation with no user table, just salted keys and epochs.
 fn demo_connectors(identity_seed: &[u8; 32], verifying_key: &[u8]) -> Result<(), String> {
-    section("09 · connectors");
+    section("10 · connectors");
     let mut registry = Registry::new();
     thaypley::register(&mut registry, verifying_key).map_err(|error| error.to_string())?;
     let nonce = hash_parts(b"drypt/cli/nonce/v0", &[identity_seed]);
@@ -645,7 +702,7 @@ impl Tool for DemoTool {
 
 /// The agent: reads run, drafts wait for consent, secrets stay in the keychain.
 fn demo_agent(ledger: &Ledger<Blake3Hasher>) -> Result<(), String> {
-    section("10 · agent");
+    section("11 · agent");
     let mut agent = Agent::new();
     agent.register(Box::new(DemoTool {
         name: "status",

@@ -141,6 +141,15 @@ impl StakeCustody {
         &self.pool
     }
 
+    /// Credits a routed fee to the reward account.
+    ///
+    /// The AMM custody reports the reward part of a swap in
+    /// `SwapNotes.reward`; the node credits it here, to the custody of the
+    /// input asset, which is what makes the swap's fee reach stakers.
+    pub fn deposit(&mut self, amount: u128) -> Result<(), Error> {
+        self.pool.deposit(amount)
+    }
+
     /// The record of `id`, if it is staked.
     pub fn stake_of(&self, id: &StakeId) -> Option<&StakeRecord> {
         self.records.get(id)
@@ -414,5 +423,20 @@ mod tests {
             .map(|record| record.note.amount)
             .sum();
         assert_eq!(entered, custody.pool().total_staked());
+    }
+
+    #[test]
+    fn a_routed_fee_funds_a_claim() {
+        let mut custody = StakeCustody::new();
+        let id = custody.stake(note(7, WAD), 0).unwrap();
+        custody.advance(MIN_STAKE_AGE_BLOCKS).unwrap();
+        assert_eq!(custody.accrued(&id).unwrap(), 0);
+
+        // The AMM custody reports this as the reward of a swap.
+        custody.deposit(WAD).unwrap();
+        assert_eq!(custody.accrued(&id).unwrap(), WAD);
+        assert_eq!(custody.claim(&id, WAD, 100).unwrap(), WAD);
+        assert_eq!(custody.pool().claimed(), WAD);
+        assert_eq!(custody.pool().deposited(), WAD);
     }
 }
