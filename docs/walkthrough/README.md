@@ -9,6 +9,10 @@ actual vault and identity gates with a known demo phrase. Nothing is a mockup.
 
 The viewport is 1440×900 at 2× and the images are stored at 1440 px wide.
 
+Welcome and Stable were retaken on a fresh devnet after the header became an
+account switcher and Stable became the pool alone; the rest of the gallery is
+the seeded demo state.
+
 ## The front door
 
 ![The vault gate](00-vault-gate.png)
@@ -25,7 +29,9 @@ this gate.
 
 The landing: money flows like water, you hold the spring. Six stops map the
 whole cycle, phrase, wallet, note, mint, pool, market, each linking to the
-screen that does the thing.
+screen that does the thing. Further down, the staking section breaks the
+payout pool down: where the fee comes from, the reward index, the age gate
+and the unbond.
 
 ### 02 · Home
 
@@ -59,12 +65,10 @@ observatory below, and an ownerless AMM behind it.
 
 ![Stable](06-stable.png)
 
-_This capture shows the earlier CDP position (200% collateral ratio, 100 DRIP
-owed). The screen is now the stability pool: deposit, claim and withdraw,
-with no borrowing surface._
-
-The pool against the real `drypt-stable` engine: a deposit earns the
-collateral seized at liquidation, pro rata, and withdraws at any time.
+The stability pool against the real `drypt-stable` engine, with 100 deposited:
+the collateral seized at liquidation divides pro rata by deposit, and a
+depositor claims or withdraws at any time. There is no borrowing surface:
+drypt is not a loan product.
 
 ### 07 · Network
 

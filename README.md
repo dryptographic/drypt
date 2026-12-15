@@ -196,7 +196,8 @@ kind:
 
 The reward part leaves the reserve and is credited to that asset's reward
 account. A mint pays no fee: issuance is not a trade, so the pool earns only
-from swaps. Slippage is not revenue either: it is the trader's own bound.
+from swaps ([ADR 0009](docs/adr/0009-no-protocol-mint-fee.md)). Slippage is not
+revenue either: it is the trader's own bound.
 
 ### The reward account
 
