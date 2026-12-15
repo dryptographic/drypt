@@ -319,13 +319,19 @@ mod tests {
         let mut frac = pool.dust;
         for stake in pool.stakes.values() {
             units = units.checked_add(stake.pending).expect("pending");
-            let entitled = stake
-                .amount
-                .checked_mul(pool.reward_per_share)
-                .and_then(|n| n.checked_sub(stake.debt * WAD + stake.debt_frac))
+            // The same exact split `settle` uses: `amount * index` is a
+            // 256-bit product, so a naive `u128` multiply would overflow.
+            let (whole, mut part) = mul_div_rem(stake.amount, pool.reward_per_share, WAD)
                 .expect("entitlement");
-            units = units.checked_add(entitled / WAD).expect("units");
-            frac += entitled % WAD;
+            let mut entitled = whole.checked_sub(stake.debt).expect("entitlement");
+            if part >= stake.debt_frac {
+                part -= stake.debt_frac;
+            } else {
+                part += WAD - stake.debt_frac;
+                entitled -= 1;
+            }
+            units = units.checked_add(entitled).expect("units");
+            frac += part;
         }
         units += frac / WAD;
         frac %= WAD;
@@ -467,5 +473,79 @@ mod tests {
         audit(&pool);
         assert_eq!(pool.stake_count(), 0);
         assert_eq!(pool.parked(), 7);
+    }
+
+    /// Deterministic pseudo-random source: the test must not depend on the
+    /// machine's RNG.
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn next(&mut self) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            self.0
+        }
+
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+    }
+
+    #[test]
+    fn a_random_sequence_never_breaks_the_books() {
+        let mut rng = Lcg(29);
+        let mut pool = RewardPool::new();
+        let mut amounts: BTreeMap<u64, u128> = BTreeMap::new();
+        let mut index = 0u128;
+        let mut claimed = 0u128;
+
+        for _ in 0..2_000 {
+            match rng.below(11) {
+                0..=3 => {
+                    let amount = u128::from(rng.below(10 * WAD as u64)) + 1;
+                    pool.deposit(amount).expect("deposit");
+                }
+                4..=6 => {
+                    let id = rng.below(6);
+                    let amount = u128::from(rng.below(5 * WAD as u64)) + 1;
+                    pool.stake(id, amount).expect("stake");
+                    *amounts.entry(id).or_default() += amount;
+                }
+                7..=8 => {
+                    let id = rng.below(6);
+                    let before = pool.claimed();
+                    if let Ok(paid) = pool.claim(id) {
+                        assert_eq!(pool.claimed(), before + paid);
+                    }
+                }
+                9 => {
+                    let id = rng.below(6);
+                    let amount = u128::from(rng.below(10 * WAD as u64)) + 1;
+                    let before = pool.claimed();
+                    if let Ok(paid) = pool.claim_up_to(id, amount) {
+                        assert!(paid <= amount, "a bounded claim paid more than its bound");
+                        assert_eq!(pool.claimed(), before + paid);
+                    }
+                }
+                _ => {
+                    let id = rng.below(6);
+                    if let Ok(paid) = pool.unstake(id) {
+                        amounts.remove(&id);
+                        let _ = paid;
+                    }
+                }
+            }
+
+            audit(&pool);
+            let total: u128 = amounts.values().sum();
+            assert_eq!(pool.total_staked(), total, "stake liabilities drifted");
+            assert!(pool.reward_per_share() >= index, "the index went backwards");
+            assert!(pool.claimed() >= claimed, "claims went backwards");
+            assert!(pool.claimed() <= pool.deposited(), "paid more than was deposited");
+            index = pool.reward_per_share();
+            claimed = pool.claimed();
+        }
     }
 }
