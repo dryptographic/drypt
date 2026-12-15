@@ -57,6 +57,34 @@ drypt serve 127.0.0.1:8787 \
 Use the systemd unit for anything long-lived; it runs as an unprivileged user
 with `ProtectSystem=strict`, no capabilities and a private tmp.
 
+## Running it without the app
+
+The desktop shell starts its node as a sidecar and stops it when the app
+quits; the node chip and Settings both offer Start/Stop. When you want the node
+without the window - on a laptop where the webview's memory matters - the CLI
+runs the same binary detached:
+
+```sh
+drypt node start          # 127.0.0.1:8787, data in ~/.drypt/node
+drypt node start 127.0.0.1:9000 --data-dir /var/lib/drypt --chain-id testnet
+```
+
+`start` spawns `drypt serve` in its own process group (a closed terminal does
+not stop it), writes `node.pid`, `node.addr` and `node.log` beside the chain,
+and returns once `/health` answers. Later:
+
+```sh
+drypt node status         # exit 0 running · 3 stopped
+drypt node logs --lines 80
+drypt node stop
+```
+
+The desktop app treats a node already on its endpoint like any other node: if
+it speaks the same API level and needs no bearer token, the app reuses it, so
+`drypt node start` + the app is a working pair. Point both at the same chain
+with `DRYPT_DATA_DIR` (or `--data-dir`). `stop` only ever signals the pid it
+recorded; a pid that is no longer alive is detected and removed.
+
 ## Keeping it alive
 
 - **Health**: `curl -s 127.0.0.1:8787/health` answers liveness, the protocol

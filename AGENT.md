@@ -20,6 +20,7 @@ Requires Rust 1.87+ (edition 2024).
     cargo test --workspace                  # the whole suite
     cargo run -p drypt-cli -- demo          # narrated protocol walkthrough
     cargo run -p drypt-cli -- serve         # node contract on http://127.0.0.1:8787
+    cargo run -p drypt-cli -- node start    # same node, detached (no window)
     cargo run -p drypt-cli -- serve --data-dir ./node-data  # ... with a durable chain
     cargo run --release -p drypt-cli -- bench  # primitive sizes and timings
 

@@ -4,6 +4,15 @@ The portal is already a web app (`portal/`, Vite + TypeScript). Deploying it is
 a static build plus a node to talk to. There are two honest topologies; the
 first is the one to use for launch.
 
+## Which surface is the product
+
+The web portal is the product; the desktop app is one shell around the same
+`portal/dist` (it adds the OS keychain, a bundled node sidecar and window
+chrome). Build and ship the portal first - it is the only surface a phone or a
+second machine can open - and treat the desktop build as packaging, not a
+separate app. Nothing in `portal/src` requires Tauri: `isDesktop()` is false in
+a browser and every shell command degrades to a no-op (`portal/src/desktop.ts`).
+
 ## 1. One origin (recommended)
 
 Caddy serves the built portal and reverse-proxies `/rpc`, `/vault`, `/amm`,

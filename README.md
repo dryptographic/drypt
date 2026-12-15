@@ -60,6 +60,7 @@ Requires Rust 1.87+ (edition 2024) and, for the portal, Node 24+ with pnpm.
 cargo test --workspace                  # the Rust suite
 cargo run -p drypt-cli -- demo          # narrated protocol walkthrough
 cargo run -p drypt-cli -- serve         # node + sandboxes on 127.0.0.1:8787
+cargo run -p drypt-cli -- node start    # the node detached, no app or window
 cargo run --release -p drypt-cli -- bench   # primitive sizes and timings
 ```
 
@@ -138,6 +139,8 @@ Market trades over real AMM pools and draws the dryp waves (droplets on a
 waterline, one mark per observation - never a candle); Network is a chain
 browser; Stable drives the CDP engine.
 
+Screen-by-screen previews, captured from the real app: [`docs/walkthrough/`](docs/walkthrough/README.md).
+
 The in-page wasm transport is optional:
 
 ```sh
@@ -188,7 +191,9 @@ compares the bytes.
 - `docs/audit-scope.md` - what an external audit covers, and the invariants.
 - `docs/network.md` - chain id, producer seals, peer sync.
 - `docs/dryp-wave.md` - the dryp mark: what a wave encodes, and what it refuses to.
-- `docs/run-a-node.md` - what a node needs, laptop vs VPS, and who pays for it.
+- `docs/run-a-node.md` - what a node needs, laptop vs VPS, who pays for it, and
+  running it headless with `drypt node`.
+- `docs/walkthrough/` - the eight screens and the node panel, captured.
 - `docs/launch-readiness.md` - what can ship now, what the gates still block.
 - `docs/mirroring.md` - GitHub as authority, twigpine as backup when added.
 - `docs/adr/` - the decisions behind the primitives, proofs, consensus and money.
