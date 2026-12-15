@@ -39,6 +39,7 @@ use drypt_rpc::{
 };
 use drypt_stable::{Params, StableEngine, WAD, mul_div, mul_wad};
 
+mod node;
 mod p2p;
 
 const RULE: usize = 68;
@@ -72,6 +73,13 @@ pub fn run() -> ExitCode {
                 }
             }
         }
+        Some("node") => match node::run(args) {
+            Ok(code) => code,
+            Err(error) => {
+                eprintln!("drypt: {error}");
+                ExitCode::FAILURE
+            }
+        },
         Some("producer") => {
             match producer_key(args.next().as_deref()) {
                 Ok(text) => {
@@ -264,6 +272,11 @@ fn print_help() {
     println!("                        --producer-seed is this node's key (or DRYPT_PRODUCER_SEED)");
     println!("                        --cors-origin lets one more web origin call the API");
     println!("                        (or DRYPT_CORS_ORIGINS, comma-separated; never *)");
+    println!("  drypt node start [addr] [serve options]   run the node detached, no app or window");
+    println!("  drypt node stop|status|logs [--data-dir PATH] [--lines N]");
+    println!("                        start writes node.pid, node.addr and node.log beside the chain");
+    println!("                        (default data dir: DRYPT_DATA_DIR or ~/.drypt/node;");
+    println!("                        status exits 0 when running, 3 when stopped)");
     println!("  drypt producer [seed] print a producer key (or generate a fresh seed and key)");
     println!("  drypt bench           measure the primitives (run with --release)");
     println!("  drypt --help          this text");

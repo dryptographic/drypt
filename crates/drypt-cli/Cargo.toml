@@ -28,4 +28,5 @@ drypt-rpc.workspace = true
 drypt-stable.workspace = true
 getrandom.workspace = true
 hex.workspace = true
+libc = "0.2"
 serde_json.workspace = true

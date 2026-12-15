@@ -272,6 +272,7 @@ dependencies = [
  "drypt-stable",
  "getrandom 0.4.4",
  "hex",
+ "libc",
  "serde_json",
 ]
 
