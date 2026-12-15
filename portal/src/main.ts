@@ -13,6 +13,7 @@ import { mountTrade } from "./screens/trade";
 import { mountVault } from "./screens/vault";
 import { mountWallet } from "./screens/wallet";
 import { mountNodeStatus } from "./node-status";
+import { mountProfileChip } from "./profile-chip";
 import { dropletMark } from "./mark";
 import { mountHelp } from "./help";
 import { mountOnboarding, needsOnboarding } from "./onboarding";
@@ -138,6 +139,7 @@ for (const screen of screens) {
 }
 
 const screenRoot = el("main", { id: "screen", class: "screen", tabindex: "-1" });
+const profileHost = el("div", { class: "profile-host" });
 const nodeHost = el("div", { class: "node-host" });
 const helpHost = el("div", { class: "help-host" });
 const lockButton = el(
@@ -189,6 +191,7 @@ const shell = el(
       el("span", {}, "Jump to…"),
       el("kbd", {}, "⌘K"),
     ),
+    profileHost,
     nodeHost,
     helpHost,
     lockButton,
@@ -350,6 +353,7 @@ async function boot(): Promise<void> {
   await mountVaultGate();
   // Every account is a wallet with a name: no shell renders without one.
   await mountIdentityGate();
+  mountProfileChip(profileHost);
   mountNodeStatus(nodeHost);
   booted = true;
   render();

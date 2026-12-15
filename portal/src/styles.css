@@ -1183,6 +1183,23 @@ summary:focus-visible {
   animation: pulse 1.6s ease-out infinite;
 }
 
+/* Header profile chip: which identity is live, one click from swapping. */
+.profile-host {
+  position: relative;
+}
+
+.profile-chip {
+  max-width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-panel .profile-list {
+  max-height: 40vh;
+  overflow: auto;
+}
+
 .node-panel {
   position: absolute;
   top: calc(100% + 12px);
