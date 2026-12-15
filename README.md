@@ -43,7 +43,7 @@ the device, and a node small enough to run on a laptop.
 | Stable unit: CDP engine with exact WAD math | working |
 | AMM: pair-addressed constant-product pools | working |
 | Node: JSON contract, durable block log, peer sync, producer seals | working |
-| Portal (7 screens) and Tauri 2 desktop shell | working |
+| Portal (8 screens) and Tauri 2 desktop shell | working |
 | Spend authorisation, range/conservation proofs (I1, I2) | **not implemented** |
 | Non-inclusion for light clients (I3) | prototype |
 | Consensus with finality | **devnet sequencer only** |
@@ -128,7 +128,10 @@ Or point Vite at an already running node:
 pnpm -C portal dev    # :5173, proxying /rpc /vault /amm /asset /directory /health
 ```
 
-Seven screens: **Home, Wallet, Create, Market, Stable, Network, Settings**.
+Eight screens: **Welcome, Home, Wallet, Create, Market, Stable, Network,
+Settings**. Welcome is the landing - the water cycle of the product in six
+stops, each linking to the screen that does the thing, plus the first-mint
+walkthrough, the laptop-node steps and moving custody between machines.
 The Wallet unlocks from a recovery phrase, keeps sealed notes in custody and
 spends them; Create mints a coin, publishes its mark and renounces the mint;
 Market trades over real AMM pools and draws the dryp waves (droplets on a
