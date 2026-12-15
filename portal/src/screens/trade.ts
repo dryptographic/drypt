@@ -6,13 +6,14 @@ import {
   fetchBlocks,
   fetchSeries,
   fetchStatus,
+  staking,
   type AmmAction,
   type AmmState,
   type AssetSeries,
   type AssetView,
   type BlockWindow,
 } from "../rpc";
-import type { AmmPoolView, AmmQuote } from "../sandbox";
+import type { AmmPoolView, AmmQuote, StakingAction, StakingState } from "../sandbox";
 import { spanLabel, waveElement } from "../wave.ts";
 import {
   chainSeries,
@@ -124,6 +125,24 @@ export function mountTrade(root: HTMLElement): () => void {
   const detailSlot = el("div", { class: "slot" });
   const poolSlot = el("div", { class: "slot", "aria-live": "polite" });
   const quoteSlot = el("div", { class: "slot", "aria-live": "polite" });
+  let stakeState: StakingState | null = null;
+  const stakeSlot = el("div", { class: "slot", "aria-live": "polite" });
+  const stakeAmount = el("input", {
+    name: "stake-amount",
+    value: "100",
+    inputmode: "decimal",
+    "aria-label": "Stake amount",
+  });
+  const heightInput = el("input", {
+    name: "height",
+    value: "0",
+    inputmode: "numeric",
+    "aria-label": "Block height",
+  });
+  const stakeButton = el("button", { class: "button", type: "button" }, "Stake");
+  const claimButton = el("button", { class: "button ghost", type: "button" }, "Claim");
+  const unstakeButton = el("button", { class: "button ghost", type: "button" }, "Unstake");
+  const advanceButton = el("button", { class: "button ghost", type: "button" }, "Advance");
   const feedback = el("p", { class: "feedback", "aria-live": "polite" });
 
   const searchInput = el("input", {
@@ -942,6 +961,21 @@ export function mountTrade(root: HTMLElement): () => void {
   slippage.addEventListener("input", renderQuote);
   searchInput.addEventListener("input", renderRegistry);
 
+  stakeButton.addEventListener("click", () => {
+    const amount = positive(stakeAmount);
+    if (amount === null) return refuse("Amount is a positive decimal.");
+    void runStaking({ action: "stake", amount });
+  });
+  claimButton.addEventListener("click", () => void runStaking({ action: "claim" }));
+  unstakeButton.addEventListener("click", () => void runStaking({ action: "unstake" }));
+  advanceButton.addEventListener("click", () => {
+    const height = Number.parseInt(heightInput.value, 10);
+    if (!Number.isSafeInteger(height) || height < 0) {
+      return refuse("Block height is a non-negative integer.");
+    }
+    void runStaking({ action: "advance", height });
+  });
+
   swapButton.addEventListener("click", () => {
     const pair = currentPair();
     if (!pair) return refuse("Pick two different assets.");
@@ -1030,13 +1064,74 @@ export function mountTrade(root: HTMLElement): () => void {
     }
   }
 
+  function renderStaking(): void {
+    if (!stakeState) {
+      stakeSlot.replaceChildren(el("p", { class: "card-note" }, "Reading the reward account…"));
+      return;
+    }
+    const stats = el("dl", { class: "stats" });
+    const rows: Array<[string, string]> = [
+      ["height", stakeState.height],
+      ["staked", formatWad(stakeState.account.staked)],
+      ["reward index", formatWad(stakeState.account.index)],
+      ["fees routed", formatWad(stakeState.account.deposited)],
+      ["claimed", formatWad(stakeState.account.claimed)],
+    ];
+    for (const [name, value] of rows) {
+      stats.append(el("div", { class: "pair" }, el("dt", {}, name), el("dd", {}, value)));
+    }
+    const stakes = stakeState.stakes.map((stake) =>
+      el(
+        "div",
+        { class: "pair" },
+        el(
+          "dt",
+          {},
+          `${shortHex(stake.id)} · ${stake.active ? "earning" : `waits to ${stake.earning_since}`}`,
+        ),
+        el(
+          "dd",
+          {},
+          `${formatWad(stake.amount)} · accrued ${formatWad(stake.accrued)} · unlocks ${stake.unlock_height}`,
+        ),
+      ),
+    );
+    const tone = stakeState.error
+      ? "error"
+      : stakeState.event
+        ? "ok"
+        : undefined;
+    stakeSlot.replaceChildren(
+      stats,
+      ...(stakes.length > 0 ? stakes : [el("p", { class: "card-note" }, "No stake yet.")]),
+      el(
+        "p",
+        { class: "feedback", ...(tone ? { "data-tone": tone } : {}) },
+        stakeState.error ?? stakeState.event ?? "Ready.",
+      ),
+    );
+  }
+
+  async function runStaking(action: StakingAction): Promise<void> {
+    try {
+      stakeState = await staking(action);
+      heightInput.value = stakeState.height;
+      renderStaking();
+    } catch (error) {
+      refuse(message(error));
+    }
+  }
+
   async function load(): Promise<void> {
     registrySlot.replaceChildren(spinner("Reading the minted registry…"));
     try {
-      const [state, registryState] = await Promise.all([
+      const [state, registryState, stake] = await Promise.all([
         amm({ action: "status" }),
         asset({ action: "status" }),
+        staking({ action: "status" }),
       ]);
+      stakeState = stake;
+      heightInput.value = stake.height;
       registry = registryState.assets;
       fillAssets();
       fillFrom();
@@ -1047,6 +1142,7 @@ export function mountTrade(root: HTMLElement): () => void {
       renderDetail();
       renderPool();
       renderQuote();
+      renderStaking();
       renderWaves();
       scheduleQuote();
       void loadMarks();
@@ -1098,6 +1194,24 @@ export function mountTrade(root: HTMLElement): () => void {
       ),
       quoteSlot,
       el("div", { class: "actions" }, swapButton),
+    ),
+    stakeSlot,
+    el(
+      "section",
+      { class: "card form" },
+      el("h2", {}, "Stake"),
+      el(
+        "p",
+        { class: "card-note" },
+        "A frozen note earns the fee the pool routes to stakers. It starts earning after an age gate, and its principal unlocks after the unbond. The sandbox advances block height by hand; a node follows the chain.",
+      ),
+      el(
+        "div",
+        { class: "form-row" },
+        el("label", { class: "field" }, el("span", {}, "Amount"), stakeAmount),
+        el("label", { class: "field" }, el("span", {}, "Block height"), heightInput),
+      ),
+      el("div", { class: "actions" }, stakeButton, claimButton, unstakeButton, advanceButton),
     ),
     el(
       "section",

@@ -12,6 +12,7 @@ import {
   decodeAmmState,
   decodeAssetState,
   decodeDirectoryState,
+  decodeStakingState,
   decodeVaultState,
 } from "./sandbox";
 import type {
@@ -21,6 +22,8 @@ import type {
   AssetState,
   DirectoryAction,
   DirectoryState,
+  StakingAction,
+  StakingState,
   VaultAction,
   VaultState,
 } from "./sandbox";
@@ -319,6 +322,11 @@ export async function vault(action: VaultAction): Promise<VaultState> {
 /** The pool sandbox is served by `drypt serve`, so its shape is not drypt-rpc. */
 export async function amm(action: AmmAction): Promise<AmmState> {
   return decodeAmmState(await post("/amm", action));
+}
+
+/** The staking sandbox is served by `drypt serve`, so its shape is not drypt-rpc. */
+export async function staking(action: StakingAction): Promise<StakingState> {
+  return decodeStakingState(await post("/staking", action));
 }
 
 /** The asset sandbox is served by `drypt serve`, so its shape is not drypt-rpc. */

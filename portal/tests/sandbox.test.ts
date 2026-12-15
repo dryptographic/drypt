@@ -14,6 +14,7 @@ import test from "node:test";
 import {
   decodeAmmState,
   decodeAssetState,
+  decodeStakingState,
   decodeDirectoryState,
   decodeVaultState,
 } from "../src/sandbox.ts";
@@ -50,6 +51,29 @@ const ammState = {
     price_impact: "9970000000000000",
   },
   event: "swapped 1 A for 0.98 B (fee 0.003: 0.0025 to the pool, 0.0005 to stakers of A)",
+  error: null,
+};
+
+const stakingState = {
+  height: "720",
+  account: {
+    staked: "50000000000000000000",
+    index: "20000000000000000",
+    deposited: "1000000000000000000",
+    claimed: "1000000000000000000",
+  },
+  stakes: [
+    {
+      id: "ab".repeat(32),
+      amount: "50000000000000000000",
+      stake_height: "0",
+      earning_since: "32",
+      unlock_height: "720",
+      active: true,
+      accrued: "0",
+    },
+  ],
+  event: "claimed 1 · stake ababab…abab",
   error: null,
 };
 
@@ -94,6 +118,42 @@ test("pool state accepts a pool with no price and no quote", () => {
     event: null,
   };
   assert.deepEqual(decodeAmmState(fresh), fresh);
+});
+
+test("staking state decodes exactly the handler's shape", () => {
+  assert.deepEqual(decodeStakingState(stakingState), stakingState);
+});
+
+test("staking state accepts an empty account", () => {
+  const empty = {
+    height: "0",
+    account: { staked: "0", index: "0", deposited: "0", claimed: "0" },
+    stakes: [],
+    event: null,
+    error: null,
+  };
+  assert.deepEqual(decodeStakingState(empty), empty);
+});
+
+test("staking decoder rejects anything off-shape", () => {
+  const stake = stakingState.stakes[0];
+  const cases: [string, unknown][] = [
+    ["null", null],
+    ["a missing field", { ...stakingState, account: undefined }],
+    ["an extra field", { ...stakingState, surprise: 1 }],
+    ["stakes that are not an array", { ...stakingState, stakes: stake }],
+    ["a stake with an extra field", { ...stakingState, stakes: [{ ...stake, owner: "1" }] }],
+    ["a stake with a non-boolean active", { ...stakingState, stakes: [{ ...stake, active: "true" }] }],
+    ["a height that is not canonical", { ...stakingState, height: "007" }],
+    [
+      "an account missing claimed",
+      { ...stakingState, account: { staked: "0", index: "0", deposited: "0" } },
+    ],
+    ["an error that is not a string", { ...stakingState, error: { message: "x" } }],
+  ];
+  for (const [name, value] of cases) {
+    assert.throws(() => decodeStakingState(value), Error, name);
+  }
 });
 
 test("vault decoder rejects anything off-shape", () => {

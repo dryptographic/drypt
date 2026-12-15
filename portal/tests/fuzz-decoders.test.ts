@@ -17,7 +17,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { decodeAmmState, decodeAssetState, decodeVaultState } from "../src/sandbox.ts";
+import {
+  decodeAmmState,
+  decodeAssetState,
+  decodeStakingState,
+  decodeVaultState,
+} from "../src/sandbox.ts";
 import { decodeResponse } from "../src/wire.ts";
 
 const MASK64 = (1n << 64n) - 1n;
@@ -89,6 +94,29 @@ const ammState = {
   error: null,
 };
 
+const stakingState = {
+  height: "720",
+  account: {
+    staked: "50000000000000000000",
+    index: "20000000000000000",
+    deposited: "1000000000000000000",
+    claimed: "1000000000000000000",
+  },
+  stakes: [
+    {
+      id: "ab".repeat(32),
+      amount: "50000000000000000000",
+      stake_height: "0",
+      earning_since: "32",
+      unlock_height: "720",
+      active: true,
+      accrued: "0",
+    },
+  ],
+  event: "claimed 1 · stake ababab…abab",
+  error: null,
+};
+
 const assetState = {
   assets: [
     { id: assetId, name: "Drypt", symbol: "DRY", decimals: 9, minted: "1000000000000000000", issuer: null, mark: null, renounced: true },
@@ -114,6 +142,7 @@ function corpus(): Corpus[] {
     { name: "vault", decode: decodeVaultState, value: vaultState },
     { name: "pool", decode: decodeAmmState, value: ammState },
     { name: "asset", decode: decodeAssetState, value: assetState },
+    { name: "staking", decode: decodeStakingState, value: stakingState },
   );
   return entries;
 }

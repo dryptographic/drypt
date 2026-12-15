@@ -160,6 +160,11 @@ impl StakeCustody {
         self.records.len()
     }
 
+    /// Every stake, in id order.
+    pub fn stakes(&self) -> impl Iterator<Item = &StakeRecord> {
+        self.records.values()
+    }
+
     /// The stake id of a frozen note, if it is frozen.
     pub fn stake_of_note(&self, nullifier: &Node) -> Option<StakeId> {
         self.notes.get(nullifier).copied()

@@ -52,6 +52,39 @@ export type AmmState = {
   error: string | null;
 };
 
+export type StakeView = {
+  id: string;
+  amount: string;
+  stake_height: string;
+  earning_since: string;
+  unlock_height: string;
+  active: boolean;
+  accrued: string;
+};
+
+export type StakingAccount = {
+  staked: string;
+  index: string;
+  deposited: string;
+  claimed: string;
+};
+
+export type StakingState = {
+  height: string;
+  account: StakingAccount;
+  stakes: StakeView[];
+  event: string | null;
+  error: string | null;
+};
+
+export type StakingAction =
+  | { action: "status" }
+  | { action: "stake"; amount: string }
+  | { action: "advance"; height: number }
+  | { action: "route"; amount: string }
+  | { action: "claim"; id?: string; amount?: string }
+  | { action: "unstake"; id?: string };
+
 export type AmmAction =
   | { action: "status" }
   | { action: "reset"; asset_a?: string; asset_b?: string }
@@ -335,6 +368,52 @@ function ammQuote(value: unknown, path: string): AmmQuote {
     lp_fee: wad(entry.lp_fee, `${path}.lp_fee`),
     reward_fee: wad(entry.reward_fee, `${path}.reward_fee`),
     price_impact: wad(entry.price_impact, `${path}.price_impact`),
+  };
+}
+
+const STAKING_FIELDS = ["height", "account", "stakes", "event", "error"] as const;
+const STAKING_ACCOUNT_FIELDS = ["staked", "index", "deposited", "claimed"] as const;
+const STAKE_FIELDS = [
+  "id",
+  "amount",
+  "stake_height",
+  "earning_since",
+  "unlock_height",
+  "active",
+  "accrued",
+] as const;
+
+function stakeView(value: unknown, path: string): StakeView {
+  const stake = object(value, path);
+  exact(stake, path, STAKE_FIELDS);
+  return {
+    id: text(stake.id, `${path}.id`),
+    amount: wad(stake.amount, `${path}.amount`),
+    stake_height: wad(stake.stake_height, `${path}.stake_height`),
+    earning_since: wad(stake.earning_since, `${path}.earning_since`),
+    unlock_height: wad(stake.unlock_height, `${path}.unlock_height`),
+    active: flag(stake.active, `${path}.active`),
+    accrued: wad(stake.accrued, `${path}.accrued`),
+  };
+}
+
+export function decodeStakingState(value: unknown): StakingState {
+  const state = object(value, "staking state");
+  exact(state, "staking state", STAKING_FIELDS);
+  const account = object(state.account, "staking state.account");
+  exact(account, "staking state.account", STAKING_ACCOUNT_FIELDS);
+  if (!Array.isArray(state.stakes)) malformed("staking state.stakes", "an array");
+  return {
+    height: wad(state.height, "staking state.height"),
+    account: {
+      staked: wad(account.staked, "staking state.account.staked"),
+      index: wad(account.index, "staking state.account.index"),
+      deposited: wad(account.deposited, "staking state.account.deposited"),
+      claimed: wad(account.claimed, "staking state.account.claimed"),
+    },
+    stakes: state.stakes.map((stake, index) => stakeView(stake, `staking state.stakes[${index}]`)),
+    event: note(state.event, "staking state.event"),
+    error: note(state.error, "staking state.error"),
   };
 }
 

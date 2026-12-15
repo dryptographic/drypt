@@ -792,11 +792,33 @@ struct HandleEntry {
     verifying_key: Vec<u8>,
 }
 
+/// The staking sandbox: one asset's custody, the note serial it mints and the
+/// height it is at.
+///
+/// The stake card drives it, and its reward account is the receiving end of
+/// the fee the pool splits out.
+struct StakeSandbox {
+    custody: StakeCustody,
+    next_note: u64,
+    height: u64,
+}
+
+impl Default for StakeSandbox {
+    fn default() -> Self {
+        Self {
+            custody: StakeCustody::new(),
+            next_note: 0,
+            height: 0,
+        }
+    }
+}
+
 /// Everything the HTTP surface shares between connections.
 pub struct ServeState {
     node: RpcNode,
     engine: StableEngine,
     amm: Pools,
+    staking: StakeSandbox,
     price: u128,
     /// Bearer token required on the stateful routes, when set.
     token: Option<String>,
@@ -1170,6 +1192,178 @@ fn amm_state(
         "error": error,
     })
     .to_string()
+}
+
+/// Renders the staking sandbox as the stake card's JSON state.
+fn staking_state(
+    sandbox: &StakeSandbox,
+    event: Option<String>,
+    error: Option<String>,
+) -> String {
+    let pool = sandbox.custody.pool();
+    let stakes: Vec<serde_json::Value> = sandbox
+        .custody
+        .stakes()
+        .map(|record| {
+            serde_json::json!({
+                "id": hex::encode(record.id()),
+                "amount": record.note().amount.to_string(),
+                "stake_height": record.stake_height().to_string(),
+                "earning_since": record.earning_since().to_string(),
+                "unlock_height": record.unlock_height().to_string(),
+                "active": record.active(),
+                "accrued": sandbox
+                    .custody
+                    .accrued(&record.id())
+                    .map_or_else(|_| "0".to_owned(), |reward| reward.to_string()),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "height": sandbox.height.to_string(),
+        "account": {
+            "staked": pool.total_staked().to_string(),
+            "index": pool.reward_per_share().to_string(),
+            "deposited": pool.deposited().to_string(),
+            "claimed": pool.claimed().to_string(),
+        },
+        "stakes": stakes,
+        "event": event.filter(|event| !event.is_empty()),
+        "error": error,
+    })
+    .to_string()
+}
+
+/// Applies one staking action and returns the full state plus the outcome.
+pub fn handle_staking(state: &mut ServeState, body: &str) -> String {
+    let request: serde_json::Value = match serde_json::from_str(body) {
+        Ok(request) => request,
+        Err(error) => return staking_state(&state.staking, None, Some(error.to_string())),
+    };
+    let outcome = match request["action"].as_str().unwrap_or_default() {
+        "status" => Ok(String::new()),
+        "stake" => stake_note(&mut state.staking, &request),
+        "advance" => advance_height(&mut state.staking, &request),
+        "route" => route_fee(&mut state.staking, &request),
+        "claim" => claim_reward(&mut state.staking, &request),
+        "unstake" => unstake_principal(&mut state.staking, &request),
+        other => Err(format!("unknown action {other:?}")),
+    };
+    match outcome {
+        Ok(event) => staking_state(&state.staking, Some(event), None),
+        Err(error) => staking_state(&state.staking, None, Some(error)),
+    }
+}
+
+/// Reads a block height from a number or a decimal string.
+fn height_field(request: &serde_json::Value, name: &str) -> Option<u64> {
+    request[name]
+        .as_u64()
+        .or_else(|| request[name].as_str().and_then(|raw| raw.parse().ok()))
+}
+
+/// The stake a request names, or the first open one.
+fn stake_field(sandbox: &StakeSandbox, request: &serde_json::Value) -> Result<[u8; 32], String> {
+    match request["id"].as_str() {
+        Some(raw) => {
+            let bytes = hex::decode(raw).map_err(|_| "id is not hex".to_owned())?;
+            <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| "id must be 32 bytes".to_owned())
+        }
+        None => sandbox
+            .custody
+            .stakes()
+            .next()
+            .map(|record| record.id())
+            .ok_or_else(|| "no stake is open".to_owned()),
+    }
+}
+
+/// Freezes a fresh sandbox note at the current height.
+fn stake_note(sandbox: &mut StakeSandbox, request: &serde_json::Value) -> Result<String, String> {
+    let amount = required(field(request, "amount"))?;
+    let serial = sandbox.next_note.to_le_bytes();
+    let note = StakeNote {
+        commitment: hash_parts(b"drypt/sandbox/stake-commitment", &[&serial]),
+        nullifier: hash_parts(b"drypt/sandbox/stake-nullifier", &[&serial]),
+        amount,
+    };
+    let id = sandbox
+        .custody
+        .stake(note, sandbox.height)
+        .map_err(|error| error.to_string())?;
+    sandbox.next_note += 1;
+    let record = sandbox.custody.stake_of(&id).ok_or("the stake vanished")?;
+    Ok(format!(
+        "froze {} at {} · earns from {} · unlock at {}",
+        wad(amount),
+        record.stake_height(),
+        record.earning_since(),
+        record.unlock_height()
+    ))
+}
+
+/// Moves the sandbox to `height`, entering every stake that has aged.
+fn advance_height(
+    sandbox: &mut StakeSandbox,
+    request: &serde_json::Value,
+) -> Result<String, String> {
+    let height = height_field(request, "height").ok_or("height is required")?;
+    if height < sandbox.height {
+        return Err(format!(
+            "height cannot go back from {} to {height}",
+            sandbox.height
+        ));
+    }
+    sandbox
+        .custody
+        .advance(height)
+        .map_err(|error| error.to_string())?;
+    sandbox.height = height;
+    Ok(format!("height {height}"))
+}
+
+/// Credits the reward account with a fee routed out of a pool.
+fn route_fee(sandbox: &mut StakeSandbox, request: &serde_json::Value) -> Result<String, String> {
+    let amount = required(field(request, "amount"))?;
+    sandbox
+        .custody
+        .deposit(amount)
+        .map_err(|error| error.to_string())?;
+    Ok(format!("routed {} to stakers", wad(amount)))
+}
+
+/// Claims reward, bounded by what is accrued when no amount is given.
+fn claim_reward(sandbox: &mut StakeSandbox, request: &serde_json::Value) -> Result<String, String> {
+    let id = stake_field(sandbox, request)?;
+    let amount = match field(request, "amount") {
+        Some(amount) => amount,
+        None => sandbox
+            .custody
+            .accrued(&id)
+            .map_err(|error| error.to_string())?,
+    };
+    let paid = sandbox
+        .custody
+        .claim(&id, amount, sandbox.height)
+        .map_err(|error| error.to_string())?;
+    Ok(format!("claimed {} · stake {}", wad(paid), short(&id)))
+}
+
+/// Thaws a stake once its unlock height has passed.
+fn unstake_principal(
+    sandbox: &mut StakeSandbox,
+    request: &serde_json::Value,
+) -> Result<String, String> {
+    let id = stake_field(sandbox, request)?;
+    let thawed = sandbox
+        .custody
+        .unstake(&id, sandbox.height)
+        .map_err(|error| error.to_string())?;
+    Ok(format!(
+        "thawed {} principal + {} reward",
+        wad(thawed.principal),
+        wad(thawed.reward)
+    ))
 }
 
 /// Reads a 32-byte asset id from a hex field.
@@ -2129,6 +2323,7 @@ fn serve_state_on(
         node,
         engine,
         amm: Pools::new(),
+        staking: StakeSandbox::default(),
         price: WAD,
         token,
         journal,
@@ -2143,6 +2338,9 @@ fn serve_state_on(
             }
             "amm" => {
                 handle_amm(&mut state, body);
+            }
+            "staking" => {
+                handle_staking(&mut state, body);
             }
             "asset" => {
                 handle_asset(&mut state, body, true);
@@ -2271,6 +2469,7 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
         ("POST", "/rpc")
             | ("POST", "/vault")
             | ("POST", "/amm")
+            | ("POST", "/staking")
             | ("POST", "/asset")
             | ("POST", "/directory")
     );
@@ -2370,6 +2569,22 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
                 match record_if_mutating(&mut state, "amm", &body) {
                     Ok(()) => handle_amm(&mut state, &body),
                     Err(error) => amm_state(&state.amm, None, None, Some(error)),
+                }
+            };
+            respond(
+                reader.get_mut(),
+                cors.as_deref(),
+                "200 OK",
+                "application/json",
+                &response,
+            )
+        }
+        ("POST", "/staking") => {
+            let response = {
+                let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
+                match record_if_mutating(&mut state, "staking", &body) {
+                    Ok(()) => handle_staking(&mut state, &body),
+                    Err(error) => staking_state(&state.staking, None, Some(error)),
                 }
             };
             respond(
@@ -2677,6 +2892,7 @@ mod tests {
                 node: RpcNode::new(),
                 engine: StableEngine::new(Params::default()).expect("params"),
                 amm: Pools::new(),
+                staking: StakeSandbox::default(),
                 price: WAD,
                 token: None,
                 journal: None,
@@ -2695,6 +2911,7 @@ mod tests {
                 node: RpcNode::new(),
                 engine: StableEngine::new(Params::default()).expect("params"),
                 amm: Pools::new(),
+                staking: StakeSandbox::default(),
                 price: WAD,
                 token: token.map(str::to_owned),
                 journal: None,
@@ -2806,6 +3023,7 @@ mod tests {
             node: RpcNode::open(&dir).expect("open"),
             engine: StableEngine::new(Params::default()).expect("params"),
             amm: Pools::new(),
+            staking: StakeSandbox::default(),
             price: WAD,
             token: None,
             journal: None,
@@ -2857,6 +3075,7 @@ mod tests {
                 node: peer_node,
                 engine: StableEngine::new(Params::default()).expect("params"),
                 amm: Pools::new(),
+                staking: StakeSandbox::default(),
                 price: WAD,
                 token: None,
                 journal: None,
@@ -2875,6 +3094,7 @@ mod tests {
             node: RpcNode::new(),
             engine: StableEngine::new(Params::default()).expect("params"),
             amm: Pools::new(),
+            staking: StakeSandbox::default(),
             price: WAD,
             token: None,
             journal: None,
@@ -2918,6 +3138,7 @@ mod tests {
         state.record(route, body).expect("journal");
         match route {
             "vault" => handle_vault(state, body),
+            "staking" => handle_staking(state, body),
             _ => handle_amm(state, body),
         }
     }
@@ -2961,6 +3182,46 @@ mod tests {
         let pool = state.amm.get(&pair).expect("replayed pool").pool();
         assert_eq!((pool.reserve_a, pool.reserve_b), reserves);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_staking_sandbox_freezes_funds_and_thaws() {
+        let mut state = serve_state(None, None).expect("state");
+        let staked = handle_staking(
+            &mut state,
+            r#"{"action":"stake","amount":"50000000000000000000"}"#,
+        );
+        assert!(!staked.contains("\"error\":\""), "{staked}");
+        // Young: the record holds the amount but the account does not.
+        assert!(staked.contains("\"amount\":\"50000000000000000000\""), "{staked}");
+        assert!(staked.contains("\"staked\":\"0\""), "{staked}");
+        assert!(staked.contains("\"earning_since\":\"32\""), "{staked}");
+        assert!(staked.contains("\"unlock_height\":\"720\""), "{staked}");
+
+        // A young stake is not in the account yet: the fee is parked, and the
+        // principal cannot leave.
+        let routed = handle_staking(
+            &mut state,
+            r#"{"action":"route","amount":"1000000000000000000"}"#,
+        );
+        assert!(routed.contains("\"deposited\":\"1000000000000000000\""), "{routed}");
+        assert!(routed.contains("\"staked\":\"0\""), "{routed}");
+        let early = handle_staking(&mut state, r#"{"action":"unstake"}"#);
+        assert!(early.contains("locked until height 720"), "{early}");
+
+        // Past the age gate the stake enters, takes the parked fee, and claims.
+        let aged = handle_staking(&mut state, r#"{"action":"advance","height":32}"#);
+        assert!(aged.contains("\"staked\":\"50000000000000000000\""), "{aged}");
+        let claimed = handle_staking(&mut state, r#"{"action":"claim"}"#);
+        assert!(claimed.contains("\"claimed\":\"1000000000000000000\""), "{claimed}");
+
+        // The height never goes backwards, and the unbond waits for 720.
+        let back = handle_staking(&mut state, r#"{"action":"advance","height":10}"#);
+        assert!(back.contains("cannot go back"), "{back}");
+        handle_staking(&mut state, r#"{"action":"advance","height":720}"#);
+        let thawed = handle_staking(&mut state, r#"{"action":"unstake"}"#);
+        assert!(thawed.contains("thawed"), "{thawed}");
+        assert!(thawed.contains("\"stakes\":[]"), "{thawed}");
     }
 
     #[test]
@@ -3145,6 +3406,7 @@ mod tests {
             node: RpcNode::new(),
             engine: StableEngine::new(Params::default()).expect("params"),
             amm: Pools::new(),
+            staking: StakeSandbox::default(),
             price: WAD,
             token: None,
             journal: None,
@@ -3203,6 +3465,7 @@ mod tests {
             node: RpcNode::new(),
             engine: StableEngine::new(Params::default()).expect("params"),
             amm: Pools::new(),
+            staking: StakeSandbox::default(),
             price: WAD,
             token: None,
             journal: None,
@@ -3360,6 +3623,7 @@ mod tests {
             node: RpcNode::new(),
             engine: StableEngine::new(Params::default()).expect("params"),
             amm: Pools::new(),
+            staking: StakeSandbox::default(),
             price: WAD,
             token: None,
             journal: None,
@@ -3401,6 +3665,7 @@ mod tests {
             node: RpcNode::new(),
             engine: StableEngine::new(Params::default()).expect("params"),
             amm: Pools::new(),
+            staking: StakeSandbox::default(),
             price: WAD,
             token: None,
             journal: None,
