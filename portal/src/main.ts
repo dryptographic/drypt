@@ -139,7 +139,7 @@ for (const screen of screens) {
 }
 
 const screenRoot = el("main", { id: "screen", class: "screen", tabindex: "-1" });
-const profileHost = el("div", { class: "profile-host" });
+const accountHost = el("div", { class: "account-host" });
 const nodeHost = el("div", { class: "node-host" });
 const helpHost = el("div", { class: "help-host" });
 const lockButton = el(
@@ -191,7 +191,7 @@ const shell = el(
       el("span", {}, "Jump to…"),
       el("kbd", {}, "⌘K"),
     ),
-    profileHost,
+    accountHost,
     nodeHost,
     helpHost,
     lockButton,
@@ -353,7 +353,7 @@ async function boot(): Promise<void> {
   await mountVaultGate();
   // Every account is a wallet with a name: no shell renders without one.
   await mountIdentityGate();
-  mountProfileChip(profileHost);
+  mountProfileChip(accountHost);
   mountNodeStatus(nodeHost);
   booted = true;
   render();

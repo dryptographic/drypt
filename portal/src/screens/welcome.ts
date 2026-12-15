@@ -223,6 +223,97 @@ function cycle(): HTMLElement {
   );
 }
 
+/**
+ * The payout pool: what a swap fee is, where it goes, and what a stake can
+ * expect. The constants are the code's (drypt-staking, drypt-amm), not a
+ * brochure's, and the books identity is the one the reward ledger's tests
+ * audit after every step.
+ */
+function staking(): HTMLElement {
+  const stat = (value: string, label: string, note: string): HTMLElement =>
+    el(
+      "div",
+      { class: "wl-stat wl-reveal" },
+      el("span", { class: "wl-stat-value" }, value),
+      el("span", { class: "wl-stat-label" }, label),
+      el("p", { class: "wl-stat-note" }, note),
+    );
+  const step = (index: string, title: string, body: string): HTMLElement =>
+    el(
+      "li",
+      { class: "wl-flow-step wl-reveal" },
+      el("span", { class: "wl-flow-index", "aria-hidden": "true" }, index),
+      el("div", { class: "wl-flow-copy" }, el("strong", {}, title), el("p", {}, body)),
+    );
+  return el(
+    "section",
+    { class: "wl-section wl-staking", "aria-labelledby": "wl-staking-title" },
+    sectionHead(
+      "the payout pool",
+      "wl-staking-title",
+      "staking: the fee comes back to whoever freezes",
+      "a swap pays 0.3%. part of it deepens the pool; the rest is credited to the reward account of the asset you paid in and divided by stake. no treasury, no emission, no company in the path.",
+    ),
+    el(
+      "div",
+      { class: "wl-staking-stats" },
+      stat("30 bps", "the swap fee", "the only rake. slippage is the trader's bound, never revenue."),
+      stat("25 + 5", "bps, LP pools", "25 stay in the reserve for liquidity; 5 leave it for stakers of the input asset."),
+      stat("32", "blocks to earn", "a young stake cannot dilute a fee that already landed."),
+      stat("720", "blocks to thaw", "the principal unlocks; the stake keeps earning while it waits."),
+    ),
+    el(
+      "div",
+      { class: "wl-staking-flow" },
+      el("p", { class: "eyebrow" }, "where a fee goes"),
+      el(
+        "ol",
+        { class: "wl-flow" },
+        step(
+          "01",
+          "a swap pays the fee",
+          "charged in the input asset, out of the amount in. a minted pool has no LPs, so all 30 bps are routed to stakers.",
+        ),
+        step(
+          "02",
+          "one reward account per asset",
+          "total staked, a monotone WAD index and the rounding remainder. the index only ever rises.",
+        ),
+        step(
+          "03",
+          "a stake freezes a note",
+          "the amount and the index are public, the owner is not. the note's nullifier is recorded, so one note freezes once.",
+        ),
+        step(
+          "04",
+          "a claim pays the difference",
+          "floor(amount × index / WAD) minus the settled baseline. rounding always favors the pool, never the claimer.",
+        ),
+      ),
+    ),
+    el(
+      "div",
+      { class: "wl-staking-books" },
+      el("p", { class: "eyebrow" }, "the books, auditable"),
+      codeBlock([
+        "deposited = claimed + parked + remainder + dust / WAD",
+        "          + Σ (pending + exact entitlement)",
+      ]),
+      el(
+        "p",
+        { class: "wl-note" },
+        "a fee that arrives while nobody is staked is parked, and the first staker takes it. the sum of claims can never exceed the deposits: every unit is in exactly one place. a mint pays no fee: issuance is not a trade, so nothing enters the pool from it.",
+      ),
+    ),
+    el(
+      "div",
+      { class: "wl-actions" },
+      el("a", { class: "button", href: "#/market" }, "stake in the market"),
+      el("a", { class: "button ghost", href: "#/stable" }, "earn in the stability pool"),
+    ),
+  );
+}
+
 function mint(): HTMLElement {
   return el(
     "section",
@@ -440,6 +531,7 @@ export function mountWelcome(root: HTMLElement): () => void {
     { class: "wl" },
     hero(jump),
     cycle(),
+    staking(),
     mint(),
     el("div", { class: "wl-notes" }, node, moveCard()),
     close(),

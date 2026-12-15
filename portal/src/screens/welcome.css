@@ -420,6 +420,136 @@
   outline-offset: 3px;
 }
 
+/* ---- staking: the payout pool ---- */
+
+/* A deep panel, lit from above like the rest of the app: one caustic wash at
+   the top left, a cold emerald breath where the rewards land. */
+.wl-staking {
+  position: relative;
+  padding: clamp(18px, 3vw, 30px);
+  border: 1px solid var(--hairline);
+  background:
+    radial-gradient(720px 340px at 12% -8%, rgba(107, 132, 189, 0.16), transparent 68%),
+    radial-gradient(520px 300px at 96% 108%, rgba(143, 214, 180, 0.07), transparent 70%),
+    linear-gradient(180deg, rgba(16, 15, 31, 0.92), rgba(9, 8, 20, 0.86));
+  box-shadow: var(--shadow-panel), var(--engrave);
+  overflow: hidden;
+}
+
+/* The waterline: the cycle's travelling highlight, slower and quieter. */
+.wl-staking::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent-bright), transparent);
+  background-size: 34% 100%;
+  background-repeat: no-repeat;
+  opacity: 0.55;
+  pointer-events: none;
+  animation: wl-flow 12s linear infinite;
+}
+
+.wl-staking-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 1px;
+  border: 1px solid var(--hairline);
+  background: var(--hairline);
+}
+
+.wl-stat {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: 14px 16px 16px;
+  background: rgba(8, 7, 18, 0.72);
+}
+
+.wl-stat-value {
+  font-family: var(--font-mono);
+  font-size: clamp(1.1rem, 1.8vw, 1.4rem);
+  color: var(--value);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.wl-stat-label {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent-bright);
+}
+
+.wl-stat-note {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.wl-staking-flow {
+  display: grid;
+  gap: 8px;
+}
+
+.wl-flow {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  border-top: 1px solid var(--hairline);
+}
+
+.wl-flow-step {
+  display: grid;
+  grid-template-columns: 2.2rem minmax(0, 1fr);
+  gap: 12px;
+  padding: 16px 18px 16px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.wl-flow-index {
+  padding-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  color: var(--accent-bright);
+}
+
+.wl-flow-copy {
+  display: grid;
+  gap: 4px;
+}
+
+.wl-flow-copy strong {
+  font-weight: 400;
+  font-size: 0.92rem;
+  color: var(--text);
+}
+
+.wl-flow-copy p {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.wl-staking-books {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--hairline);
+  background: rgba(7, 6, 16, 0.6);
+}
+
+.wl-staking-books .wl-code {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
 /* ---- field notes: the node and the move ---- */
 
 .wl-notes {
@@ -646,7 +776,8 @@
   .wl-core,
   .wl-drop,
   .wl-close-mark,
-  .wl-cycle::before {
+  .wl-cycle::before,
+  .wl-staking::before {
     animation: none;
   }
 

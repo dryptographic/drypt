@@ -2,18 +2,21 @@ import { formatPercent, formatWad, parseWad } from "../format";
 import { vault, type VaultAction, type VaultState } from "../rpc";
 import { arm, el, glossaryNote, message, nodeProblem, problem, screenHead, spinner } from "../ui";
 
-/** drypt-stable defaults (Params::default), as percentages. */
-const MIN_RATIO = 150;
-const LIQUIDATION_RATIO = 120;
-const GAUGE_MAX = 300;
+/**
+ * The Stable screen is the stability pool, not a lending desk: a deposit of
+ * the unit earns the collateral seized from a position that falls under its
+ * minimum, pro rata. The engine's borrowing actions exist in `drypt-stable`,
+ * but they are deliberately not exposed here: drypt is a money substrate, not
+ * a loan product.
+ */
 
 type Control = {
   label: string;
-  group: "vault" | "pool" | "risk";
+  group: "pool" | "risk";
   kind?: "primary" | "danger";
   /** Present when the action is irreversible: the second click runs it. */
   confirm?: string;
-  build: (amount: string, price: string) => VaultAction | string;
+  build: (amount: string) => VaultAction | string;
 };
 
 function group(label: string, row: HTMLElement): HTMLElement {
@@ -24,75 +27,29 @@ function amountPayload(raw: string): string | null {
   return parseWad(raw);
 }
 
-function pricePayload(raw: string): string | null {
-  const parsed = parseWad(raw);
-  return parsed === null || parsed === "0" ? null : parsed;
-}
-
 export function mountVault(root: HTMLElement): () => void {
   const stateSlot = el("div", { class: "slot", "aria-live": "polite" });
   const amount = el("input", { name: "amount", value: "100", inputmode: "decimal", "aria-label": "Amount" });
-  const price = el("input", { name: "price", value: "1", inputmode: "decimal", "aria-label": "Price in USD" });
   const feedback = el("p", { class: "feedback", "aria-live": "polite" });
   const actions = el("div", { class: "actions" });
 
   const controls: Control[] = [
-    { label: "Open a vault", group: "vault", build: () => ({ action: "open" }) },
     {
-      label: "Add collateral",
-      group: "vault",
-      build: (rawAmount) => {
-        const parsed = amountPayload(rawAmount);
-        return parsed === null ? "Amount is a decimal like 100 or 12.5." : { action: "deposit", amount: parsed };
-      },
-    },
-    {
-      label: "Borrow DRIP",
-      group: "vault",
-      kind: "primary",
-      build: (rawAmount, rawPrice) => {
-        const parsedAmount = amountPayload(rawAmount);
-        const parsedPrice = pricePayload(rawPrice);
-        if (parsedAmount === null) return "Amount is a decimal like 100 or 12.5.";
-        if (parsedPrice === null) return "Price is a positive decimal.";
-        return { action: "mint", amount: parsedAmount, price: parsedPrice };
-      },
-    },
-    {
-      label: "Repay DRIP",
-      group: "vault",
-      build: (rawAmount, rawPrice) => {
-        const parsedAmount = amountPayload(rawAmount);
-        const parsedPrice = pricePayload(rawPrice);
-        if (parsedAmount === null) return "Amount is a decimal like 100 or 12.5.";
-        if (parsedPrice === null) return "Price is a positive decimal.";
-        return { action: "redeem", amount: parsedAmount, price: parsedPrice };
-      },
-    },
-    {
-      label: "Earn: deposit DRIP",
+      label: "Deposit into the pool",
       group: "pool",
+      kind: "primary",
       build: (rawAmount) => {
         const parsed = amountPayload(rawAmount);
         return parsed === null ? "Amount is a decimal like 100 or 12.5." : { action: "stability", amount: parsed };
       },
     },
+    { label: "Claim collateral", group: "pool", build: () => ({ action: "claim" }) },
     {
-      label: "Withdraw pool share",
+      label: "Withdraw from the pool",
       group: "pool",
       build: (rawAmount) => {
         const parsed = amountPayload(rawAmount);
         return parsed === null ? "Amount is a decimal like 100 or 12.5." : { action: "unstake", amount: parsed };
-      },
-    },
-    { label: "Claim collateral", group: "pool", build: () => ({ action: "claim" }) },
-    {
-      label: "Liquidate an unsafe vault",
-      group: "risk",
-      confirm: "confirm liquidation",
-      build: (_rawAmount, rawPrice) => {
-        const parsed = pricePayload(rawPrice);
-        return parsed === null ? "Price is a positive decimal." : { action: "liquidate", price: parsed };
       },
     },
     {
@@ -107,21 +64,16 @@ export function mountVault(root: HTMLElement): () => void {
   let busy = false;
 
   const rows: Record<Control["group"], HTMLElement> = {
-    vault: el("div", { class: "actions" }),
     pool: el("div", { class: "actions" }),
     risk: el("div", { class: "actions" }),
   };
-  actions.append(
-    group("Your vault", rows.vault),
-    group("Stability pool · earn", rows.pool),
-    group("Risky · ask twice", rows.risk),
-  );
+  actions.append(group("Stability pool · earn", rows.pool), group("Risky · ask twice", rows.risk));
 
   const buttons = controls.map((control) => {
     const kind = control.kind === "primary" ? "" : control.kind === "danger" ? " danger" : " ghost";
     const button = el("button", { class: `button${kind}`, type: "button" }, control.label);
     const act = (): void => {
-      const payload = control.build(amount.value, price.value);
+      const payload = control.build(amount.value);
       if (typeof payload === "string") {
         feedback.textContent = payload;
         feedback.dataset.tone = "error";
@@ -129,7 +81,7 @@ export function mountVault(root: HTMLElement): () => void {
       }
       void run(payload);
     };
-    const valid = (): boolean => typeof control.build(amount.value, price.value) !== "string";
+    const valid = (): boolean => typeof control.build(amount.value) !== "string";
     if (control.confirm) arm(button, act, control.confirm, valid);
     else button.addEventListener("click", act);
     rows[control.group].append(button);
@@ -177,10 +129,10 @@ export function mountVault(root: HTMLElement): () => void {
   root.append(
     screenHead(
       "Stable",
-      "Borrow the stable unit",
+      "The stability pool",
       glossaryNote(
-        "DRIP is a dollar-pegged unit you borrow against collateral: a loan against a deposit. Keep it healthy: below 120% it can be liquidated, and you can always repay it to get your collateral back.",
-        ["stable unit", "vault"],
+        "The unit aims to hold its peg; the pool is what absorbs a position that falls under. Deposit the unit to earn the collateral seized at liquidation, pro rata, then claim or withdraw whenever you like.",
+        ["stable unit", "stability pool"],
       ),
       "sandbox",
     ),
@@ -192,14 +144,9 @@ export function mountVault(root: HTMLElement): () => void {
       el(
         "p",
         { class: "card-note" },
-        "A live sandbox: every button runs the real stable-unit engine on your node. No real money moves.",
+        "A live sandbox: every button runs the real stability pool on your node. No real money moves.",
       ),
-      el(
-        "div",
-        { class: "form-row" },
-        el("label", { class: "field" }, el("span", {}, "Amount"), amount),
-        el("label", { class: "field" }, el("span", {}, "DRIP price (USD)"), price),
-      ),
+      el("div", { class: "form-row" }, el("label", { class: "field" }, el("span", {}, "Amount"), amount)),
       actions,
       feedback,
     ),
@@ -209,44 +156,42 @@ export function mountVault(root: HTMLElement): () => void {
   return () => undefined;
 }
 
+/** The pool share as a WAD fraction of the pool, or null without a deposit. */
+function shareWad(state: VaultState): string | null {
+  if (!state.pool_share) return null;
+  const pool = BigInt(state.pool.stable);
+  if (pool === 0n) return null;
+  return ((BigInt(state.pool_share.stable) * 10n ** 18n) / pool).toString();
+}
+
 function stateView(state: VaultState): HTMLElement {
-  // WAD ratio -> percentage number: 1.5e18 is 150.
-  const ratio = state.ratio === null ? null : Number(BigInt(state.ratio) / 10n ** 16n);
-  const tone = ratio === null ? "idle" : ratio < LIQUIDATION_RATIO ? "danger" : ratio < MIN_RATIO ? "warn" : "ok";
-  const label =
-    ratio === null
-      ? state.vault
-        ? "no debt"
-        : "no vault"
-      : ratio < LIQUIDATION_RATIO
-        ? "liquidatable"
-        : ratio < MIN_RATIO
-          ? "below minimum"
-          : "healthy";
-  const fill = Math.min(ratio ?? 0, GAUGE_MAX) / GAUGE_MAX * 100;
+  const share = shareWad(state);
+  const fill = share === null ? 0 : Math.min((Number(BigInt(share)) / 1e18) * 100, 100);
+  const tone = share === null ? "idle" : "ok";
+  const label = share === null ? "no deposit" : `your share ${formatPercent(share)}`;
 
   const gauge = el(
     "div",
     { class: "gauge", "aria-hidden": "true" },
     el("div", { class: `gauge-fill ${tone}`, style: `width:${fill}%` }),
-    el("span", { class: "gauge-tick", style: `left:${(LIQUIDATION_RATIO / GAUGE_MAX) * 100}%` }),
-    el("span", { class: "gauge-tick", style: `left:${(MIN_RATIO / GAUGE_MAX) * 100}%` }),
   );
 
   const stats = el("dl", { class: "stats" });
   const pairs: Array<[string, string]> = [
-    ["your collateral", state.vault ? formatWad(state.vault.collateral) : "0"],
-    ["you owe", state.vault ? formatWad(state.vault.debt) : "0"],
-    ["pool DRIP", formatWad(state.pool.stable)],
     ["pool collateral", formatWad(state.pool.collateral)],
-    ["your pool DRIP", state.pool_share ? formatWad(state.pool_share.stable) : "0"],
-    ["your pool collateral", state.pool_share ? formatWad(state.pool_share.collateral) : "0"],
-    ["total DRIP owed", formatWad(state.total_debt)],
-    ["DRIP price", `$${formatWad(state.price)}`],
+    ["your unit", state.pool_share ? formatWad(state.pool_share.stable) : "0"],
+    ["your collateral", state.pool_share ? formatWad(state.pool_share.collateral) : "0"],
+    ["unit outstanding", formatWad(state.total_debt)],
+    ["unit price", `$${formatWad(state.price)}`],
   ];
   for (const [name, value] of pairs) {
     stats.append(el("div", { class: "pair" }, el("dt", {}, name), el("dd", {}, value)));
   }
+
+  const stranded =
+    state.vault === null
+      ? ""
+      : "This sandbox still holds a collateral position opened earlier: reset it to clear the books.";
 
   return el(
     "article",
@@ -257,13 +202,18 @@ function stateView(state: VaultState): HTMLElement {
       el(
         "div",
         {},
-        el("p", { class: "eyebrow" }, "Vault 1 · collateral ratio"),
-        el("p", { class: "hero-number" }, formatPercent(state.ratio)),
+        el("p", { class: "eyebrow" }, "Stability pool · unit"),
+        el("p", { class: "hero-number" }, formatWad(state.pool.stable)),
       ),
       el("span", { class: `chip ${tone}` }, label),
     ),
     gauge,
-    el("p", { class: "gauge-legend" }, `liquidated below ${LIQUIDATION_RATIO}% · ${MIN_RATIO}% is the safe minimum`),
+    el(
+      "p",
+      { class: "gauge-legend" },
+      "a share is pro rata: seized collateral divides by deposit, not by identity.",
+    ),
     stats,
+    stranded ? el("p", { class: "card-note" }, stranded) : "",
   );
 }

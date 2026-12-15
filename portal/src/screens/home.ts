@@ -86,7 +86,7 @@ export function mountHome(root: HTMLElement): () => void {
     indexRow("01", "#/wallet", "Wallet", "Hold, send and receive: claim an @handle so people can find you."),
     indexRow("02", "#/create", "Create", "Name a coin, choose who can mint it, publish a scannable mark."),
     indexRow("03", "#/market", "Market", "Search every minted coin and trade on the node's devnet pools.", "sandbox"),
-    indexRow("04", "#/stable", "Stable", "Borrow the dollar unit against collateral on the devnet sandbox.", "sandbox"),
+    indexRow("04", "#/stable", "Stable", "The stability pool: deposit the dollar unit, earn the seized collateral.", "sandbox"),
   );
 
   const seal = el(

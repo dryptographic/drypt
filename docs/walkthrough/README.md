@@ -59,8 +59,12 @@ observatory below, and an ownerless AMM behind it.
 
 ![Stable](06-stable.png)
 
-A live CDP position against the real `drypt-stable` engine: 200% collateral
-ratio, 100 DRIP owed, liquidatable below 120%.
+_This capture shows the earlier CDP position (200% collateral ratio, 100 DRIP
+owed). The screen is now the stability pool: deposit, claim and withdraw,
+with no borrowing surface._
+
+The pool against the real `drypt-stable` engine: a deposit earns the
+collateral seized at liquidation, pro rata, and withdraws at any time.
 
 ### 07 · Network
 

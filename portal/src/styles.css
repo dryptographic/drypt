@@ -1183,21 +1183,218 @@ summary:focus-visible {
   animation: pulse 1.6s ease-out infinite;
 }
 
-/* Header profile chip: which identity is live, one click from swapping. */
-.profile-host {
+/* Header account switcher: which account is live, one click from swapping.
+   The pill is glass over the header's dark water: a caustic monogram, the
+   account's name, its handle, and a caret that turns when the panel opens. */
+.account-host {
   position: relative;
 }
 
-.profile-chip {
+.account-status summary {
+  align-items: center;
+}
+
+.account-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 10px 5px 5px;
+  border: 1px solid var(--hairline);
+  background: linear-gradient(180deg, rgba(169, 186, 225, 0.07), rgba(169, 186, 225, 0.015));
+  box-shadow: var(--engrave);
+  transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+
+.account-pill:hover,
+.account-status[open] .account-pill {
+  border-color: var(--hairline-strong);
+  background: linear-gradient(180deg, rgba(169, 186, 225, 0.11), rgba(169, 186, 225, 0.03));
+}
+
+.account-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.account-avatar-slot {
+  display: inline-flex;
+}
+
+/* The avatar is a monogram under a caustic: light from the top left, the
+   letter lit, no image request. */
+.account-avatar {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--hairline-strong);
+  background:
+    radial-gradient(circle at 32% 22%, rgba(169, 186, 225, 0.34), rgba(107, 132, 189, 0.1) 58%, transparent 78%),
+    rgba(8, 7, 18, 0.8);
+  color: var(--accent-bright);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  line-height: 1;
+  text-transform: uppercase;
+  text-shadow: 0 0 12px rgba(169, 186, 225, 0.45);
+}
+
+.account-meta {
+  display: grid;
+  gap: 1px;
+  line-height: 1.1;
+  text-align: left;
+}
+
+.acct-name {
   max-width: 14ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 0.76rem;
+  color: var(--text);
 }
 
-.profile-panel .profile-list {
+.account-handle {
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+/* A drawn caret, not a glyph: the font has no triangle, and one CSS shape
+   renders the same on every platform. */
+.account-caret {
+  width: 0;
+  height: 0;
+  border-left: 3px solid transparent;
+  border-right: 3px solid transparent;
+  border-top: 4px solid var(--faint);
+  transition: transform var(--base) var(--ease), border-color var(--fast) var(--ease);
+}
+
+.account-pill:hover .account-caret {
+  border-top-color: var(--muted);
+}
+
+.account-status[open] .account-caret {
+  transform: rotate(180deg);
+}
+
+.account-panel {
+  width: min(400px, 88vw);
+}
+
+.account-panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.account-count {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  color: var(--faint);
+}
+
+.account-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 1px;
   max-height: 40vh;
   overflow: auto;
+  border: 1px solid var(--hairline);
+  background: var(--hairline);
+}
+
+.account-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 9px 10px;
+  background: rgba(8, 7, 18, 0.72);
+}
+
+.account-row.is-active {
+  background: linear-gradient(90deg, rgba(169, 186, 225, 0.1), rgba(8, 7, 18, 0.72) 70%);
+}
+
+.account-row-copy {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.account-row-name {
+  font-size: 0.82rem;
+  color: var(--text);
+}
+
+.account-row-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.account-switch {
+  appearance: none;
+  padding: 3px 8px;
+  border: 1px solid var(--hairline);
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color var(--fast) var(--ease), border-color var(--fast) var(--ease);
+}
+
+.account-switch:hover:not(:disabled) {
+  color: var(--accent-bright);
+  border-color: var(--hairline-strong);
+}
+
+.account-switch:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+
+.account-switch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.account-create {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+
+.account-create .field {
+  flex: 1 1 160px;
+}
+
+@media (max-width: 760px) {
+  .account-handle {
+    display: none;
+  }
 }
 
 .node-panel {
@@ -1213,6 +1410,24 @@ summary:focus-visible {
   background: linear-gradient(180deg, rgba(16, 15, 31, 0.98), rgba(8, 7, 18, 0.99));
   backdrop-filter: blur(14px);
   box-shadow: var(--shadow-panel), var(--engrave);
+}
+
+/* A popover enters like water finding a level: a short drop, no bounce. */
+@media (prefers-reduced-motion: no-preference) {
+  .node-status[open] .node-panel {
+    animation: panel-in 180ms var(--ease);
+  }
+
+  @keyframes panel-in {
+    from {
+      opacity: 0;
+      transform: translateY(-5px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
 }
 
 .node-row {
@@ -1696,6 +1911,47 @@ summary:focus-visible {
 .gate-choice .tab:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+}
+
+/* The way back from an empty account: the vault's other accounts, named. */
+.gate-accounts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.gate-accounts-label {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.gate-account {
+  appearance: none;
+  padding: 3px 9px;
+  border: 1px solid var(--hairline);
+  background: rgba(169, 186, 225, 0.04);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+
+.gate-account:hover {
+  border-color: var(--hairline-strong);
+  background: rgba(169, 186, 225, 0.09);
+}
+
+.gate-account:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .phrase-words {

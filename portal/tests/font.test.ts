@@ -21,7 +21,7 @@ const SOURCE = new URL("../src/", import.meta.url);
 /** Code points the font does not draw; the sans fallback renders them. */
 const FALLBACK = new Set([
   "<", ">", "[", "\\", "]", "^", "_", "`", "{", "|", "}",
-  "·", "…", "→", "↑", "↓", "–", "−", "•", "×", "□", "⌘", "⌥",
+  "·", "…", "→", "↑", "↓", "–", "−", "•", "×", "□", "⌘", "⌥", "Σ",
 ]);
 
 /** The code points a TrueType `cmap` maps, from its format 4 and 12 subtables. */

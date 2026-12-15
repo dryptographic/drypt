@@ -8,6 +8,7 @@
  * Tab is trapped inside the panel.
  */
 
+import { activeProfile, profileNames, switchProfile } from "./custody.ts";
 import { shortHex } from "./format.ts";
 import {
   loadIdentity,
@@ -299,7 +300,11 @@ export function mountIdentityGate(): Promise<void> {
       choice.append(createTab, restoreTab);
 
       const slot = el("div", { class: "identity-slot" });
-      body.replaceChildren(choice, slot);
+      // A fresh account is empty, and this gate covers the shell that holds
+      // the switcher: without this row, opening an account by mistake would
+      // strand the vault's other accounts behind it.
+      const back = accountRow();
+      body.replaceChildren(...(back ? [back] : []), choice, slot);
 
       function select(mode: "create" | "restore"): void {
         createTab.setAttribute("aria-selected", String(mode === "create"));
@@ -310,6 +315,25 @@ export function mountIdentityGate(): Promise<void> {
       createTab.addEventListener("click", () => select("create"));
       restoreTab.addEventListener("click", () => select("restore"));
       select("create");
+    }
+
+    /** The other accounts in this vault, so an empty one is never a dead end. */
+    function accountRow(): HTMLElement | null {
+      const others = profileNames().filter((name) => name !== activeProfile());
+      if (others.length === 0) return null;
+      const row = el(
+        "div",
+        { class: "gate-accounts" },
+        el("span", { class: "gate-accounts-label" }, others.length === 1 ? "Another account:" : "Other accounts:"),
+      );
+      for (const name of others) {
+        const button = el("button", { class: "gate-account", type: "button" }, name);
+        button.addEventListener("click", () => {
+          if (switchProfile(name)) location.reload();
+        });
+        row.append(button);
+      }
+      return row;
     }
 
     function handleField(): HTMLInputElement {

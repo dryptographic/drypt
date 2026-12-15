@@ -59,12 +59,17 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: "vault",
     definition:
-      "A loan position: collateral is deposited, DRIP is borrowed against it, and the position is liquidatable below 120% and repayable at any time.",
+      "Your encrypted custody document: sealed notes, issuer seeds, handles and contacts, sealed with a key the node never sees. The header's lock drops the key; the unlock gate asks for it again.",
   },
   {
     term: "stable unit",
     definition:
-      "DRIP, minted against collateral rather than issued. It targets a peg, is backed by the stability pool, and is the unit the vault screen exercises.",
+      "The unit that aims to hold a dollar peg. It is backed by the stability pool, and the Stable screen exposes only the pool: deposit, claim and withdraw. No borrowing is offered.",
+  },
+  {
+    term: "stability pool",
+    definition:
+      "Deposits of the stable unit that absorb a position falling under its minimum: the seized collateral divides pro rata among depositors, who can claim or withdraw at any time.",
   },
   {
     term: "ML-KEM",

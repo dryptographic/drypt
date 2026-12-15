@@ -50,8 +50,9 @@ the device, and a node small enough to run on a laptop.
 | Shielded notes: ML-KEM-768 sealing, view/spend split | working |
 | Wallet: phrase-derived keys, scan, seal, spend, watch-only | working |
 | Asset registry: issuer-gated mints, marks, renunciation | working |
-| Stable unit: CDP engine with exact WAD math | working |
+| Stable unit: CDP engine with exact WAD math | working (portal: stability pool only) |
 | AMM: pair-addressed constant-product pools | working |
+| Staking: fee split, pro-rata reward account | working |
 | Node: JSON contract, durable block log, peer sync, producer seals | working |
 | Portal (8 screens) and Tauri 2 desktop shell | working |
 | Spend authorisation, range/conservation proofs (I1, I2) | **not implemented** |
@@ -147,7 +148,8 @@ The Wallet unlocks from a recovery phrase, keeps sealed notes in custody and
 spends them; Create mints a coin, publishes its mark and renounces the mint;
 Market trades over real AMM pools and draws the dryp waves (droplets on a
 waterline, one mark per observation; never a candle); Network is a chain
-browser; Stable drives the CDP engine.
+browser; Stable is the stability pool: deposit the unit, claim the collateral
+seized at liquidation, withdraw. No borrowing surface is offered.
 
 Screen-by-screen previews, captured from the real app: [`docs/walkthrough/`](docs/walkthrough/README.md).
 
@@ -171,6 +173,82 @@ pnpm dist    # builds both binaries and packages dist/Drypt.dmg
 The shell embeds the portal, launches the node as a sidecar with a per-launch
 bearer token, keeps secrets in the OS keychain and auto-locks after five idle
 minutes.
+
+## Staking and the payout pool
+
+Staking is how a coin's holders share the fee its market pays. Notes are
+shielded, so holders cannot be enumerated and a per-wallet dividend would be
+Sybil-trivial: a holder opts in by freezing a note, and the reward account
+divides by stake, never by identity. The design is
+[`docs/holder-rewards.md`](docs/holder-rewards.md); the decision record is
+[`docs/adr/0008-stake-fee-split.md`](docs/adr/0008-stake-fee-split.md).
+
+### Where the fee goes
+
+A swap pays 0.3% (`FEE_BPS = LP_FEE_BPS + REWARD_BPS`, 25 + 5 in
+`crates/drypt-amm/src/lib.rs`), charged in the input asset. It splits by pool
+kind:
+
+| Pool | Liquidity providers | Stakers of the input asset |
+| --- | --- | --- |
+| LP pool (shares exist) | 25 bps stays in the reserve | 5 bps leaves it as `SwapNotes.reward` |
+| Minted pool (no LP shares) | none to pay | all 30 bps |
+
+The reward part leaves the reserve and is credited to that asset's reward
+account. A mint pays no fee: issuance is not a trade, so the pool earns only
+from swaps. Slippage is not revenue either: it is the trader's own bound.
+
+### The reward account
+
+One per asset (`RewardPool` in `crates/drypt-staking/src/lib.rs`):
+
+```text
+RewardPool {
+    total_staked: u128,
+    reward_per_share: u128,   // WAD, monotone
+    remainder: u128,          // rounding the pool keeps
+}
+```
+
+A fee deposit is `reward_per_share += floor(fee * WAD / total_staked)`, and
+the index can only rise. A stake settles against the index and keeps its exact
+baseline, `debt + debt_frac / WAD`, so a later claim cannot round up:
+
+```text
+claim = floor(amount * index / WAD) - debt      // the fraction goes to the pool
+```
+
+Rounding always favors the pool, so the sum of claims can never exceed the
+deposits. With nothing staked, a fee is parked and the first staker takes it.
+
+### Freezing and thawing
+
+A stake is a note locked to the staking program with a public stake id, a
+commitment over the note and the height: the amount is public, the owner is
+not, and the note's nullifier is recorded for good, so one note freezes once
+(`crates/drypt-staking/src/custody.rs`). Two heights bound it:
+
+- it earns from 32 blocks after it was frozen (`MIN_STAKE_AGE_BLOCKS`), so a
+  stake cannot be created just before a fee and dilute the stakers who earned
+  it;
+- its principal thaws at 720 blocks (`UNBOND_BLOCKS`), and it keeps earning
+  while it waits.
+
+Unbonding is measured in blocks, never seconds: a block header has no
+timestamp. Staking is a privacy-reducing opt-in: the amount and the index are
+public, so anyone can compute the accrued reward, while the owner stays hidden.
+The portal's Market screen carries the stake card, backed by the `/staking`
+sandbox `drypt serve` exposes; a node follows the chain instead.
+
+### The books
+
+Every reward unit is in exactly one place, and the reward ledger's tests audit
+this identity after every step:
+
+```text
+deposited = claimed + parked + remainder + dust / WAD
+          + Σ (pending + exact entitlement)
+```
 
 ## Layout
 
