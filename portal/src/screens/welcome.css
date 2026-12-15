@@ -431,6 +431,7 @@
 
 .wl-card {
   display: grid;
+  min-width: 0;
   gap: 12px;
   padding: clamp(18px, 3vw, 26px);
   border: 1px solid var(--hairline);
@@ -458,10 +459,15 @@
   margin: 0;
   padding-left: 1.15rem;
   display: grid;
+  min-width: 0;
   gap: 10px;
   color: var(--muted);
   font-size: 0.88rem;
   line-height: 1.55;
+}
+
+.wl-list li {
+  min-width: 0;
 }
 
 .wl-list strong {
@@ -474,6 +480,7 @@
   padding: 10px 12px;
   border: 1px solid var(--hairline);
   background: rgba(7, 6, 16, 0.7);
+  max-width: 100%;
   overflow-x: auto;
   font-family: var(--font-mono);
   font-size: 0.74rem;
@@ -603,6 +610,13 @@
   .wl-hero {
     grid-template-columns: 1fr;
     gap: 10px;
+  }
+
+  /* A runbook line is read, not scrolled: wrap at spaces, keep every token
+     intact, and never hide the tail of a command off the box. */
+  .wl-code code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   .wl-scene {

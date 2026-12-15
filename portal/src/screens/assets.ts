@@ -151,13 +151,23 @@ function newSeed(): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/** 1000000 -> "1,000,000". Prose only: the ledger never sees a comma. */
+function group(value: bigint): string {
+  return value.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
 /**
  * What a decimal count means, in terms a person can check: the base units in
- * one whole coin. Decimals are display metadata; the ledger stores integers.
+ * one whole coin, and what that does to the holding they type. Decimals are
+ * display metadata; the ledger stores integers.
  */
-function decimalsHelp(decimals: number): string {
-  if (decimals === 0) return "0 keeps whole units: one coin is one base unit.";
-  return `${(10n ** BigInt(decimals)).toString()} base units make one coin. Decimals only change how amounts are displayed.`;
+function decimalsHelp(decimals: number, supply?: string): string {
+  const perCoin = 10n ** BigInt(decimals);
+  const coin = decimals === 0 ? "one base unit" : `${group(perCoin)} base units`;
+  const whole = supply && /^[0-9]+$/.test(supply) ? BigInt(supply) : null;
+  const example =
+    whole && whole > 0n ? ` An opening holding of ${group(whole)} is ${group(whole * perCoin)} base units.` : "";
+  return `One coin is ${coin}.${example} The ledger stores only integers, and decimals are fixed at mint: they are part of the asset id.`;
 }
 
 type Draft = {
@@ -373,6 +383,10 @@ export function mountAssets(root: HTMLElement): () => void {
       inputmode: "numeric",
       "aria-label": "Initial supply",
     });
+    const supplyNote = el("p", { class: "card-note" }, decimalsHelp(draft.decimals, supply.value));
+    supply.addEventListener("input", () => {
+      supplyNote.textContent = decimalsHelp(draft.decimals, supply.value);
+    });
 
     const sessionRow = el("div", { class: "slot" });
     const paintSession = (): void => {
@@ -516,6 +530,7 @@ export function mountAssets(root: HTMLElement): () => void {
         { class: "form-row" },
         el("label", { class: "field" }, el("span", {}, "Your opening holding"), supply),
       ),
+      supplyNote,
       sessionRow,
       el("div", { class: "actions" }, back, next),
     );
@@ -526,7 +541,12 @@ export function mountAssets(root: HTMLElement): () => void {
     for (const [label, value] of [
       ["name", draft.name],
       ["ticker", draft.symbol],
-      ["decimals", String(draft.decimals)],
+      [
+        "decimals",
+        draft.decimals === 0
+          ? "0 · whole units"
+          : `${draft.decimals} · ${group(10n ** BigInt(draft.decimals))} base units per coin`,
+      ],
       ["your opening holding", draft.supply],
       ["mint authority", draft.gated ? "burned at genesis" : "none (display only)"],
       [

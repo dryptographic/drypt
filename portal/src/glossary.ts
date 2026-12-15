@@ -37,6 +37,11 @@ export const GLOSSARY: GlossaryEntry[] = [
       "An @name for a receiving address, claimed with a signature from your wallet and unique on this node. Search it on the Market page to find someone.",
   },
   {
+    term: "decimals",
+    definition:
+      "How many base units make one whole coin: at 6 decimals, one coin is 1,000,000 units. The ledger stores integers only, and the count is fixed when the coin is minted, so it is part of the asset id.",
+  },
+  {
     term: "mint mark",
     definition:
       "A coin's official logo, sealed to its asset id and signed by its issuer, shown inside a scannable QR that opens the coin's link.",
