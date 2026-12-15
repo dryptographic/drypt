@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 1/168 tasks open · updated 2026-12-15T00:20:21Z
+> dabba perpetual ledger — 7/174 tasks open · updated 2026-12-15T01:36:43.880Z
 
 ## Goal
 
@@ -180,6 +180,12 @@ the protocol underneath it.
 - [x] Public README + metadata + doc hygiene: README walkthroughs and package metadata; no personal paths in the tracked docs; the audit pin verifies 11/11 (`shasum -a 256 -c docs/audit-snapshot.sha256`)
 - [x] Verify: portal typecheck exit 0, 120 tests, production build; `drypt-wasm` 17 tests; icon render pixel-identical (AE 0, RMSE 0 - the byte diff is encoder metadata, so the committed binaries were kept)
 - [x] Commit locally; the remote items are decided (no remote), the external audit stays blocked
+- [~] Survey workspace: brand assets (drip.svg, stalph.ttf), portal architecture, node docs
+- [ ] Read portal onboarding/identity/custody code to ground the wallet-migration answer
+- [ ] Read node/README docs to ground the always-on laptop node steps
+- [ ] Design the water-lifecycle narrative + motion spec for the landing
+- [ ] Build the premium animated infographic landing in the portal
+- [ ] Verify: typecheck, tests, build; fix failures
 
 ## State
 
@@ -543,9 +549,21 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 11/168 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
+/daloop continue the HANDOFF.md ledger in this repo — 7/174 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-work…
 
 ## Log
+
+### 2026-12-15T01:36:43.880Z — session close (write)
+- closed by: done · tasks 167/174 done
+- The drypt launch landing is shipped as the portal's front screen and fully verified. - **Landing** — `portal/src/screens/welcome.ts`: a six-stop water cycle (spring → stream → basin → rain → estuary →
+
+### 2026-12-15T00:51:01.871Z — session close (write)
+- closed by: pause · tasks 167/174 done
+- paused after 4 iterations
+
+### 2026-12-15T00:21:25.214Z — session close (think)
+- closed by: done · tasks 167/168 done
+- The remaining HANDOFF work was a stale checklist: every open item had already shipped in `a3a6ea1`, so I re-verified each one at HEAD and reconciled the ledger. - **Verified, then checked off** — offi
 
 ### 2026-12-15T00:20:21Z — loop session 28 (write)
 - Reconciled the last public-readiness checklist against HEAD: every open item (mark, create flow, QR payloads, README/doc hygiene, verify) was already shipped in a3a6ea1 but still sat open; each was re-verified before checking it off.
@@ -711,13 +729,3 @@ audit and a push (no remote in this sandbox).
 ### 2026-12-11T22:34:13.081Z — loop session 25 (write)
 - closed by: done · tasks 72/74 done
 - Final loop iteration (25/25) closed: the launch gate is green at HEAD and the ledger's last two tasks are re-verified externally blocked, so 68/70 stand done with nothing in-workspace left. - Verified
-
-### 2026-12-11T22:33:40Z — loop session 25 (write)
-- closed by: done · tasks 68/70 done (2 externally blocked)
-- final loop iteration (25/25): the two `[~]` tasks were re-verified as still externally blocked - no git remote, no token in the environment, `~/.ssh` and gh config unreadable, no twigpine remote, and the audit needs a human auditor
-- launch gate re-run at HEAD c1b08f6: `cargo test --workspace` exit 0, workspace clippy `-D warnings` exit 0, audit snapshot 11/11 OK, portal 37 tests + typecheck + production build green
-- no code changed; the ledger is closed as far as this environment allows
-
-### 2026-12-11T22:24:20.987Z — loop session 24 (write)
-- closed by: done · tasks 68/70 done
-- Loop session 24 (iteration 24/25): the HANDOFF.md ledger is fully reconciled and green at HEAD, with no in-workspace task left. - **Ledger** — the last 5 open checklist items were stale duplicates of

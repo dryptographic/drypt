@@ -1,0 +1,648 @@
+/* The launch landing.
+   Water is the system: a spring (keys), a stream (notes), a well (the node),
+   rain (minting), an estuary (the market), the tide (the stable unit).
+   Motion is slow and caustic - long ease-in-out drifts, rising beads, no
+   bounce - and every animation is decorative, so reduced motion keeps the
+   page whole. */
+
+.wl {
+  display: grid;
+  gap: clamp(30px, 5vw, 58px);
+  text-transform: lowercase;
+}
+
+/* Commands and flags are exact strings: never restyle their case. */
+.wl code,
+.wl pre,
+.wl kbd {
+  text-transform: none;
+}
+
+/* ---- hero ---- */
+
+.wl-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(220px, 0.85fr);
+  gap: clamp(18px, 4vw, 42px);
+  align-items: center;
+  padding: clamp(10px, 2vw, 24px) 0 clamp(4px, 1.5vw, 12px);
+}
+
+.wl-hero-copy {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+
+.wl-title {
+  margin: 0;
+  max-width: 16ch;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: clamp(2rem, 3.6vw + 0.9rem, 3.7rem);
+  line-height: 0.98;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  text-wrap: balance;
+}
+
+.wl-bright {
+  color: var(--accent-bright);
+}
+
+.wl-hero .lede {
+  max-width: 54ch;
+}
+
+.wl-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-top: 8px;
+}
+
+.wl-link {
+  appearance: none;
+  padding: 0 0 2px;
+  border: 0;
+  border-bottom: 1px solid var(--hairline-strong);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.82rem;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: color var(--fast) var(--ease), border-color var(--fast) var(--ease);
+}
+
+.wl-link:hover {
+  color: var(--text);
+  border-color: var(--accent-bright);
+}
+
+.wl-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* The caustic mark: three rings, the droplet, water rising through it. */
+
+.wl-scene {
+  position: relative;
+  width: min(100%, 330px);
+  aspect-ratio: 1;
+  margin-inline: auto;
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+}
+
+.wl-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  aspect-ratio: 1;
+  border: 1px solid var(--hairline);
+  border-radius: 50%;
+  translate: -50% -50%;
+  animation: wl-breathe 11s var(--ease) infinite;
+}
+
+.wl-ring::after {
+  content: "";
+  position: absolute;
+  top: -2px;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: var(--accent-bright);
+  opacity: 0.55;
+}
+
+.wl-ring-1 {
+  width: 46%;
+  animation-delay: -2s;
+}
+
+.wl-ring-2 {
+  width: 70%;
+  animation-delay: -5s;
+}
+
+.wl-ring-3 {
+  width: 94%;
+  animation-delay: -8s;
+}
+
+.wl-core {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 30%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(107, 132, 189, 0.28),
+    rgba(107, 132, 189, 0.04) 55%,
+    transparent 72%
+  );
+  animation: wl-float 9s var(--ease) infinite;
+}
+
+.wl-core svg {
+  width: 62%;
+  height: auto;
+  filter: drop-shadow(0 0 18px rgba(169, 186, 225, 0.35));
+}
+
+.wl-drop {
+  position: absolute;
+  left: var(--x, 50%);
+  bottom: 22%;
+  width: 5px;
+  height: 5px;
+  background: var(--accent-bright);
+  border-radius: 0 50% 50% 50%;
+  rotate: 45deg;
+  opacity: 0;
+  animation: wl-rise var(--dur, 8s) linear infinite;
+  animation-delay: var(--delay, 0s);
+}
+
+@keyframes wl-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(0) scale(0.7);
+  }
+  10% {
+    opacity: 0.85;
+  }
+  65% {
+    opacity: 0.4;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-150px) scale(1.1);
+  }
+}
+
+@keyframes wl-breathe {
+  0%,
+  100% {
+    scale: 1;
+    opacity: 0.5;
+  }
+  50% {
+    scale: 1.04;
+    opacity: 0.95;
+  }
+}
+
+@keyframes wl-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+/* ---- shared section chrome ---- */
+
+.wl-section {
+  display: grid;
+  gap: clamp(14px, 2.4vw, 22px);
+}
+
+.wl-section-head {
+  display: grid;
+  gap: 8px;
+  max-width: 74ch;
+}
+
+.wl-section-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: clamp(1.3rem, 2.4vw, 1.8rem);
+  line-height: 1.15;
+  color: var(--text);
+}
+
+.wl-lede {
+  margin: 0;
+  max-width: 62ch;
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.6;
+}
+
+/* ---- the cycle ---- */
+
+.wl-cycle {
+  position: relative;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  border-top: 1px solid var(--hairline);
+  border-left: 1px solid var(--hairline);
+}
+
+/* A highlight travelling the waterline. */
+.wl-cycle::before {
+  content: "";
+  position: absolute;
+  inset: -1px 0 auto 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent-bright), transparent);
+  background-size: 40% 100%;
+  background-repeat: no-repeat;
+  opacity: 0.5;
+  pointer-events: none;
+  animation: wl-flow 9s linear infinite;
+}
+
+@keyframes wl-flow {
+  from {
+    background-position: -40% 0;
+  }
+  to {
+    background-position: 140% 0;
+  }
+}
+
+.wl-stop {
+  min-width: 0;
+  border-right: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.wl-stop-link {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-height: 200px;
+  padding: 26px 16px 16px;
+  color: inherit;
+  text-decoration: none;
+  transition: background var(--base) var(--ease);
+}
+
+.wl-stop-link:hover {
+  background: rgba(169, 186, 225, 0.045);
+}
+
+.wl-stop-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.wl-stop-mark {
+  position: absolute;
+  top: -13px;
+  left: 14px;
+  display: inline-flex;
+  padding: 5px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.wl-stop-index {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.wl-stop-title {
+  font-weight: 400;
+  font-size: 1rem;
+  color: var(--text);
+}
+
+.wl-stop-phase {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.1em;
+  color: var(--accent-bright);
+  opacity: 0.8;
+}
+
+.wl-stop-body {
+  font-size: 0.82rem;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.wl-stop-go {
+  margin-top: auto;
+  padding-top: 12px;
+  font-size: 0.74rem;
+  color: var(--accent);
+  transition: color var(--fast) var(--ease);
+}
+
+.wl-stop-link:hover .wl-stop-go {
+  color: var(--accent-bright);
+}
+
+/* ---- the mint walk ---- */
+
+.wl-mint {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.wl-sip {
+  display: grid;
+  grid-template-columns: 3.2rem minmax(0, 1fr) auto;
+  gap: clamp(10px, 2vw, 20px);
+  align-items: start;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.wl-sip-index {
+  padding-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--accent-bright);
+}
+
+.wl-sip-body {
+  display: grid;
+  gap: 5px;
+}
+
+.wl-sip-title {
+  font-weight: 400;
+  font-size: 0.98rem;
+  color: var(--text);
+}
+
+.wl-sip p {
+  margin: 0;
+  max-width: 64ch;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.58;
+}
+
+.wl-sip-go {
+  padding-bottom: 2px;
+  border-bottom: 1px solid var(--hairline-strong);
+  color: var(--accent);
+  font-size: 0.76rem;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color var(--fast) var(--ease), border-color var(--fast) var(--ease);
+}
+
+.wl-sip-go:hover {
+  color: var(--accent-bright);
+  border-color: var(--accent-bright);
+}
+
+.wl-sip-go:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* ---- field notes: the node and the move ---- */
+
+.wl-notes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.wl-card {
+  display: grid;
+  gap: 12px;
+  padding: clamp(18px, 3vw, 26px);
+  border: 1px solid var(--hairline);
+  background: linear-gradient(180deg, rgba(16, 15, 31, 0.9), rgba(12, 11, 24, 0.72));
+  box-shadow: var(--engrave);
+}
+
+.wl-card h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: clamp(1.1rem, 1.6vw, 1.35rem);
+  line-height: 1.15;
+  color: var(--text);
+}
+
+.wl-card-lede {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+
+.wl-list {
+  margin: 0;
+  padding-left: 1.15rem;
+  display: grid;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.55;
+}
+
+.wl-list strong {
+  color: var(--text);
+  font-weight: 400;
+}
+
+.wl-code {
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  background: rgba(7, 6, 16, 0.7);
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  line-height: 1.6;
+  color: var(--accent-bright);
+}
+
+.wl-code code {
+  white-space: pre;
+}
+
+.wl-note {
+  margin: 0;
+  padding-left: 12px;
+  border-left: 1px solid var(--accent);
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.6;
+}
+
+.wl-fold {
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+}
+
+.wl-fold summary {
+  color: var(--accent-bright);
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.wl-fold summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.wl-fold[open] summary {
+  margin-bottom: 10px;
+}
+
+.wl-fold p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.6;
+}
+
+/* ---- close ---- */
+
+.wl-close {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: clamp(26px, 5vw, 48px) 18px;
+  border: 1px solid var(--hairline);
+  background:
+    radial-gradient(600px 240px at 50% 0%, rgba(107, 132, 189, 0.16), transparent 70%),
+    rgba(12, 11, 24, 0.6);
+  text-align: center;
+}
+
+.wl-close h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: clamp(1.4rem, 2.6vw, 2rem);
+  color: var(--text);
+}
+
+.wl-close p {
+  margin: 0;
+  max-width: 52ch;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.wl-close .wl-actions {
+  justify-content: center;
+}
+
+.wl-close-mark {
+  animation: wl-float 9s var(--ease) infinite;
+}
+
+/* ---- reveal ---- */
+
+@media (prefers-reduced-motion: no-preference) {
+  .wl-reveal {
+    opacity: 0;
+    transform: translateY(12px);
+    transition: opacity 700ms var(--ease), transform 700ms var(--ease);
+  }
+
+  .wl-reveal[data-seen="true"] {
+    opacity: 1;
+    transform: none;
+  }
+
+  .wl-stop:nth-child(2),
+  .wl-sip:nth-child(2) {
+    transition-delay: 50ms;
+  }
+
+  .wl-stop:nth-child(3),
+  .wl-sip:nth-child(3) {
+    transition-delay: 100ms;
+  }
+
+  .wl-stop:nth-child(4),
+  .wl-sip:nth-child(4) {
+    transition-delay: 150ms;
+  }
+
+  .wl-stop:nth-child(5),
+  .wl-sip:nth-child(5) {
+    transition-delay: 200ms;
+  }
+
+  .wl-stop:nth-child(6) {
+    transition-delay: 250ms;
+  }
+}
+
+/* ---- responsive ---- */
+
+@media (max-width: 760px) {
+  .wl-hero {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .wl-scene {
+    order: -1;
+    width: min(100%, 230px);
+  }
+
+  .wl-stop-link {
+    min-height: 0;
+  }
+
+  .wl-sip {
+    grid-template-columns: 2.2rem minmax(0, 1fr);
+  }
+
+  .wl-sip-go {
+    grid-column: 2;
+    justify-self: start;
+    margin-top: 2px;
+  }
+}
+
+/* ---- reduced motion: the static infographic is the whole page ---- */
+
+@media (prefers-reduced-motion: reduce) {
+  .wl-ring,
+  .wl-core,
+  .wl-drop,
+  .wl-close-mark,
+  .wl-cycle::before {
+    animation: none;
+  }
+
+  .wl-drop {
+    display: none;
+  }
+
+  .wl-reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}

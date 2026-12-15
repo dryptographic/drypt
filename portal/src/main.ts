@@ -1,10 +1,12 @@
 import "./styles.css";
+import "./screens/welcome.css";
 import { desktopSettings, nodeToken } from "./desktop";
 import { mountTitlebar } from "./titlebar";
 import { setAuthToken, setEndpoint, setTransport } from "./rpc";
 import { loadWasmNode } from "./wasm";
 import { mountAssets } from "./screens/assets";
 import { mountCloud } from "./screens/cloud";
+import { mountWelcome } from "./screens/welcome";
 import { mountHome } from "./screens/home";
 import { mountSettings } from "./screens/settings";
 import { mountTrade } from "./screens/trade";
@@ -29,6 +31,7 @@ type Screen = {
 };
 
 const screens: Screen[] = [
+  { id: "welcome", label: "Welcome", group: "Start", mount: mountWelcome },
   { id: "home", label: "Home", group: "Start", mount: mountHome },
   { id: "wallet", label: "Wallet", group: "Money", mount: mountWallet },
   { id: "create", label: "Create", group: "Money", mount: mountAssets },
@@ -217,6 +220,8 @@ let cleanup: (() => void) | null = null;
 function active(): string {
   // A hash may carry a query (`#/market?asset=<id>`), so route on its path.
   const id = location.hash.replace(/^#\/?/, "").split("?")[0];
+  // The empty hash is the launch landing; an unknown route still falls to Home.
+  if (!id) return "welcome";
   const canonical = ALIASES[id] ?? id;
   return screens.some((screen) => screen.id === canonical) ? canonical : "home";
 }
