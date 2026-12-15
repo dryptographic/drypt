@@ -245,6 +245,7 @@ dependencies = [
  "drypt-crypto",
  "drypt-note",
  "drypt-stable",
+ "drypt-staking",
  "thiserror",
 ]
 

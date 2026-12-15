@@ -842,6 +842,8 @@ export function mountTrade(root: HTMLElement): () => void {
       [`${symbolOf(input)} in`, formatWad(quote.amount_in)],
       [`${symbolOf(output)} out`, formatWad(quote.amount_out)],
       ["fee", formatWad(quote.fee)],
+      ["to the pool", formatWad(quote.lp_fee)],
+      [`to ${symbolOf(input)} stakers`, formatWad(quote.reward_fee)],
       ["price impact", percent(quote.price_impact)],
       ["min out", bps === null ? "–" : formatWad(minOutFor(quote.amount_out, bps))],
     ];

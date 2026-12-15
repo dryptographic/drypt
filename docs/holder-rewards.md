@@ -154,11 +154,21 @@ has no staking program to validate against yet.
 - Tests: value conservation across swap, deposit and claim; k is monotone; no
   path leaves the reward part in a reserve.
 
+Landed. The pool program rule is version 1: `SwapNotes.reward` carries the fee
+out of the reserve (`Amm::settle`), and a node replays it exactly. The whole fee
+is routed for a minted pool (there are no LPs), and the tests hold value
+conservation, monotone k and the deposit-to-claim path against a real
+`RewardPool`.
+
 ### Phase 4: the portal
 - A stake card on the asset surface: stake, unlock height, accrued, claim.
 - The swap quote shows the breakdown: "0.3% fee: 0.25 to the pool, 0.05 to
   stakers of A".
 - Tests: the strict decoders mirror the new receipt fields.
+
+The quote breakdown landed in `portal/src/screens/trade.ts`; the strict
+decoders mirror `lp_fee` and `reward_fee`. The stake card waits on a staking
+endpoint the portal does not have yet.
 
 ### Phase 5: the gate
 - ADR for the split and the unbonding constant.

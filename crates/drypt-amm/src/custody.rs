@@ -44,8 +44,13 @@ pub struct Program {
 }
 
 impl Program {
-    /// The rule this version implements: constant product with [`crate::SWAP_FEE`].
-    pub const RULE: u32 = 0;
+    /// The rule this version implements: constant product, with the whole
+    /// fee of a minted pool routed to the reward account.
+    ///
+    /// Version 0 kept the fee in the reserve. A minted pool has no LP who
+    /// could redeem it, so version 1 pays it to stakers instead, and the
+    /// reserve only holds what the notes back.
+    pub const RULE: u32 = 1;
 
     pub fn new(pair: Pair) -> Self {
         Self { pair }
@@ -286,6 +291,12 @@ pub struct SwapNotes {
     pub amount_in: u128,
     pub min_out: u128,
     pub swap: Swap,
+    /// The fee routed out of the reserve to the input asset's reward account.
+    ///
+    /// A minted pool has no LP shares, so the whole fee is routed. The node
+    /// credits it to the account stakers of that asset share, and
+    /// `amount_in == swap.amount_in - reward + reward` is value conservation.
+    pub reward: u128,
     pub spent: Vec<Spent>,
     pub created: Vec<PoolNote>,
     pub before: Pool,
@@ -434,6 +445,11 @@ fn advance(
     let mut next_amm = amm.clone();
     let swap = next_amm.swap(side, amount_in, min_out)?;
 
+    // A minted pool has no LP shares, so the whole fee is the reward part:
+    // it leaves the reserve and is credited to the input asset's account.
+    let reward = swap.fee;
+    next_amm.settle(input_side, reward)?;
+
     let mut next_a = a.clone();
     let mut next_b = b.clone();
     let (spent, created) = {
@@ -442,7 +458,7 @@ fn advance(
             Side::B => (&mut next_b, &mut next_a),
         };
         let (spent, mut created) = output.debit(program, output_side, output_asset, swap.amount_out)?;
-        created.extend(input.credit(input_side, input_asset, amount_in)?);
+        created.extend(input.credit(input_side, input_asset, amount_in - reward)?);
         (spent, created)
     };
 
@@ -457,6 +473,7 @@ fn advance(
         amount_in,
         min_out,
         swap,
+        reward,
         spent,
         created,
         before: amm.pool(),
@@ -641,7 +658,11 @@ mod tests {
             let snapshot = pool.clone();
             let transition = pool.swap(side, amount, 0).expect("swap");
             amm.swap(side, amount, 0).expect("amm swap");
+            // The reference routes the same fee out that the custody does.
+            amm.settle(side, transition.reward).expect("settle");
 
+            // A minted pool has no LP shares: the whole fee is the reward.
+            assert_eq!(transition.reward, transition.swap.fee);
             assert_eq!(pool.pool(), amm.pool());
             assert_eq!(pool.total(Side::A), amm.pool().reserve_a);
             assert_eq!(pool.total(Side::B), amm.pool().reserve_b);
@@ -669,6 +690,49 @@ mod tests {
     }
 
     #[test]
+    fn the_reward_leaves_the_reserve_and_funds_a_claim() {
+        use drypt_staking::RewardPool;
+
+        let mut pool = MintedPool::open(pair(), 1_000 * WAD, 1_000 * WAD).expect("pool");
+        let mut account = RewardPool::new();
+        account.stake(0, 100 * WAD).expect("stake");
+
+        let mut routed = 0u128;
+        let mut rng = Lcg(11);
+        for _ in 0..50 {
+            let side = if rng.next() & 1 == 0 { Side::A } else { Side::B };
+            let amount = (u128::from(rng.next()) % (100 * WAD)) + 1;
+            let before = full_mul(pool.pool().reserve_a, pool.pool().reserve_b);
+            let notes = pool.total(Side::A) + pool.total(Side::B);
+
+            let transition = pool.swap(side, amount, 0).expect("swap");
+            routed += transition.reward;
+            account.deposit(transition.reward).expect("deposit");
+
+            // Value conservation: what came in is what the notes kept, what
+            // the trader took out, and what went to the reward account.
+            let after = pool.total(Side::A) + pool.total(Side::B);
+            assert_eq!(notes + amount, after + transition.swap.amount_out + transition.reward);
+
+            // Routing the whole fee out still never shrinks k.
+            let now = full_mul(pool.pool().reserve_a, pool.pool().reserve_b);
+            assert!(now >= before, "k decreased");
+        }
+
+        assert_eq!(account.deposited(), routed);
+        let claimed = account.claim(0).expect("claim");
+        assert_eq!(account.claimed(), claimed);
+        // The account keeps the rounding: claims plus what stays never exceed
+        // what the swaps routed, and together they are exactly it.
+        assert!(claimed <= routed);
+        assert_eq!(
+            account.deposited(),
+            claimed + account.remainder() + account.dust() / WAD
+        );
+        assert_eq!(account.total_staked(), 100 * WAD);
+    }
+
+    #[test]
     fn a_tampered_transition_is_refused() {
         let mut pool = MintedPool::open(pair(), 100 * WAD, 100 * WAD).expect("pool");
         let snapshot = pool.clone();
@@ -688,6 +752,10 @@ mod tests {
         let mut wrong_out = transition.clone();
         wrong_out.swap.amount_out -= 1;
         assert!(snapshot.replay(&wrong_out).is_err());
+
+        let mut wrong_reward = transition.clone();
+        wrong_reward.reward -= 1;
+        assert!(snapshot.replay(&wrong_reward).is_err());
 
         assert!(snapshot.replay(&transition).is_ok());
     }

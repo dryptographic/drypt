@@ -12,3 +12,6 @@ drypt-crypto = { workspace = true }
 drypt-note = { workspace = true }
 drypt-stable = { workspace = true }
 thiserror = { workspace = true }
+
+[dev-dependencies]
+drypt-staking = { path = "../drypt-staking" }

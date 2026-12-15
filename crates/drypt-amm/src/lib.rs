@@ -330,6 +330,21 @@ impl Amm {
         })
     }
 
+    /// Removes `amount` from the input side of a swap after it was filled.
+    ///
+    /// The reward part of the fee does not belong to the pool, so custody
+    /// takes it out of the reserve it was charged into. Only custody calls
+    /// this: an LP pool keeps its whole fee in the reserve, and the note
+    /// totals are the source of truth a node replays against.
+    pub(crate) fn settle(&mut self, side: Side, amount: u128) -> Result<(), Error> {
+        let reserve = match side {
+            Side::A => &mut self.pool.reserve_a,
+            Side::B => &mut self.pool.reserve_b,
+        };
+        *reserve = reserve.checked_sub(amount).ok_or(Error::Overflow)?;
+        Ok(())
+    }
+
     /// Swaps `amount_in` of `side`, requiring at least `min_out` back.
     pub fn swap(&mut self, side: Side, amount_in: u128, min_out: u128) -> Result<Swap, Error> {
         let (reserve_in, reserve_out) = self.sides(side);
