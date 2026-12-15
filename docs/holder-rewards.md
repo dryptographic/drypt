@@ -125,11 +125,16 @@ ever wanted, it belongs in the same split, not as a separate rake.
 - Journal it in the node's sandbox log beside the swap.
 - Tests: the split sums to `fee`; reserves move exactly as before.
 
+Landed.
+
 ### Phase 1: the reward ledger
 - A `RewardPool` type with `deposit(fee)`, `stake(amount)`, `unstake`,
   `claim(index)` and `accrue()`.
 - Tests: monotone index; a late staker earns nothing for the past; rounding
   never mints; deposits equal claims plus remainder.
+
+Landed, with `accrued` and `claim_up_to` added in Phase 2 so a claim can be
+bounded.
 
 ### Phase 2: stake custody
 - Stake notes are program-owned, with an unlock height, in the custody module
@@ -137,6 +142,10 @@ ever wanted, it belongs in the same split, not as a separate rake.
 - The wasm wallet builds stake, unstake and claim proofs; the node validates.
 - Tests: a stake cannot be withdrawn early; a note cannot be staked twice; a
   claim cannot exceed the accrued amount.
+
+The custody and its tests landed in `crates/drypt-staking/src/custody.rs`.
+The wasm stake builders and the node validator wait for the routing: the node
+has no staking program to validate against yet.
 
 ### Phase 3: route the fee
 - Replace `SWAP_FEE` with `LP_FEE_BPS + REWARD_BPS` (versioned with the pool
@@ -154,6 +163,9 @@ ever wanted, it belongs in the same split, not as a separate rake.
 ### Phase 5: the gate
 - ADR for the split and the unbonding constant.
 - Fuzz the stake and claim codecs, then re-run the workspace suite.
+
+The ADR landed as `docs/adr/0008-stake-fee-split.md`; there is no stake codec
+to fuzz yet.
 - Invariants to check in every fuzz case:
   - deposits = claimed + unclaimed + remainder
   - no claim without a stake, and none for blocks before it existed
