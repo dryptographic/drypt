@@ -39,6 +39,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod custody;
+
 use std::collections::BTreeMap;
 
 use drypt_stable::{WAD, mul_div, mul_div_rem};
@@ -53,6 +55,14 @@ pub enum Error {
     Overflow,
     #[error("no stake with that id")]
     UnknownStake,
+    #[error("this note is already staked")]
+    AlreadyStaked,
+    #[error("stake is locked until height {unlock}, now {height}")]
+    Locked { unlock: u64, height: u64 },
+    #[error("claim of {wanted} exceeds the {accrued} accrued")]
+    OverClaim { accrued: u128, wanted: u128 },
+    #[error("stake serial exhausted")]
+    SerialExhausted,
 }
 
 /// One staker's position.
@@ -214,11 +224,31 @@ impl RewardPool {
         Ok(())
     }
 
+    /// Reward the stake has earned and not yet been paid, including what the
+    /// index has accrued since its last settlement.
+    ///
+    /// This is the same number [`Self::claim`] would pay, read without
+    /// touching the books.
+    pub fn accrued(&self, id: u64) -> Result<u128, Error> {
+        let stake = self.stakes.get(&id).ok_or(Error::UnknownStake)?;
+        let (units, frac) = mul_div_rem(stake.amount, self.reward_per_share, WAD)
+            .ok_or(Error::Overflow)?;
+        let rounded_up = u128::from(frac < stake.debt_frac);
+        let owed = units.saturating_sub(stake.debt).saturating_sub(rounded_up);
+        stake.pending.checked_add(owed).ok_or(Error::Overflow)
+    }
+
     /// Pays the stake's settled reward and keeps it open.
     pub fn claim(&mut self, id: u64) -> Result<u128, Error> {
+        self.claim_up_to(id, u128::MAX)
+    }
+
+    /// Pays up to `amount` of the stake's reward and keeps the rest pending.
+    pub fn claim_up_to(&mut self, id: u64, amount: u128) -> Result<u128, Error> {
         let mut stake = *self.stakes.get(&id).ok_or(Error::UnknownStake)?;
         self.settle(&mut stake)?;
-        let paid = std::mem::take(&mut stake.pending);
+        let paid = stake.pending.min(amount);
+        stake.pending -= paid;
         let stake_claimed = stake.claimed.checked_add(paid).ok_or(Error::Overflow)?;
         let claimed = self.claimed.checked_add(paid).ok_or(Error::Overflow)?;
         stake.claimed = stake_claimed;

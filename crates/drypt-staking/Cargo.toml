@@ -7,5 +7,6 @@ license.workspace = true
 description = "Pro-rata fee rewards for staked drypt notes"
 
 [dependencies]
+drypt-crypto = { workspace = true }
 drypt-stable = { workspace = true }
 thiserror = { workspace = true }

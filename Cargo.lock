@@ -363,6 +363,7 @@ dependencies = [
 name = "drypt-staking"
 version = "0.0.1"
 dependencies = [
+ "drypt-crypto",
  "drypt-stable",
  "thiserror",
 ]
