@@ -360,6 +360,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "drypt-staking"
+version = "0.0.1"
+dependencies = [
+ "drypt-stable",
+ "thiserror",
+]
+
+[[package]]
 name = "drypt-wallet"
 version = "0.0.1"
 dependencies = [

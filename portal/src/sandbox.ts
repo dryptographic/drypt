@@ -38,6 +38,10 @@ export type AmmQuote = {
   amount_in: string;
   amount_out: string;
   fee: string;
+  /** The part of `fee` that stays with liquidity providers. */
+  lp_fee: string;
+  /** The part of `fee` that funds stakers of the input asset. */
+  reward_fee: string;
   price_impact: string;
 };
 
@@ -78,7 +82,14 @@ const VAULT_FIELDS = [
 
 const AMM_FIELDS = ["pools", "quote", "event", "error"] as const;
 const AMM_POOL_FIELDS = ["pair", "pool", "price"] as const;
-const AMM_QUOTE_FIELDS = ["amount_in", "amount_out", "fee", "price_impact"] as const;
+const AMM_QUOTE_FIELDS = [
+  "amount_in",
+  "amount_out",
+  "fee",
+  "lp_fee",
+  "reward_fee",
+  "price_impact",
+] as const;
 
 export type MintMark = {
   /** The image, sealed to the asset id (hex nonce + ciphertext). */
@@ -321,6 +332,8 @@ function ammQuote(value: unknown, path: string): AmmQuote {
     amount_in: wad(entry.amount_in, `${path}.amount_in`),
     amount_out: wad(entry.amount_out, `${path}.amount_out`),
     fee: wad(entry.fee, `${path}.fee`),
+    lp_fee: wad(entry.lp_fee, `${path}.lp_fee`),
+    reward_fee: wad(entry.reward_fee, `${path}.reward_fee`),
     price_impact: wad(entry.price_impact, `${path}.price_impact`),
   };
 }

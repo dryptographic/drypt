@@ -19,8 +19,17 @@ use drypt_asset::AssetId;
 use drypt_stable::{WAD, full_mul, mul_div, mul_wad};
 use thiserror::Error;
 
+/// Basis points of a swap's fee that stay with liquidity providers.
+pub const LP_FEE_BPS: u16 = 25;
+
+/// Basis points of a swap's fee that fund the staking reward account.
+pub const REWARD_BPS: u16 = 5;
+
+/// Total swap fee in basis points: the sum of the two destinations.
+pub const FEE_BPS: u16 = LP_FEE_BPS + REWARD_BPS;
+
 /// Fee charged on every swap, in WAD (0.3%).
-pub const SWAP_FEE: u128 = 3_000_000_000_000_000;
+pub const SWAP_FEE: u128 = WAD / 10_000 * FEE_BPS as u128;
 
 /// One side of a swap. `A` is the pair's first (smaller-id) asset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +87,10 @@ pub struct Quote {
     pub amount_in: u128,
     pub amount_out: u128,
     pub fee: u128,
+    /// The part of `fee` that stays with liquidity providers.
+    pub lp_fee: u128,
+    /// The part of `fee` that funds stakers of the input asset.
+    pub reward_fee: u128,
     /// Fraction of the spot price moved by this trade, in WAD (0..=WAD).
     pub price_impact: u128,
 }
@@ -111,6 +124,21 @@ pub struct Swap {
     pub amount_in: u128,
     pub amount_out: u128,
     pub fee: u128,
+    /// The part of `fee` that stays with liquidity providers.
+    pub lp_fee: u128,
+    /// The part of `fee` that funds stakers of the input asset.
+    pub reward_fee: u128,
+}
+
+/// What [`Amm::fill`] derived: the output and the fee split.
+///
+/// `lp_fee + reward_fee == fee`, and the reward part is the floor of the
+/// reward share, so rounding always favors the pool.
+struct Filled {
+    amount_out: u128,
+    fee: u128,
+    lp_fee: u128,
+    reward_fee: u128,
 }
 
 /// Failures the pool can report.
@@ -252,8 +280,12 @@ impl Amm {
     }
 
     /// The constant-product fill shared by [`Amm::swap`] and [`Amm::quote`]:
-    /// `(amount_out, fee)` for `amount_in` against a reserve pair.
-    fn fill(reserve_in: u128, reserve_out: u128, amount_in: u128) -> Result<(u128, u128), Error> {
+    /// the output and the fee split for `amount_in` against a reserve pair.
+    fn fill(
+        reserve_in: u128,
+        reserve_out: u128,
+        amount_in: u128,
+    ) -> Result<Filled, Error> {
         if amount_in == 0 {
             return Err(Error::ZeroAmount);
         }
@@ -267,15 +299,22 @@ impl Amm {
         if amount_out == 0 || amount_out >= reserve_out {
             return Err(Error::InsufficientLiquidity);
         }
-        Ok((amount_out, fee))
+        let reward_fee = mul_div(fee, u128::from(REWARD_BPS), u128::from(FEE_BPS))
+            .ok_or(Error::Overflow)?;
+        Ok(Filled {
+            amount_out,
+            fee,
+            lp_fee: fee - reward_fee,
+            reward_fee,
+        })
     }
 
     /// Previews a swap without touching the reserves.
     pub fn quote(&self, side: Side, amount_in: u128) -> Result<Quote, Error> {
         let (reserve_in, reserve_out) = self.sides(side);
-        let (amount_out, fee) = Self::fill(reserve_in, reserve_out, amount_in)?;
+        let filled = Self::fill(reserve_in, reserve_out, amount_in)?;
         let spot = mul_div(reserve_out, WAD, reserve_in).ok_or(Error::Overflow)?;
-        let execution = mul_div(amount_out, WAD, amount_in).ok_or(Error::Overflow)?;
+        let execution = mul_div(filled.amount_out, WAD, amount_in).ok_or(Error::Overflow)?;
         let price_impact = if spot == 0 {
             WAD
         } else {
@@ -283,8 +322,10 @@ impl Amm {
         };
         Ok(Quote {
             amount_in,
-            amount_out,
-            fee,
+            amount_out: filled.amount_out,
+            fee: filled.fee,
+            lp_fee: filled.lp_fee,
+            reward_fee: filled.reward_fee,
             price_impact,
         })
     }
@@ -292,24 +333,26 @@ impl Amm {
     /// Swaps `amount_in` of `side`, requiring at least `min_out` back.
     pub fn swap(&mut self, side: Side, amount_in: u128, min_out: u128) -> Result<Swap, Error> {
         let (reserve_in, reserve_out) = self.sides(side);
-        let (amount_out, fee) = Self::fill(reserve_in, reserve_out, amount_in)?;
-        if amount_out < min_out {
+        let filled = Self::fill(reserve_in, reserve_out, amount_in)?;
+        if filled.amount_out < min_out {
             return Err(Error::SlippageExceeded);
         }
         match side {
             Side::A => {
                 self.pool.reserve_a += amount_in;
-                self.pool.reserve_b -= amount_out;
+                self.pool.reserve_b -= filled.amount_out;
             }
             Side::B => {
                 self.pool.reserve_b += amount_in;
-                self.pool.reserve_a -= amount_out;
+                self.pool.reserve_a -= filled.amount_out;
             }
         }
         Ok(Swap {
             amount_in,
-            amount_out,
-            fee,
+            amount_out: filled.amount_out,
+            fee: filled.fee,
+            lp_fee: filled.lp_fee,
+            reward_fee: filled.reward_fee,
         })
     }
 }
@@ -444,6 +487,28 @@ mod tests {
         let k_after = after.reserve_a.checked_mul(after.reserve_b).unwrap();
         assert!(k_after >= k_before);
         assert_eq!(after.reserve_a, before.reserve_a + WAD);
+    }
+
+    #[test]
+    fn the_fee_splits_between_lps_and_stakers() {
+        // The basis-point constants are the single source of the WAD fee.
+        assert_eq!(FEE_BPS, 30);
+        assert_eq!(LP_FEE_BPS + REWARD_BPS, FEE_BPS);
+        assert_eq!(SWAP_FEE, WAD / 10_000 * 30);
+
+        let mut amm = Amm::new();
+        amm.add_liquidity(10 * WAD, 10 * WAD).unwrap();
+        let before = amm.pool();
+        let quote = amm.quote(Side::A, WAD).unwrap();
+        let receipt = amm.swap(Side::A, WAD, quote.amount_out).unwrap();
+
+        // The split is accounting only: the same fee, the same reserves.
+        assert_eq!(receipt.fee, quote.fee);
+        assert_eq!(receipt.lp_fee + receipt.reward_fee, receipt.fee);
+        assert_eq!(receipt.reward_fee, mul_div(receipt.fee, 5, 30).unwrap());
+        assert_eq!(receipt.lp_fee, receipt.fee - receipt.reward_fee);
+        assert_eq!(amm.pool().reserve_a, before.reserve_a + WAD);
+        assert_eq!(amm.pool().reserve_b, before.reserve_b - receipt.amount_out);
     }
 
     #[test]

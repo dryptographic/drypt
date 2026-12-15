@@ -81,6 +81,8 @@ const ammState = {
     amount_in: "1000000000000000000",
     amount_out: "980324000000000000",
     fee: "3000000000000000",
+    lp_fee: "2500000000000000",
+    reward_fee: "500000000000000",
     price_impact: "9970000000000000",
   },
   event: "swapped 1 A for 0.98 B",

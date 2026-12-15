@@ -58,13 +58,17 @@ A stake is a sealed note locked to the staking program with an unlock height,
 identified by a public stake id (a commitment over the note and the height).
 The amount is public, the owner is not. Staking and unstaking are authorized by
 the note's own spend key, exactly like a spend, and rewards are claimed to a
-fresh note so a claim does not link back to the stake.
+fresh note so a claim does not link back to the stake. Because the amount and
+the index are public, anyone can compute accrued rewards: staking is a
+privacy-reducing opt-in, and the design should say so in the wallet.
 
 Unbonding is measured in blocks, not seconds. A block header carries no
 timestamp (`drypt-ledger` `Header`), and `observed_at` is node metadata, so
 wall-clock time is not a consensus input. A stake created at height `h` can be
-withdrawn at `h + UNBOND_BLOCKS` at the earliest. That is also what stops
-flash-staking right before a large fee lands.
+withdrawn at `h + UNBOND_BLOCKS` at the earliest. That delays the principal,
+not the reward: a stake still earns while it waits to withdraw, so
+anti-dilution needs its own rule (a minimum stake age, see the open
+decisions).
 
 ### The reward account
 
@@ -156,14 +160,27 @@ ever wanted, it belongs in the same split, not as a separate rake.
   - withdraw height >= stake height + UNBOND_BLOCKS
   - the sum of stakes equals `total_staked`
 
-## Open decisions
+## Decisions
 
-- Reward split: start at 25/5 bps, or route the full fee of minted pools to
-  stakers?
-- Unbonding length: 720 blocks (about one devnet day) as a first guess.
-- Can an LP share be staked, or only coin notes?
-- If `total_staked` is zero, keep the fee for the first staker or return it to
-  LPs?
+Settled for v1 (2026-12-15):
+
+- **Fee split.** LP pools keep 25 bps and send 5 bps to stakers. Minted pools
+  have no LP who could redeem, so all 30 bps go to the reward account.
+- **Lockup.** `UNBOND_BLOCKS = 720`, and a stake must age 32 blocks before it
+  earns. Both are constants to tune after the first devnet.
+- **What stakes.** Coin notes only; LP shares are not stakeable in v1.
+- **Empty reward account.** A fee that arrives while `total_staked` is zero is
+  parked in an explicit field and handed to the first staker.
+- **Which account.** A swap credits the input asset's account only. No oracle,
+  no conversion: a fee paid in an asset rewards that asset's stakers.
+- **Claim linkage.** v1 references the public stake id; a blinded claim is v2.
+- **Vocabulary.** Staking is freezing: a note freezes into a stake, and a
+  withdrawal is a thaw. The portal and the docs say freeze/thaw; the code keeps
+  `stake`, `unstake` and `claim`.
+- **First pass.** Phases 0 and 1 land first: the fee split on the receipt and
+  the `drypt-staking` reward ledger. Custody, routing and the portal follow.
+
+Still open: fixed denominations for stakes (Phase 2, to blunt the amount leak).
 
 ## What this buys
 

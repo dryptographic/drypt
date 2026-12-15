@@ -1105,6 +1105,8 @@ fn amm_state(
             "amount_in": quote.amount_in.to_string(),
             "amount_out": quote.amount_out.to_string(),
             "fee": quote.fee.to_string(),
+            "lp_fee": quote.lp_fee.to_string(),
+            "reward_fee": quote.reward_fee.to_string(),
             "price_impact": quote.price_impact.to_string(),
         })),
         "event": event.filter(|event| !event.is_empty()),
@@ -1284,10 +1286,12 @@ fn swap_pool(
         .map(|swap| {
             (
                 format!(
-                    "swapped {} {input} for {} {output} (fee {})",
+                    "swapped {} {input} for {} {output} (fee {}: {} to the pool, {} to stakers of {input})",
                     wad(swap.amount_in),
                     wad(swap.amount_out),
-                    wad(swap.fee)
+                    wad(swap.fee),
+                    wad(swap.lp_fee),
+                    wad(swap.reward_fee)
                 ),
                 None,
             )
@@ -3202,7 +3206,7 @@ mod tests {
             })),
         );
         assert!(swapped.contains("swapped 1 A for"), "{swapped}");
-        assert!(swapped.contains("(fee 0.003)"), "{swapped}");
+        assert!(swapped.contains("(fee 0.003: 0.0025 to the pool, 0.0005 to stakers of A)"), "{swapped}");
 
         let refused = handle_amm(
             &mut state,

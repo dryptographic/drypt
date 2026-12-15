@@ -36,6 +36,16 @@ pub fn mul_div(a: u128, b: u128, d: u128) -> Option<u128> {
     div_rem_256(hi, lo, d).map(|(quotient, _)| quotient)
 }
 
+/// `(a * b / d, a * b % d)`, computed exactly over a 256-bit intermediate.
+///
+/// Returns `None` when `d` is zero or the quotient does not fit in `u128`.
+/// The remainder is the one the caller needs to carry a fraction forward
+/// without ever rounding it in their own favor.
+pub fn mul_div_rem(a: u128, b: u128, d: u128) -> Option<(u128, u128)> {
+    let (hi, lo) = full_mul(a, b);
+    div_rem_256(hi, lo, d)
+}
+
 /// The full 256-bit product of two 128-bit integers, as `(high, low)`.
 pub fn full_mul(a: u128, b: u128) -> (u128, u128) {
     const MASK: u128 = u64::MAX as u128;
@@ -684,6 +694,23 @@ mod tests {
         }
         assert_eq!(mul_div(u128::MAX, u128::MAX, 1), None);
         assert_eq!(mul_div(1, 1, 0), None);
+    }
+
+    #[test]
+    fn mul_div_rem_keeps_the_remainder() {
+        assert_eq!(mul_div_rem(7, 5, 3), Some((11, 2)));
+        assert_eq!(mul_div_rem(0, u128::MAX, 7), Some((0, 0)));
+        assert_eq!(mul_div_rem(u128::MAX, 2, 2), Some((u128::MAX, 0)));
+        assert_eq!(mul_div_rem(1, 1, 0), None);
+        assert_eq!(mul_div_rem(u128::MAX, u128::MAX, 1), None);
+        for a in [1u128, 2, 3, 17, WAD, u128::MAX / 3] {
+            for b in [1u128, 5, WAD, u128::MAX / 7] {
+                if let (Some((q, r)), Some(product)) = (mul_div_rem(a, b, WAD), a.checked_mul(b)) {
+                    assert_eq!(q, mul_div(a, b, WAD).unwrap());
+                    assert_eq!(q * WAD + r, product);
+                }
+            }
+        }
     }
 
     #[test]

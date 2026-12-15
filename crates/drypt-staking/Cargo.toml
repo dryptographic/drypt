@@ -1,0 +1,11 @@
+[package]
+name = "drypt-staking"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Pro-rata fee rewards for staked drypt notes"
+
+[dependencies]
+drypt-stable = { workspace = true }
+thiserror = { workspace = true }
