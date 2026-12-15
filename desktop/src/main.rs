@@ -467,11 +467,26 @@ fn node_args(bind: &str, data_dir: Option<&Path>) -> Vec<String> {
     args
 }
 
+/// Stops the sidecar this launch started and drops its token.
+///
+/// A node the shell did not spawn - an operator's `drypt serve`, another app
+/// instance - has no handle to kill, so it is reported instead of being
+/// silently left alone. Stopping is also what quitting does.
+fn stop_node(state: &NodeState) -> Result<(), String> {
+    let mut slot = state.child.lock().unwrap();
+    let Some(mut child) = slot.take() else {
+        return Err("this node was not started by the app".to_owned());
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    drop(slot);
+    *state.token.lock().unwrap() = None;
+    *state.error.lock().unwrap() = None;
+    Ok(())
+}
+
 fn reap(state: &NodeState) {
-    if let Some(mut child) = state.child.lock().unwrap().take() {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
+    let _ = stop_node(state);
 }
 
 /// Restores a saved placement only when it still lands on a connected
@@ -611,6 +626,13 @@ fn node_start(app: AppHandle, node: State<'_, NodeState>) -> Result<(), String> 
     Ok(())
 }
 
+/// Takes down the sidecar this launch started. The endpoint setting stays:
+/// the next Start (or launch) uses it again.
+#[tauri::command]
+fn node_stop(node: State<'_, NodeState>) -> Result<(), String> {
+    stop_node(&node)
+}
+
 /// Whether the vault has a master key at rest, and whether this session
 /// holds it. The key itself is never returned.
 #[tauri::command]
@@ -689,6 +711,7 @@ fn main() {
             node_status,
             node_log,
             node_start,
+            node_stop,
             node_token,
             vault_status,
             vault_init,
@@ -794,7 +817,7 @@ mod tests {
 
     #[test]
     fn reap_stops_a_spawned_child() {
-        let child = Command::new("sleep").arg("5").spawn().expect("spawn sleep");
+        let child = Command::new("sleep").arg("1").spawn().expect("spawn sleep");
         let pid = child.id();
         let state = NodeState::new("http://127.0.0.1:8787".to_owned());
         *state.child.lock().unwrap() = Some(child);
@@ -806,6 +829,33 @@ mod tests {
             .map(|status| status.success())
             .unwrap_or(false);
         assert!(!alive, "child {pid} survived reap");
+    }
+
+    #[test]
+    fn stop_kills_the_child_and_drops_its_token() {
+        // One second, not thirty: a sandbox that denies signals makes `wait`
+        // run to the child's natural exit, and the assertions do not need it.
+        let child = Command::new("sleep").arg("1").spawn().expect("spawn sleep");
+        let pid = child.id();
+        let state = NodeState::new("http://127.0.0.1:8787".to_owned());
+        *state.child.lock().unwrap() = Some(child);
+        *state.token.lock().unwrap() = Some("a token".to_owned());
+        stop_node(&state).expect("stop");
+        assert!(state.child.lock().unwrap().is_none());
+        assert!(state.token.lock().unwrap().is_none());
+        let alive = Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        assert!(!alive, "child {pid} survived stop_node");
+    }
+
+    #[test]
+    fn stop_refuses_a_node_it_did_not_start() {
+        let state = NodeState::new("http://127.0.0.1:8787".to_owned());
+        let error = stop_node(&state).expect_err("nothing to stop");
+        assert!(error.contains("not started by the app"), "{error}");
     }
 
     #[test]

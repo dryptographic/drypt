@@ -90,6 +90,14 @@ export async function nodeStart(): Promise<boolean> {
   return (await invokeCommand<null>("node_start")).ok;
 }
 
+/**
+ * Takes down the sidecar this launch started; false when the app does not own
+ * the node (or is not the desktop shell).
+ */
+export async function nodeStop(): Promise<boolean> {
+  return (await invokeCommand<null>("node_stop")).ok;
+}
+
 export type VaultStatus = { initialized: boolean; unlocked: boolean };
 
 /** The desktop vault's state, or `null` outside the desktop app. */

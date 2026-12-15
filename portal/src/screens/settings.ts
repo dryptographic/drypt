@@ -8,7 +8,7 @@ import {
   switchProfile,
   VAULT_KEY,
 } from "../custody.ts";
-import { isDesktop, setNodeEndpoint } from "../desktop.ts";
+import { isDesktop, nodeStart, nodeStatus, nodeStop, nodeToken, setNodeEndpoint } from "../desktop.ts";
 import { shortHex } from "../format.ts";
 import { loadWatchAccount } from "../watch.ts";
 import { fetchHealth, nodeEndpoint, setAuthToken, setEndpoint, setTransport } from "../rpc.ts";
@@ -119,6 +119,59 @@ export function mountSettings(root: HTMLElement): () => void {
       }
     })();
   });
+
+  // The node process this app owns: start, stop, and the way out of the
+  // window for anyone who wants the node without the webview's memory.
+  const processSlot = el("div", { class: "slot" });
+  if (isDesktop()) {
+    const line = el("p", { class: "card-note", "aria-live": "polite" }, "Checking the node process\u2026");
+    const start = el("button", { class: "button ghost", type: "button" }, "Start node");
+    const stop = el("button", { class: "button ghost", type: "button" }, "Stop node");
+    const paint = async (): Promise<void> => {
+      const status = await nodeStatus();
+      if (!status) {
+        line.textContent = "The node process runs outside this app.";
+        start.disabled = true;
+        stop.disabled = true;
+        return;
+      }
+      const phase = status.starting ? "starting" : status.running ? "running" : "stopped";
+      line.textContent = status.error
+        ? `Node process: ${phase} \u00b7 ${status.error}`
+        : `Node process: ${phase} \u00b7 ${status.endpoint}`;
+      start.disabled = status.starting;
+      stop.disabled = !status.running;
+    };
+    start.addEventListener("click", () => {
+      start.disabled = true;
+      void (async () => {
+        await nodeStart();
+        // A respawned node gets a fresh per-launch token.
+        const token = await nodeToken();
+        if (token !== null) setAuthToken(token);
+        await paint();
+      })();
+    });
+    stop.addEventListener("click", () => {
+      stop.disabled = true;
+      void (async () => {
+        if (await nodeStop()) setAuthToken("");
+        await paint();
+      })();
+    });
+    void paint();
+    processSlot.append(
+      line,
+      el("div", { class: "actions" }, start, stop),
+      el(
+        "p",
+        { class: "card-note" },
+        "Closing the app stops this node. To keep one running with no window open, run ",
+        el("code", {}, "drypt node start"),
+        " in a terminal; the app connects to it like any other node (docs/run-a-node.md).",
+      ),
+    );
+  }
 
   const exportSlot = el("div", { class: "slot" });
   if (isDesktop()) {
@@ -334,6 +387,7 @@ export function mountSettings(root: HTMLElement): () => void {
       el("div", { class: "actions" }, save, test),
       feedback,
       testSlot,
+      processSlot,
     ),
     el("section", { class: "card" }, el("h2", {}, "Profiles"), profilesSlot),
     el("section", { class: "card" }, el("h2", {}, "Watch-only"), watchSlot),

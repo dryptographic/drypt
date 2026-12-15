@@ -8,7 +8,7 @@
  * flicker the header every few seconds.
  */
 
-import { isDesktop, nodeLog, nodeStart, nodeStatus, nodeToken } from "./desktop";
+import { isDesktop, nodeLog, nodeStart, nodeStatus, nodeStop, nodeToken } from "./desktop";
 import { fetchHealth, fetchStatus, NODE_API, NodeError, nodeEndpoint, setAuthToken } from "./rpc";
 import { shortHex } from "./format";
 import { el, message } from "./ui";
@@ -27,6 +27,10 @@ type View = {
   /** The node's network, short-hex; empty when it does not say. */
   chain: string;
   error: string | null;
+  /** Whether this app owns the node process (desktop shell only). */
+  managed: boolean;
+  /** Whether the shell is bringing a node up right now. */
+  starting: boolean;
 };
 
 export function mountNodeStatus(host: HTMLElement): () => void {
@@ -41,7 +45,11 @@ export function mountNodeStatus(host: HTMLElement): () => void {
   const chainLine = el("code", { class: "node-endpoint" }, "not advertised");
   const errorLine = el("p", { class: "node-error" });
   errorLine.hidden = true;
-  const retry = el("button", { class: "button ghost", type: "button" }, "Retry");
+  const refreshButton = el("button", { class: "button ghost", type: "button" }, "Refresh");
+  const startButton = el("button", { class: "button ghost", type: "button" }, "Start node");
+  const stopButton = el("button", { class: "button ghost", type: "button" }, "Stop node");
+  const controls = el("div", { class: "actions" }, refreshButton);
+  if (isDesktop()) controls.append(startButton, stopButton);
   const logBlock = el("pre", { class: "node-log", "aria-label": "Node log" });
   const logWrap = el(
     "div",
@@ -63,7 +71,7 @@ export function mountNodeStatus(host: HTMLElement): () => void {
     el("div", { class: "node-row" }, el("span", { class: "node-label" }, "Protocol"), protocolLine),
     el("div", { class: "node-row" }, el("span", { class: "node-label" }, "Network"), chainLine),
     errorLine,
-    el("div", { class: "actions" }, retry),
+    controls,
     logWrap,
   );
 
@@ -82,6 +90,8 @@ export function mountNodeStatus(host: HTMLElement): () => void {
     protocol: "",
     chain: "",
     error: null,
+    managed: false,
+    starting: false,
   };
   let timer: number | null = null;
   let busy = false;
@@ -120,6 +130,8 @@ export function mountNodeStatus(host: HTMLElement): () => void {
     const error = next.error ?? "";
     if (errorLine.textContent !== error) errorLine.textContent = error;
     errorLine.hidden = error.length === 0;
+    startButton.disabled = next.starting;
+    stopButton.disabled = !next.managed;
     if (details.open) void refreshLog();
   }
 
@@ -152,6 +164,8 @@ export function mountNodeStatus(host: HTMLElement): () => void {
         protocol: health.protocol,
         chain: health.chain_id,
         error: null,
+        managed: shell?.running ?? false,
+        starting: shell?.starting ?? false,
       });
     } catch (error) {
       paint({
@@ -161,6 +175,8 @@ export function mountNodeStatus(host: HTMLElement): () => void {
         protocol: "",
         chain: "",
         error: shell?.error ?? message(error),
+        managed: shell?.running ?? false,
+        starting: shell?.starting ?? false,
       });
     } finally {
       busy = false;
@@ -179,19 +195,28 @@ export function mountNodeStatus(host: HTMLElement): () => void {
     }
   }
 
-  retry.addEventListener("click", () => {
-    retry.disabled = true;
+  refreshButton.addEventListener("click", () => void refresh());
+
+  startButton.addEventListener("click", () => {
+    startButton.disabled = true;
     void (async () => {
-      if (isDesktop()) {
-        await nodeStart();
-        // A respawned sidecar gets a fresh per-launch token; the one from
-        // boot would answer 401 on every call. Null means "no new token"
-        // (the node was already running), so the old one must survive.
-        const token = await nodeToken();
-        if (token !== null) setAuthToken(token);
-      }
+      await nodeStart();
+      // A respawned sidecar gets a fresh per-launch token; the one from
+      // boot would answer 401 on every call. Null means "no new token"
+      // (the node was already running), so the old one must survive.
+      const token = await nodeToken();
+      if (token !== null) setAuthToken(token);
       await refresh();
-      retry.disabled = false;
+    })();
+  });
+
+  stopButton.addEventListener("click", () => {
+    stopButton.disabled = true;
+    void (async () => {
+      // The token belonged to the process that just went down; keeping it
+      // would send a dead credential on the next call.
+      if (await nodeStop()) setAuthToken("");
+      await refresh();
     })();
   });
 
