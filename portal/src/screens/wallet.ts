@@ -35,6 +35,7 @@ import {
   draftBlock,
   fetchAssets,
   fetchNote,
+  rpcDetail,
   submitBlock,
   type HandleEntry,
   type NoteView,
@@ -51,7 +52,7 @@ import { directoryBrowser } from "../directory-browser.ts";
 import { arm, copyControl, el, message, problem, screenHead, spinner } from "../ui.ts";
 import { signReceive, verifyReceive, type WasmWallet, type WasmWatch } from "../wasm.ts";
 import { decodeReceiveCard, encodeReceiveCard } from "../receive-card.ts";
-import { loadWatchAccount, saveWatchAccount } from "../watch.ts";
+import { clearWatchAccount, loadWatchAccount, saveWatchAccount } from "../watch.ts";
 
 const STORE_KEY = "drypt.tracked";
 const COMMITMENT = /^[0-9a-fA-F]{64}$/;
@@ -127,7 +128,7 @@ export function mountWallet(root: HTMLElement): () => void {
       if (note) status.dataset.tone = "ok";
     } catch (error) {
       if (requestTokens.get(commitment) !== token) return;
-      status.textContent = message(error);
+      status.textContent = rpcDetail(error);
       status.dataset.tone = "error";
     }
   }
@@ -153,7 +154,7 @@ export function mountWallet(root: HTMLElement): () => void {
     result.replaceChildren(spinner("Asking the node…"));
     fetchNote(commitment)
       .then((note) => result.replaceChildren(noteView(commitment, note, track)))
-      .catch((error: unknown) => result.replaceChildren(problem("Lookup failed", message(error))))
+      .catch((error: unknown) => result.replaceChildren(problem("Lookup failed", rpcDetail(error))))
       .finally(() => {
         lookup.disabled = false;
       });
@@ -241,7 +242,7 @@ function walletCards(
   const toSpend = hexField("recipient spend key");
   const amount = el("input", {
     name: "amount",
-    value: "100",
+    placeholder: "base units",
     inputmode: "numeric",
     "aria-label": "Amount in base units",
   });
@@ -286,6 +287,8 @@ function walletCards(
   let sendCard: HTMLElement | null = null;
   /** The people directory; hidden with Send because picking fills its fields. */
   let peopleCard: HTMLElement | null = null;
+  /** The import form; hidden while watching, which cannot import. */
+  let importCard: HTMLElement | null = null;
   /** The last signed card, reused while its second and handle are unchanged. */
   let lastCard: { key: string; text: string } | null = null;
   let notes: StoredNote[] = loadNotes();
@@ -346,6 +349,7 @@ function walletCards(
     // than sitting there disabled.
     if (sendCard) sendCard.hidden = watch !== null;
     if (peopleCard) peopleCard.hidden = watch !== null;
+    if (importCard) importCard.hidden = watch !== null;
   }
 
   /** The unlock card, or the portfolio once a phrase (or a watch) is in this session. */
@@ -366,11 +370,19 @@ function walletCards(
         autocomplete: "off",
         "aria-label": "Address to watch",
       });
+      // The address is public; a saved view key never re-enters the DOM.
+      // Watching with the field empty reuses the saved key.
       if (saved) {
-        watchKey.value = saved.view_key;
         watchAddress.value = JSON.stringify(saved.address);
+        watchKey.placeholder = "saved view key · type a new one to replace it";
       }
       const watchButton = el("button", { class: "button ghost", type: "button" }, "Watch");
+      const forgetWatch = el("button", { class: "button ghost", type: "button" }, "Forget saved watch");
+      forgetWatch.hidden = saved === null;
+      forgetWatch.addEventListener("click", () => {
+        clearWatchAccount();
+        render();
+      });
       const watchFeedback = el("p", { class: "feedback", "aria-live": "polite" });
       watchButton.addEventListener("click", () => {
         void (async () => {
@@ -378,12 +390,14 @@ function walletCards(
           watchFeedback.textContent = "Loading the view key…";
           delete watchFeedback.dataset.tone;
           try {
+            const viewKey = watchKey.value.trim() || saved?.view_key || "";
+            if (!viewKey) throw new Error("Paste a view key, or save one first.");
             const address = pastedAddress(watchAddress.value.trim());
-            const session = await unlockWatchSession(watchKey.value, address);
+            const session = await unlockWatchSession(viewKey, address);
             if (!session) {
               throw new Error("This wallet bundle is older than watches. Rebuild it with `pnpm wasm`.");
             }
-            saveWatchAccount({ view_key: watchKey.value.trim().toLowerCase(), address });
+            saveWatchAccount({ view_key: viewKey.toLowerCase(), address });
             watchKey.value = "";
             watchFeedback.textContent = "Watching. This page reads incoming notes and cannot spend them.";
             watchFeedback.dataset.tone = "ok";
@@ -435,7 +449,7 @@ function walletCards(
               el("label", { class: "field" }, el("span", {}, "View key"), watchKey),
               el("label", { class: "field" }, el("span", {}, "Address"), watchAddress),
             ),
-            el("div", { class: "actions" }, watchButton),
+            el("div", { class: "actions" }, watchButton, forgetWatch),
             watchFeedback,
           ),
         ),
@@ -1106,7 +1120,7 @@ function walletCards(
       });
       render();
     } catch (error) {
-      notesFeedback.textContent = message(error);
+      notesFeedback.textContent = rpcDetail(error);
       notesFeedback.dataset.tone = "error";
     } finally {
       importButton.disabled = false;
@@ -1310,7 +1324,7 @@ function walletCards(
         if (storedChange) await openStored(storedChange);
       }
     } catch (error) {
-      sendFeedback.textContent = message(error);
+      sendFeedback.textContent = rpcDetail(error);
       sendFeedback.dataset.tone = "error";
     } finally {
       render();
@@ -1358,6 +1372,19 @@ function walletCards(
 
   const handleSearchBox = handleSearch(pickHandle);
 
+  // Fills the amount from the selected note: a prefilled guess could exceed it.
+  const maxAmount = el("button", { class: "button ghost", type: "button" }, "Max");
+  maxAmount.addEventListener("click", () => {
+    const state = opened.get(noteSelect.value);
+    if (state?.kind !== "held") {
+      sendFeedback.textContent = "Pick an on-chain note first.";
+      sendFeedback.dataset.tone = "error";
+      return;
+    }
+    amount.value = state.note.amount;
+    clearReview();
+  });
+
   sendCard = el(
     "section",
     { class: "card form" },
@@ -1382,7 +1409,7 @@ function walletCards(
       { class: "form-row" },
       el("label", { class: "field" }, el("span", {}, "Amount (base units)"), amount),
     ),
-    el("div", { class: "actions" }, send),
+    el("div", { class: "actions" }, maxAmount, send),
     sendFeedback,
     receipt,
     reviewSlot,
@@ -1393,29 +1420,40 @@ function walletCards(
   // for a pick to fill.
   peopleCard.hidden = watch !== null;
 
+  importCard = el(
+    "div",
+    {},
+    el("h3", {}, "Import a note"),
+    el(
+      "p",
+      { class: "card-note" },
+      "Paste the sealed note a sender gave you. It stays in this browser; losing it loses the funds.",
+    ),
+    importInput,
+    el("div", { class: "actions" }, importButton),
+  );
+  importCard.hidden = watch !== null;
+
+  const activityCard = el(
+    "section",
+    { class: "card form" },
+    el("h2", {}, "Activity"),
+    el("p", { class: "card-note" }, "Every note this browser holds or watches."),
+    notesList,
+    importCard,
+    notesFeedback,
+  );
+
+  // Receive first, then what you hold, then its record: Send is the heaviest
+  // form and follows the things a new wallet actually needs.
   return [
     sessionSlot,
-    holdingsSlot,
-    sendCard,
-    peopleCard,
     receiveSlot,
+    holdingsSlot,
+    activityCard,
+    sendCard,
     contactsSlot,
-    el(
-      "section",
-      { class: "card form" },
-      el("h2", {}, "Activity"),
-      el("p", { class: "card-note" }, "Every note this browser holds or watches."),
-      notesList,
-      el("h3", {}, "Import a note"),
-      el(
-        "p",
-        { class: "card-note" },
-        "Paste the sealed note a sender gave you. It stays in this browser; losing it loses the funds.",
-      ),
-      importInput,
-      el("div", { class: "actions" }, importButton),
-      notesFeedback,
-    ),
+    peopleCard,
   ];
 }
 

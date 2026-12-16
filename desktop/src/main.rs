@@ -566,8 +566,23 @@ fn settings_set_node_endpoint(
     Ok(store.get().clone())
 }
 
+/// Rejects secret names the webview must not address.
+///
+/// The `vault.` namespace belongs to the shell: the page seals and opens its
+/// custody document through `vault_seal`/`vault_open` and can erase the key
+/// only through `vault_forget`, never read it. A generic secret command that
+/// accepted `vault.master` would hand the page the key that protects every
+/// note.
+fn check_secret_name(name: &str) -> Result<(), String> {
+    if name.starts_with("vault.") {
+        return Err(format!("{name:?} is managed by the shell, not the page"));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn secret_set(desktop: State<'_, Desktop>, name: String, secret: String) -> Result<(), String> {
+    check_secret_name(&name)?;
     desktop
         .secrets
         .set(&name, &secret)
@@ -576,6 +591,7 @@ fn secret_set(desktop: State<'_, Desktop>, name: String, secret: String) -> Resu
 
 #[tauri::command]
 fn secret_get(desktop: State<'_, Desktop>, name: String) -> Result<Option<String>, String> {
+    check_secret_name(&name)?;
     desktop
         .secrets
         .get(&name)
@@ -584,6 +600,7 @@ fn secret_get(desktop: State<'_, Desktop>, name: String) -> Result<Option<String
 
 #[tauri::command]
 fn secret_delete(desktop: State<'_, Desktop>, name: String) -> Result<(), String> {
+    check_secret_name(&name)?;
     desktop
         .secrets
         .delete(&name)
@@ -670,11 +687,22 @@ fn vault_open(vault: State<'_, Vault<KeyringStore>>, sealed: String) -> Result<S
     vault.open(&sealed).map_err(|error| error.to_string())
 }
 
-/// Opens the webview inspector. The shell is built with the `devtools`
-/// feature so this works in release too, not only in debug builds.
+/// Erases the master key: the stored vault becomes unrecoverable. The portal
+/// arms this behind its own confirmation; the key itself never crosses the IPC.
+#[tauri::command]
+fn vault_forget(vault: State<'_, Vault<KeyringStore>>) -> Result<VaultStatus, String> {
+    vault.forget().map_err(|error| error.to_string())
+}
+
+/// Opens the webview inspector. Devtools are a debug-build affordance only:
+/// the release bundle does not compile them in, so a shipped vault cannot be
+/// driven from a console.
 #[tauri::command]
 fn open_devtools(window: tauri::WebviewWindow) {
+    #[cfg(debug_assertions)]
     window.open_devtools();
+    #[cfg(not(debug_assertions))]
+    let _ = window;
 }
 
 #[tauri::command]
@@ -719,6 +747,7 @@ fn main() {
             vault_lock,
             vault_seal,
             vault_open,
+            vault_forget,
             open_devtools,
             window_minimize,
             window_toggle_maximize,
@@ -740,7 +769,9 @@ fn main() {
                 if let Some(placement) = current.window {
                     restore_placement(&window, placement);
                 }
-                // Opt-in, so a normal launch stays quiet.
+                // Opt-in, so a normal launch stays quiet. Release builds do
+                // not compile devtools in at all.
+                #[cfg(debug_assertions)]
                 if std::env::var_os("DRYPT_DEVTOOLS").is_some() {
                     window.open_devtools();
                 }
@@ -905,6 +936,20 @@ mod tests {
         // The wasm bundle needs wasm-unsafe-eval; full unsafe-eval is not acceptable.
         assert!(csp.contains("'wasm-unsafe-eval'"), "{csp}");
         assert!(!csp.contains("'unsafe-eval'"), "unsafe-eval is not acceptable: {csp}");
+    }
+
+    #[test]
+    fn the_tauri_global_is_not_injected() {
+        // The portal reads `__TAURI_INTERNALS__` through its own typed bridge
+        // (portal/src/desktop.ts); the convenience global would only widen the
+        // page's surface.
+        let config = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tauri.conf.json"
+        ))
+        .expect("tauri.conf.json");
+        let parsed: serde_json::Value = serde_json::from_str(&config).expect("valid JSON");
+        assert_eq!(parsed["app"]["withGlobalTauri"], serde_json::Value::Bool(false));
     }
 
     #[test]

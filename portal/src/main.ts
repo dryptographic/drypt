@@ -1,6 +1,6 @@
 import "./styles.css";
 import "./screens/welcome.css";
-import { desktopSettings, nodeToken } from "./desktop";
+import { desktopSettings, getSecret, isDesktop, nodeToken, setSecret } from "./desktop";
 import { mountTitlebar } from "./titlebar";
 import { setAuthToken, setEndpoint, setTransport } from "./rpc";
 import { loadWasmNode } from "./wasm";
@@ -10,6 +10,7 @@ import { mountWelcome } from "./screens/welcome";
 import { mountHome } from "./screens/home";
 import { mountSettings } from "./screens/settings";
 import { mountTrade } from "./screens/trade";
+import { mountCoin } from "./screens/coin";
 import { mountVault } from "./screens/vault";
 import { mountWallet } from "./screens/wallet";
 import { mountNodeStatus } from "./node-status";
@@ -21,7 +22,7 @@ import { mountVaultGate } from "./vault-gate";
 import { mountIdentityGate } from "./identity-gate";
 import { createIdleLock, idleMsFor, lockNow, type IdleLock } from "./lock";
 import { mountPalette } from "./palette";
-import { loadSettings, subscribeSettings } from "./settings";
+import { loadSettings, subscribeSettings, takeLegacyNodeToken } from "./settings";
 import { el } from "./ui";
 
 type Screen = {
@@ -29,11 +30,15 @@ type Screen = {
   label: string;
   group: string;
   mount: (root: HTMLElement) => () => void;
+  /** Reachable by hash, but not listed in the rail or the palette. */
+  hidden?: boolean;
 };
 
 const screens: Screen[] = [
-  { id: "welcome", label: "Welcome", group: "Start", mount: mountWelcome },
   { id: "home", label: "Home", group: "Start", mount: mountHome },
+  // The long-form welcome page stays reachable by hash, but the launch is Home:
+  // a returning user should not scroll a manifesto to reach their wallet.
+  { id: "welcome", label: "Welcome", group: "Start", mount: mountWelcome, hidden: true },
   { id: "wallet", label: "Wallet", group: "Money", mount: mountWallet },
   { id: "create", label: "Create", group: "Money", mount: mountAssets },
   { id: "market", label: "Market", group: "Trade", mount: mountTrade },
@@ -121,19 +126,14 @@ const rail = el("nav", { class: "rail", "aria-label": "Screens" });
 const railLinks = new Map<string, HTMLAnchorElement>();
 const railGroups = new Map<string, HTMLElement>();
 for (const screen of screens) {
+  if (screen.hidden) continue;
   let group = railGroups.get(screen.group);
   if (!group) {
     group = el("div", { class: "rail-group" }, el("p", { class: "rail-label" }, screen.group));
     railGroups.set(screen.group, group);
     rail.append(group);
   }
-  const number = String(screens.indexOf(screen) + 1).padStart(2, "0");
-  const link = el(
-    "a",
-    { class: "rail-link", href: `#/${screen.id}` },
-    el("span", { class: "rail-index", "aria-hidden": "true" }, number),
-    screen.label,
-  );
+  const link = el("a", { class: "rail-link", href: `#/${screen.id}` }, screen.label);
   railLinks.set(screen.id, link);
   group.append(link);
 }
@@ -151,11 +151,13 @@ lockButton.addEventListener("click", lockNow);
 
 const palette = mountPalette(
   [
-    ...screens.map((screen) => ({
-      id: `screen:${screen.id}`,
-      label: screen.label,
-      group: screen.group,
-    })),
+    ...screens
+      .filter((screen) => !screen.hidden)
+      .map((screen) => ({
+        id: `screen:${screen.id}`,
+        label: screen.label,
+        group: screen.group,
+      })),
     { id: "action:lock", label: "Lock the vault", group: "Action" },
   ],
   (item) => {
@@ -220,29 +222,24 @@ try {
 
 let cleanup: (() => void) | null = null;
 
-function active(): string {
+type Route = { id: string; coin?: string };
+
+function active(): Route {
   // A hash may carry a query (`#/market?asset=<id>`), so route on its path.
   const id = location.hash.replace(/^#\/?/, "").split("?")[0];
   // The empty hash is the launch landing; an unknown route still falls to Home.
-  if (!id) return "welcome";
+  if (!id) return { id: "home" };
+  // One coin has its own page: `#/asset/<64 hex>`.
+  const coin = /^asset\/([0-9a-f]{64})$/i.exec(id);
+  if (coin) return { id: "coin", coin: coin[1].toLowerCase() };
   const canonical = ALIASES[id] ?? id;
-  return screens.some((screen) => screen.id === canonical) ? canonical : "home";
+  return { id: screens.some((screen) => screen.id === canonical) ? canonical : "home" };
 }
 
-function render(): void {
-  cleanup?.();
-  cleanup = null;
-  const id = active();
-  for (const [screenId, link] of railLinks) {
-    if (screenId === id) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
-  }
-  screenRoot.replaceChildren();
-  screenRoot.dataset.screen = id;
-  const screen = screens.find((candidate) => candidate.id === id);
-  if (!screen) return;
+/** Mounts one screen, painting a readable failure instead of a blank one. */
+function mountScreen(mount: (root: HTMLElement) => () => void): void {
   try {
-    cleanup = screen.mount(screenRoot);
+    cleanup = mount(screenRoot);
   } catch (error) {
     screenRoot.replaceChildren(
       el(
@@ -253,6 +250,25 @@ function render(): void {
       ),
     );
   }
+}
+
+function render(): void {
+  cleanup?.();
+  cleanup = null;
+  const route = active();
+  for (const [screenId, link] of railLinks) {
+    if (screenId === route.id) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  screenRoot.replaceChildren();
+  screenRoot.dataset.screen = route.id;
+  const coin = route.coin;
+  if (coin) {
+    mountScreen((into) => mountCoin(into, coin));
+    return;
+  }
+  const screen = screens.find((candidate) => candidate.id === route.id);
+  if (screen) mountScreen(screen.mount);
 }
 
 window.addEventListener("hashchange", () => {
@@ -338,7 +354,19 @@ async function boot(): Promise<void> {
     const settings = await desktopSettings();
     if (settings) setEndpoint(settings.node_endpoint);
     if (preferences.nodeEndpoint) setEndpoint(preferences.nodeEndpoint);
-    if (preferences.nodeToken) setAuthToken(preferences.nodeToken);
+    // A token saved by an older build leaves localStorage here: the desktop
+    // moves it to the keychain, the browser keeps it for this session only.
+    const legacyToken = takeLegacyNodeToken();
+    if (isDesktop()) {
+      const stored = await getSecret("node.token");
+      if (stored) {
+        setAuthToken(stored);
+      } else if (legacyToken && (await setSecret("node.token", legacyToken))) {
+        setAuthToken(legacyToken);
+      }
+    } else if (legacyToken) {
+      setAuthToken(legacyToken);
+    }
     if (preferences.transport === "wasm" || import.meta.env.VITE_DRYPT_TRANSPORT === "wasm") {
       try {
         if (await loadWasmNode()) setTransport("wasm");

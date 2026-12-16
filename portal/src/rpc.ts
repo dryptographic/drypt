@@ -29,6 +29,7 @@ import type {
 } from "./sandbox";
 import { handleWasm } from "./wasm";
 import {
+  RpcCode,
   assetRequest,
   assetsRequest,
   blockRequest,
@@ -77,12 +78,13 @@ export type {
   VaultState,
 } from "./sandbox";
 
-let endpoint: string = import.meta.env.VITE_DRYPT_ENDPOINT ?? "";
+// Vite defines `import.meta.env`; other runtimes (the test harness) do not.
+let endpoint: string = import.meta.env?.VITE_DRYPT_ENDPOINT ?? "";
 
 let transport: "http" | "wasm" = "http";
 
 /** The bearer token `drypt serve` requires when DRYPT_SERVE_TOKEN is set. */
-let authToken: string = import.meta.env.VITE_DRYPT_TOKEN ?? "";
+let authToken: string = import.meta.env?.VITE_DRYPT_TOKEN ?? "";
 
 /**
  * Selects where `/rpc` requests run: the HTTP node (default) or the in-page
@@ -113,6 +115,11 @@ export function nodeEndpoint(): string {
  */
 export function setAuthToken(token: string): void {
   authToken = token.trim();
+}
+
+/** The bearer token this session sends; empty when none is set. */
+export function currentAuthToken(): string {
+  return authToken;
 }
 
 function authHeaders(): Record<string, string> {
@@ -187,8 +194,49 @@ async function post(path: string, body: unknown): Promise<unknown> {
   }
 }
 
+/**
+ * A node answer that carried an error envelope, with its code kept.
+ *
+ * The code is the contract's own classification (`RpcCode`), so a caller can
+ * tell a rejected block from an unreadable request without matching on the
+ * message text, which is free-form.
+ */
+export class RpcFailure extends Error {
+  readonly code: number;
+
+  constructor(error: RpcError) {
+    super(error.message);
+    this.name = "RpcFailure";
+    this.code = error.code;
+  }
+}
+
 function failed(envelope: { error: RpcError }): Error {
-  return new Error(envelope.error.message);
+  return new RpcFailure(envelope.error);
+}
+
+/**
+ * One sentence for a failed node call, naming the class of failure when the
+ * node said which one it was. Ordinary errors pass through unchanged.
+ */
+export function rpcDetail(error: unknown): string {
+  if (!(error instanceof RpcFailure)) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  switch (error.code) {
+    case RpcCode.UNKNOWN_NOTE:
+      return `The node does not know that note: ${error.message}`;
+    case RpcCode.BLOCK_REJECTED:
+      return `The node rejected the block: ${error.message}`;
+    case RpcCode.PARSE_ERROR:
+      return `The node could not read the request: ${error.message}`;
+    case RpcCode.INVALID_REQUEST:
+      return `The node refused the request: ${error.message}`;
+    case RpcCode.INTERNAL:
+      return `The node failed internally: ${error.message}`;
+    default:
+      return error.message;
+  }
 }
 
 /** The HTTP surface this portal needs from a node. */

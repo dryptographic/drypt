@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 9/222 tasks open · updated 2026-12-16T11:09:17.827Z
+> dabba perpetual ledger — 12/239 tasks open · updated 2026-12-16T19:56:03.593Z
 
 ## Goal
 
@@ -234,6 +234,23 @@ the protocol underneath it.
 - [x] Verify: cargo tests, portal typecheck + tests
 - [x] Re-render animation artifacts and check gates
 - [x] Commit the finished work locally
+- [x] Directory journal: journal only accepted mutations, distinct internal record type, regression test
+- [x] Desktop hardening: secret name allow-list, devtools debug-only, typed bridge over withGlobalTauri
+- [x] node-status: surface RPC failures instead of swallowing them
+- [x] rpc.ts: typed RpcFailure with code; branch on known-miss codes
+- [x] Settings token out of plaintext localStorage + test probes /rpc
+- [x] Settings: profile-deletion guard + export, per-section save
+- [x] Assets: opening-holding unit conversion, markPublished preserved on catch
+- [x] Trade: allSettled slices, per-card feedback, disarm on pair change
+- [x] Watch: clearWatchAccount + wallet watch-mode lifecycle
+- [x] Wallet: reorder, no magic defaults, Max control, key wrapping
+- [x] Navigation: drop Welcome route + numeric prefixes, Home default
+- [x] Design system: STALPH display-only, contrast fix
+- [x] Web CSP aligned with desktop
+- [x] Sandbox fixtures rendered from Rust and decoded in portal tests
+- [~] Creator Coin Page (#/asset/<id>)
+- [ ] Write looping handoff prompt file
+- [ ] Verify: cargo test --workspace, pnpm typecheck, pnpm test
 
 ## State
 
@@ -597,9 +614,33 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 9/222 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-work…
+/daloop continue the HANDOFF.md ledger in this repo — 12/239 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
 
 ## Log
+
+### 2026-12-16T19:56:03.593Z — session close (think)
+- closed by: prose · tasks 227/239 done
+- - **Baseline** — From `drypt/`, create `feat/molecular-network`; run `cargo test --workspace`, `pnpm -C portal typecheck`, `pnpm -C portal test`, `pnpm -C portal build`; record the result in `docs/pla
+
+### 2026-12-16T15:38:05.230Z — session close (write)
+- closed by: done · tasks 227/239 done
+- Every implementable item of the plan is finished and verified. - This session closed the last three: item 17, a typed bridge over Tauri's injected `__TAURI_INTERNALS__.invoke` (what the official API w
+
+### 2026-12-16T15:10:55.874Z — session close (write)
+- closed by: pause · tasks 227/239 done
+- paused after 3 iterations
+
+### 2026-12-16T15:04:39.497Z — session close (write)
+- closed by: prose · tasks 227/239 done
+- - **Node** — `handle_directory` now journals only `register`, and the replay-only `reset` wipe is gone, so neither a new nor a pre-existing journal can erase the directory; `a_refused_directory_reset_
+
+### 2026-12-16T12:26:39.129Z — session close (think)
+- closed by: prose · tasks 213/222 done
+- - Fix the directory journal: in `crates/drypt-cli/src/lib.rs`, move `record_if_mutating` to after a successful action in `handle_directory` (currently `:1731-1735`), and replace the replayed `"reset"`
+
+### 2026-12-16T11:13:05.171Z — session close (think)
+- closed by: done · tasks 213/222 done
+- Latest work is committed on main (ahead 7 of origin/main) but could not be pushed from this sandbox. - **Git** — committed the pending ledger update as fb8eb4a ("docs: session-close ledger update"); m
 
 ### 2026-12-16T11:09:17.827Z — session close (write)
 - closed by: prose · tasks 213/222 done
@@ -753,24 +794,3 @@ audit and a push (no remote in this sandbox).
 ### 2026-12-15T00:21:25.214Z — session close (think)
 - closed by: done · tasks 167/168 done
 - The remaining HANDOFF work was a stale checklist: every open item had already shipped in `a3a6ea1`, so I re-verified each one at HEAD and reconciled the ledger. **Verified, then checked off** — offi
-
-### 2026-12-15T00:20:21Z — loop session 28 (write)
-- Reconciled the last public-readiness checklist against HEAD: every open item (mark, create flow, QR payloads, README/doc hygiene, verify) was already shipped in a3a6ea1 but still sat open; each was re-verified before checking it off.
-- Verified: portal typecheck exit 0, 120 tests pass, production build green; `cargo test -p drypt-wasm` 17 pass; the icon generator reproduces `icon.png`/`Drypt.icns` pixel-identical (AE 0 / RMSE 0: the byte diff is encoder metadata, so the committed binaries were restored); audit snapshot 11/11 OK.
-- The three remote items are resolved by the standing decision: drypt stays local-only (2026-12-12), so no push is planned. One task remains open in the ledger: the external audit of `drypt-crypto` and the stable-unit math, which needs a human auditor.
-
-### 2026-12-14T23:45:50.749Z — session close (write)
-- closed by: done · tasks 157/168 done
-- GitHub App permission recommendation for dabba CLI delivered. **Decision first** — user-to-server (device flow) vs installation token determines whose access the CLI carries; most CLIs want device f
-
-### 2026-12-14T23:41:03.183Z — session close (write)
-- closed by: done · tasks 157/168 done
-- Answered the GitHub access question and the PAT walkthrough; typecheck green. **Access check** — the GitHub tools are already authenticated as `thetabbicat`, but `org:thaypley` and `org:dryptographi
-
-### 2026-12-14T23:36:23.212Z — session close (write)
-- closed by: pause · tasks 157/168 done
-- paused after 4 iterations
-
-### 2026-12-14T23:31:45.573Z — session close (write)
-- closed by: prose · tasks 157/168 done
-- cd /Users/wazuaz/workspace/drypt && git push -u origin main

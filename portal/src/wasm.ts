@@ -122,7 +122,7 @@ async function load(url: string): Promise<WasmGlue | null> {
   // In dev, Vite appends `?import` to this dynamic import and refuses to
   // serve a `public/` file that way, logging a 500 before the fallback runs.
   // Take the blob-module path directly; the built app imports the glue as-is.
-  if (import.meta.env.DEV) return loadFromSource(url);
+  if (import.meta.env?.DEV) return loadFromSource(url);
   try {
     const imported = (await import(/* @vite-ignore */ url)) as WasmGlue;
     await imported.default();

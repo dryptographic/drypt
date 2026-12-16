@@ -2,9 +2,9 @@
  * Portal preferences: how the app locks, what it shows, and where it dials.
  *
  * These are preferences, not custody: they live unencrypted in localStorage so
- * the shell can read them before the vault gate renders. The node token is the
- * one secret here, and the settings screen says so plainly: the desktop shell
- * keeps its own per-launch token in the keychain instead.
+ * the shell can read them before the vault gate renders. The node token is
+ * deliberately not one of them: the desktop shell keeps it in the OS keychain
+ * and a browser keeps it for the session only (`main.ts`).
  */
 
 export type Transport = "http" | "wasm";
@@ -19,8 +19,6 @@ export type PortalSettings = {
   /** Node base URL; empty keeps the build default (or the Vite proxy). */
   nodeEndpoint: string;
   transport: Transport;
-  /** Bearer token for a node started with DRYPT_SERVE_TOKEN. */
-  nodeToken: string;
 };
 
 export const SETTINGS_KEY = "drypt.settings.v1";
@@ -31,7 +29,6 @@ export const DEFAULTS: PortalSettings = {
   hideBalances: false,
   nodeEndpoint: "",
   transport: "http",
-  nodeToken: "",
 };
 
 /** The idle choices offered by the settings screen, in minutes. */
@@ -62,7 +59,6 @@ function decode(raw: string | null): PortalSettings {
       typeof value.hideBalances === "boolean" ? value.hideBalances : DEFAULTS.hideBalances,
     nodeEndpoint: typeof value.nodeEndpoint === "string" ? value.nodeEndpoint : "",
     transport: value.transport === "wasm" ? "wasm" : "http",
-    nodeToken: typeof value.nodeToken === "string" ? value.nodeToken : "",
   };
 }
 
@@ -71,6 +67,30 @@ export function loadSettings(storage: SettingsStorage = localStorage): PortalSet
     return decode(storage.getItem(SETTINGS_KEY));
   } catch {
     return { ...DEFAULTS };
+  }
+}
+
+/**
+ * Removes a node token written by an older build and returns it.
+ *
+ * Tokens are no longer persisted with the preferences: the caller moves this
+ * one to the keychain (desktop) or keeps it for the session (browser), so a
+ * plaintext bearer token does not survive in localStorage.
+ */
+export function takeLegacyNodeToken(storage: SettingsStorage = localStorage): string {
+  try {
+    const raw = storage.getItem(SETTINGS_KEY);
+    if (raw === null) return "";
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return "";
+    const value = parsed as Record<string, unknown>;
+    if (typeof value.nodeToken !== "string" || value.nodeToken === "") return "";
+    const token = value.nodeToken;
+    delete value.nodeToken;
+    storage.setItem(SETTINGS_KEY, JSON.stringify(value));
+    return token;
+  } catch {
+    return "";
   }
 }
 

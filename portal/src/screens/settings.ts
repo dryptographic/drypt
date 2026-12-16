@@ -4,17 +4,35 @@ import {
   custodyInstalled,
   deleteProfile,
   profileNames,
+  profileSlot,
   readVaultRecord,
+  SLOTS,
   switchProfile,
   VAULT_KEY,
 } from "../custody.ts";
 import { profileLabel } from "../identity.ts";
-import { isDesktop, nodeStart, nodeStatus, nodeStop, nodeToken, setNodeEndpoint } from "../desktop.ts";
+import {
+  deleteSecret,
+  isDesktop,
+  nodeStart,
+  nodeStatus,
+  nodeStop,
+  nodeToken,
+  setNodeEndpoint,
+  setSecret,
+} from "../desktop.ts";
 import { shortHex } from "../format.ts";
 import { loadWatchAccount } from "../watch.ts";
-import { fetchHealth, nodeEndpoint, setAuthToken, setEndpoint, setTransport } from "../rpc.ts";
-import { IDLE_CHOICES, loadSettings, saveSettings, type PortalSettings } from "../settings.ts";
-import { el, message, nodeProblem, problem, screenHead } from "../ui.ts";
+import {
+  currentAuthToken,
+  fetchStatus,
+  nodeEndpoint,
+  setAuthToken,
+  setEndpoint,
+  setTransport,
+} from "../rpc.ts";
+import { IDLE_CHOICES, loadSettings, saveSettings } from "../settings.ts";
+import { arm, el, message, nodeProblem, problem, screenHead } from "../ui.ts";
 
 /**
  * Settings: the vault's lock behavior, what the app shows, where it dials,
@@ -58,36 +76,51 @@ export function mountSettings(root: HTMLElement): () => void {
     type: "password",
     autocomplete: "off",
     placeholder: "bearer token, if the node requires one",
-    value: current.nodeToken,
+    value: currentAuthToken(),
   });
 
-  function collect(): PortalSettings {
-    return {
+  // Each section saves only what it shows: a toggle changed above must not be
+  // carried along by a node Save, and the reverse.
+  const privacySave = el("button", { class: "button", type: "button" }, "Save preferences");
+  const privacyFeedback = el("p", { class: "feedback", "aria-live": "polite" });
+  privacySave.addEventListener("click", () => {
+    saveSettings({
       idleMinutes: Number(idle.value),
       lockOnHide: lockOnHide.checked,
       hideBalances: hideBalances.checked,
-      nodeEndpoint: endpoint.value.trim().replace(/\/+$/, ""),
-      transport: transport.value === "wasm" ? "wasm" : "http",
-      nodeToken: token.value.trim(),
-    };
-  }
+    });
+    privacyFeedback.textContent = "Saved. Lock behavior and display apply immediately.";
+    privacyFeedback.dataset.tone = "ok";
+  });
 
-  const save = el("button", { class: "button", type: "button" }, "Save settings");
+  const save = el("button", { class: "button", type: "button" }, "Save node");
   save.addEventListener("click", () => {
     void (async () => {
       save.disabled = true;
       try {
-        const next = saveSettings(collect());
+        const next = saveSettings({
+          nodeEndpoint: endpoint.value.trim().replace(/\/+$/, ""),
+          transport: transport.value === "wasm" ? "wasm" : "http",
+        });
         setEndpoint(next.nodeEndpoint);
         setTransport(next.transport);
-        setAuthToken(next.nodeToken);
+        const presented = token.value.trim();
+        setAuthToken(presented);
         if (isDesktop()) {
           const stored = await setNodeEndpoint(next.nodeEndpoint);
           if (stored === null && next.nodeEndpoint) {
             throw new Error("The shell did not accept the node endpoint.");
           }
+          // The keychain is the only durable home for a bearer token; the
+          // preferences never hold it.
+          const kept = presented
+            ? await setSecret("node.token", presented)
+            : await deleteSecret("node.token");
+          if (!kept) throw new Error("The shell did not accept the node token.");
         }
-        feedback.textContent = "Saved. Lock behavior and the node apply immediately.";
+        feedback.textContent = isDesktop()
+          ? "Saved. The token is in your keychain."
+          : "Saved. The token is kept for this session only.";
         feedback.dataset.tone = "ok";
       } catch (error) {
         feedback.textContent = message(error);
@@ -105,13 +138,11 @@ export function mountSettings(root: HTMLElement): () => void {
       test.disabled = true;
       testSlot.replaceChildren(el("p", { class: "feedback" }, "Asking the saved node…"));
       try {
-        const health = await fetchHealth();
+        // /health can answer while every real call fails (a stale token, a
+        // half-started node), so the probe is the contract itself.
+        const status = await fetchStatus();
         testSlot.replaceChildren(
-          el(
-            "p",
-            { class: "feedback" },
-            `Answering · ${health.protocol || "no protocol advertised"} · API ${health.api}`,
-          ),
+          el("p", { class: "feedback" }, `Contract answered · height ${status.height}`),
         );
       } catch (error) {
         testSlot.replaceChildren(problem("Node unreachable", nodeProblem(error)));
@@ -257,6 +288,30 @@ export function mountSettings(root: HTMLElement): () => void {
 
   const profilesSlot = el("div", { class: "slot" });
   if (custodyInstalled()) {
+    /** Downloads one profile's sealed slots: restorable only with the same key. */
+    const exportProfile = (name: string): void => {
+      const slots: Record<string, string> = {};
+      for (const slot of SLOTS) {
+        const raw = profileSlot(name, slot);
+        if (raw !== null) slots[slot] = raw;
+      }
+      const kit = {
+        version: 1,
+        kind: "drypt-profile",
+        exportedAt: new Date().toISOString(),
+        profile: name,
+        slots,
+      };
+      const blob = new Blob([JSON.stringify(kit, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const safe = name.replace(/[^a-z0-9_-]+/gi, "-");
+      const link = el("a", {
+        href: url,
+        download: `drypt-profile-${safe}-${new Date().toISOString().slice(0, 10)}.json`,
+      });
+      link.click();
+      URL.revokeObjectURL(url);
+    };
     const paint = (): void => {
       const active = activeProfile();
       const list = el("ul", { class: "notes" });
@@ -272,21 +327,29 @@ export function mountSettings(root: HTMLElement): () => void {
         use.addEventListener("click", () => {
           if (switchProfile(name)) location.reload();
         });
+        const exportButton = el(
+          "button",
+          { class: "copy", type: "button", "aria-label": `Export ${label}` },
+          "export",
+        );
+        exportButton.addEventListener("click", () => exportProfile(name));
         const remove = el(
           "button",
           { class: "copy", type: "button", "aria-label": `Delete ${label}` },
           "remove",
         );
         remove.disabled = isActive;
-        remove.addEventListener("click", () => {
+        // Deletion is irreversible and the vault has no undo: arm it first.
+        arm(remove, () => {
           if (deleteProfile(name)) paint();
-        });
+        }, "confirm delete");
         list.append(
           el(
             "li",
             { class: "note-row" },
             el("span", { class: "grow" }, isActive ? `${label} · active` : label),
             use,
+            exportButton,
             remove,
           ),
         );
@@ -303,6 +366,11 @@ export function mountSettings(root: HTMLElement): () => void {
       });
       profilesSlot.replaceChildren(
         list,
+        el(
+          "p",
+          { class: "card-note" },
+          "An export holds that profile's sealed data: it is only restorable with the same key or passphrase. Deleting without one is permanent.",
+        ),
         el("div", { class: "actions" }, add),
         note,
       );
@@ -358,6 +426,8 @@ export function mountSettings(root: HTMLElement): () => void {
         el("label", { class: "field-check" }, lockOnHide, el("span", {}, "Lock when the window is hidden")),
         el("label", { class: "field-check" }, hideBalances, el("span", {}, "Hide amounts (Home and Wallet)")),
       ),
+      el("div", { class: "actions" }, privacySave),
+      privacyFeedback,
     ),
     el(
       "section",
@@ -366,7 +436,7 @@ export function mountSettings(root: HTMLElement): () => void {
       el(
         "p",
         { class: "card-note" },
-        "Where every screen reads the chain from. Leave the endpoint empty to use this build's default. A remote node should be https; the token is stored on this device.",
+        "Where every screen reads the chain from. Leave the endpoint empty to use this build's default. A remote node should be https; the token goes to your keychain on the desktop and lives only for the session in a browser.",
       ),
       el(
         "div",

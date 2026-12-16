@@ -7,19 +7,10 @@
  * bundled into the portal.
  */
 
-import { isDesktop } from "./desktop";
-
-type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
-
-function bridge(): Invoke | null {
-  const tauri = (window as Window & { __TAURI__?: { core?: { invoke?: Invoke } } }).__TAURI__;
-  const invoke = tauri?.core?.invoke;
-  return typeof invoke === "function" ? invoke : null;
-}
+import { desktopInvoke } from "./desktop";
 
 export function mountTitlebar(): void {
-  if (!isDesktop()) return;
-  const invoke = bridge();
+  const invoke = desktopInvoke();
   if (!invoke) return;
 
   document.body.classList.add("tauri");
@@ -49,8 +40,9 @@ export function mountTitlebar(): void {
 
   const controls = document.createElement("div");
   controls.className = "window-controls";
+  // No devtools button: the release shell does not compile devtools in. The
+  // ⌘⌥I shortcut below stays for debug builds.
   controls.append(
-    control(">_", "Open devtools", () => void invoke("open_devtools")),
     control("–", "Minimize", () => void invoke("window_minimize")),
     control("□", "Maximize or restore", () => void invoke("window_toggle_maximize")),
     control("×", "Close", () => void invoke("window_close")),
@@ -65,7 +57,9 @@ export function mountTitlebar(): void {
   window.addEventListener("keydown", (event) => {
     if (event.metaKey && event.altKey && event.key.toLowerCase() === "i") {
       event.preventDefault();
-      void invoke("open_devtools");
+      // Release shells do not compile devtools in; the command is then
+      // unregistered and the shortcut is simply a no-op.
+      void invoke("open_devtools").catch(() => {});
     }
   });
 }

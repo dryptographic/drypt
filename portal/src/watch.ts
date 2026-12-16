@@ -66,3 +66,11 @@ export function saveWatchAccount(
   const raw = JSON.stringify(decodeWatchAccount(account));
   if (!setCustodyValue("watch", raw)) storage.setItem(STORE_KEY, raw);
 }
+
+/**
+ * Forgets the saved account, so the next load does not reopen a watch the
+ * user abandoned. An empty value decodes as "no account" on read.
+ */
+export function clearWatchAccount(storage: WatchStorage = localStorage): void {
+  if (!setCustodyValue("watch", "")) storage.setItem(STORE_KEY, "");
+}

@@ -126,10 +126,12 @@ export function mountTrade(root: HTMLElement): () => void {
   const poolSlot = el("div", { class: "slot", "aria-live": "polite" });
   const quoteSlot = el("div", { class: "slot", "aria-live": "polite" });
   let stakeState: StakingState | null = null;
+  /** Why the reward account could not be read, when it could not. */
+  let stakeError: string | null = null;
   const stakeSlot = el("div", { class: "slot", "aria-live": "polite" });
   const stakeAmount = el("input", {
     name: "stake-amount",
-    value: "100",
+    placeholder: "amount",
     inputmode: "decimal",
     "aria-label": "Stake amount",
   });
@@ -143,7 +145,11 @@ export function mountTrade(root: HTMLElement): () => void {
   const claimButton = el("button", { class: "button ghost", type: "button" }, "Claim");
   const unstakeButton = el("button", { class: "button ghost", type: "button" }, "Unstake");
   const advanceButton = el("button", { class: "button ghost", type: "button" }, "Advance");
+  // One feedback line per card: a swap refusal must not appear under the
+  // liquidity forms (or the reverse).
   const feedback = el("p", { class: "feedback", "aria-live": "polite" });
+  const swapFeedback = el("p", { class: "feedback", "aria-live": "polite" });
+  const stakeFeedback = el("p", { class: "feedback", "aria-live": "polite" });
 
   const searchInput = el("input", {
     name: "search",
@@ -170,13 +176,13 @@ export function mountTrade(root: HTMLElement): () => void {
   });
   const amountA = el("input", {
     name: "amount-a",
-    value: "100",
+    placeholder: "amount A",
     inputmode: "decimal",
     "aria-label": "Amount of the first asset",
   });
   const amountB = el("input", {
     name: "amount-b",
-    value: "100",
+    placeholder: "amount B",
     inputmode: "decimal",
     "aria-label": "Amount of the second asset",
   });
@@ -235,9 +241,9 @@ export function mountTrade(root: HTMLElement): () => void {
     return ((nativeReserve * 10n ** 18n) / assetReserve).toString();
   }
 
-  function refuse(text: string): void {
-    feedback.textContent = text;
-    feedback.dataset.tone = "error";
+  function refuse(into: HTMLElement, text: string): void {
+    into.textContent = text;
+    into.dataset.tone = "error";
   }
 
   function fillAssets(): void {
@@ -399,11 +405,18 @@ export function mountTrade(root: HTMLElement): () => void {
       );
       name.addEventListener("click", () => select(entry));
       const row = el("tr", selected === entry.id ? { class: "selected" } : {});
+      // The id is the way to one coin's own page; the row click still selects.
+      const page = el(
+        "a",
+        { class: "market-card-id", href: `#/asset/${entry.id}`, title: "Open this coin's page" },
+        shortHex(entry.id),
+      );
+      page.addEventListener("click", (event) => event.stopPropagation());
       row.append(
         el(
           "td",
           {},
-          el("div", { class: "market-coin" }, markCell(entry), el("div", {}, name, el("span", { class: "market-card-id" }, shortHex(entry.id)))),
+          el("div", { class: "market-coin" }, markCell(entry), el("div", {}, name, page)),
         ),
         el("td", { class: "symbol" }, entry.symbol),
         el("td", { class: "issuer" }, entry.issuer ? shortHex(entry.issuer) : "none"),
@@ -915,12 +928,12 @@ export function mountTrade(root: HTMLElement): () => void {
     debounce = window.setTimeout(() => void refreshQuote(), 220);
   }
 
-  async function run(action: AmmAction): Promise<void> {
+  async function run(action: AmmAction, into: HTMLElement): Promise<void> {
     if (busy) return;
     busy = true;
     for (const button of buttons) button.disabled = true;
-    feedback.textContent = "Running…";
-    delete feedback.dataset.tone;
+    into.textContent = "Running…";
+    delete into.dataset.tone;
     generation += 1;
     try {
       const state: AmmState = await amm(action);
@@ -934,23 +947,28 @@ export function mountTrade(root: HTMLElement): () => void {
       renderDetail();
       renderWaves();
       if (state.error) {
-        refuse(state.error);
+        refuse(into, state.error);
       } else {
-        feedback.textContent = state.event ?? "";
-        if (state.event) feedback.dataset.tone = "ok";
-        else delete feedback.dataset.tone;
+        into.textContent = state.event ?? "";
+        if (state.event) into.dataset.tone = "ok";
+        else delete into.dataset.tone;
         scheduleQuote();
       }
     } catch (error) {
-      refuse(message(error));
+      refuse(into, message(error));
     } finally {
       busy = false;
       for (const button of buttons) button.disabled = false;
     }
   }
 
+  // An armed destructive button belongs to the pair it was armed on.
+  let disarmRemoval: () => void = () => {};
+  let disarmReset: () => void = () => {};
   for (const select of [assetA, assetB]) {
     select.addEventListener("change", () => {
+      disarmRemoval();
+      disarmReset();
       fillFrom();
       renderPool();
       scheduleQuote();
@@ -963,7 +981,7 @@ export function mountTrade(root: HTMLElement): () => void {
 
   stakeButton.addEventListener("click", () => {
     const amount = positive(stakeAmount);
-    if (amount === null) return refuse("Amount is a positive decimal.");
+    if (amount === null) return refuse(stakeFeedback, "Amount is a positive decimal.");
     void runStaking({ action: "stake", amount });
   });
   claimButton.addEventListener("click", () => void runStaking({ action: "claim" }));
@@ -971,74 +989,83 @@ export function mountTrade(root: HTMLElement): () => void {
   advanceButton.addEventListener("click", () => {
     const height = Number.parseInt(heightInput.value, 10);
     if (!Number.isSafeInteger(height) || height < 0) {
-      return refuse("Block height is a non-negative integer.");
+      return refuse(stakeFeedback, "Block height is a non-negative integer.");
     }
     void runStaking({ action: "advance", height });
   });
 
   swapButton.addEventListener("click", () => {
     const pair = currentPair();
-    if (!pair) return refuse("Pick two different assets.");
+    if (!pair) return refuse(swapFeedback, "Pick two different assets.");
     const amount = positive(amountIn);
-    if (amount === null) return refuse("Amount is a positive decimal.");
+    if (amount === null) return refuse(swapFeedback, "Amount is a positive decimal.");
     const bps = bpsFromPercent(slippage.value);
-    if (bps === null) return refuse("Slippage is a percent from 0 to 100.");
-    void run({
-      action: "swap",
-      asset_a: pair.a,
-      asset_b: pair.b,
-      side: from.value === "b" ? "b" : "a",
-      amount,
-      tolerance_bps: bps,
-    });
+    if (bps === null) return refuse(swapFeedback, "Slippage is a percent from 0 to 100.");
+    void run(
+      {
+        action: "swap",
+        asset_a: pair.a,
+        asset_b: pair.b,
+        side: from.value === "b" ? "b" : "a",
+        amount,
+        tolerance_bps: bps,
+      },
+      swapFeedback,
+    );
   });
 
   addButton.addEventListener("click", () => {
     const pair = currentPair();
-    if (!pair) return refuse("Pick two different assets.");
+    if (!pair) return refuse(feedback, "Pick two different assets.");
     const a = positive(amountA);
     const b = positive(amountB);
-    if (a === null || b === null) return refuse("Both amounts are positive decimals.");
-    void run({ action: "add", asset_a: pair.a, asset_b: pair.b, amount_a: a, amount_b: b });
+    if (a === null || b === null) return refuse(feedback, "Both amounts are positive decimals.");
+    void run(
+      { action: "add", asset_a: pair.a, asset_b: pair.b, amount_a: a, amount_b: b },
+      feedback,
+    );
   });
 
   /** The removal input, or null after reporting why it is not usable. */
   function removal(): { pair: { a: string; b: string }; shares: string } | null {
     const pair = currentPair();
     if (!pair) {
-      refuse("Pick two different assets.");
+      refuse(feedback, "Pick two different assets.");
       return null;
     }
     const parsed = positive(shares);
     if (parsed === null) {
-      refuse("Shares are a positive decimal.");
+      refuse(feedback, "Shares are a positive decimal.");
       return null;
     }
     return { pair, shares: parsed };
   }
 
-  arm(
+  disarmRemoval = arm(
     removeButton,
     () => {
       const pending = removal();
       if (pending) {
-        void run({
-          action: "remove",
-          asset_a: pending.pair.a,
-          asset_b: pending.pair.b,
-          shares: pending.shares,
-        });
+        void run(
+          {
+            action: "remove",
+            asset_a: pending.pair.a,
+            asset_b: pending.pair.b,
+            shares: pending.shares,
+          },
+          feedback,
+        );
       }
     },
     "confirm removal",
     () => removal() !== null,
   );
 
-  arm(
+  disarmReset = arm(
     resetButton,
     () => {
       const pair = currentPair();
-      void run(pair ? { action: "reset", asset_a: pair.a, asset_b: pair.b } : { action: "reset" });
+      void run(pair ? { action: "reset", asset_a: pair.a, asset_b: pair.b } : { action: "reset" }, feedback);
     },
     "erase the pool",
   );
@@ -1066,7 +1093,11 @@ export function mountTrade(root: HTMLElement): () => void {
 
   function renderStaking(): void {
     if (!stakeState) {
-      stakeSlot.replaceChildren(el("p", { class: "card-note" }, "Reading the reward account…"));
+      stakeSlot.replaceChildren(
+        stakeError
+          ? problem("Rewards unreachable", stakeError, () => void load())
+          : el("p", { class: "card-note" }, "Reading the reward account…"),
+      );
       return;
     }
     const stats = el("dl", { class: "stats" });
@@ -1115,44 +1146,54 @@ export function mountTrade(root: HTMLElement): () => void {
   async function runStaking(action: StakingAction): Promise<void> {
     try {
       stakeState = await staking(action);
+      stakeError = null;
       heightInput.value = stakeState.height;
       renderStaking();
     } catch (error) {
-      refuse(message(error));
+      refuse(stakeFeedback, message(error));
     }
   }
 
   async function load(): Promise<void> {
     registrySlot.replaceChildren(spinner("Reading the minted registry…"));
-    try {
-      const [state, registryState, stake] = await Promise.all([
-        amm({ action: "status" }),
-        asset({ action: "status" }),
-        staking({ action: "status" }),
-      ]);
-      stakeState = stake;
-      heightInput.value = stake.height;
-      registry = registryState.assets;
+    // Three independent sandboxes: one outage must not blank the others.
+    const [poolResult, registryResult, stakeResult] = await Promise.allSettled([
+      amm({ action: "status" }),
+      asset({ action: "status" }),
+      staking({ action: "status" }),
+    ]);
+    if (stakeResult.status === "fulfilled") {
+      stakeError = null;
+      stakeState = stakeResult.value;
+      heightInput.value = stakeState.height;
+    } else {
+      stakeState = null;
+      stakeError = nodeProblem(stakeResult.reason);
+    }
+    if (poolResult.status === "fulfilled") {
+      pools = poolResult.value.pools;
+      if (poolResult.value.error) feedback.textContent = poolResult.value.error;
+    }
+    if (registryResult.status === "fulfilled") {
+      registry = registryResult.value.assets;
       fillAssets();
       fillFrom();
-      pools = state.pools;
-      if (state.error) feedback.textContent = state.error;
-      samplePrices();
       renderRegistry();
-      renderDetail();
-      renderPool();
-      renderQuote();
-      renderStaking();
-      renderWaves();
-      scheduleQuote();
-      void loadMarks();
-      void loadWaveHistory();
-      void loadFeed();
-    } catch (error) {
+    } else {
       registrySlot.replaceChildren(
-        problem("Market unreachable", nodeProblem(error), () => void load()),
+        problem("Minted registry unreachable", nodeProblem(registryResult.reason), () => void load()),
       );
     }
+    samplePrices();
+    renderDetail();
+    renderPool();
+    renderQuote();
+    renderStaking();
+    renderWaves();
+    scheduleQuote();
+    void loadMarks();
+    void loadWaveHistory();
+    void loadFeed();
   }
 
   root.append(
@@ -1193,6 +1234,7 @@ export function mountTrade(root: HTMLElement): () => void {
         el("label", { class: "field" }, el("span", {}, "Slippage %"), slippage),
       ),
       quoteSlot,
+      swapFeedback,
       el("div", { class: "actions" }, swapButton),
     ),
     stakeSlot,
@@ -1212,6 +1254,7 @@ export function mountTrade(root: HTMLElement): () => void {
         el("label", { class: "field" }, el("span", {}, "Block height"), heightInput),
       ),
       el("div", { class: "actions" }, stakeButton, claimButton, unstakeButton, advanceButton),
+      stakeFeedback,
     ),
     el(
       "section",

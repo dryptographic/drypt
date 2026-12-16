@@ -9,6 +9,7 @@ import test from "node:test";
 import { releaseCustody } from "../src/custody.ts";
 import {
   STORE_KEY,
+  clearWatchAccount,
   decodeWatchAccount,
   loadWatchAccount,
   saveWatchAccount,
@@ -76,4 +77,12 @@ test("a watch account round-trips through storage, and a tampered one is dropped
 
   storage.setItem(STORE_KEY, "{");
   assert.equal(loadWatchAccount(storage), null, "unreadable JSON is dropped");
+});
+
+test("clearing the watch account makes the next load stop watching", () => {
+  releaseCustody();
+  const storage = new Memory();
+  saveWatchAccount(ACCOUNT, storage);
+  clearWatchAccount(storage);
+  assert.equal(loadWatchAccount(storage), null);
 });

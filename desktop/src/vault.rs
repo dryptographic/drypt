@@ -101,6 +101,15 @@ impl<S: SecretStore> Vault<S> {
         self.status()
     }
 
+    /// Erases the master key at rest and drops the session copy: every sealed
+    /// document becomes unrecoverable. This is the one destructive vault
+    /// operation, kept here so the webview never addresses the key by name.
+    pub fn forget(&self) -> Result<VaultStatus, VaultError> {
+        self.secrets.delete(MASTER_KEY)?;
+        *self.key.lock().unwrap() = None;
+        self.status()
+    }
+
     fn cipher(&self) -> Result<ChaCha20Poly1305, VaultError> {
         let key = self.key.lock().unwrap();
         let key = key.as_ref().ok_or(VaultError::Locked)?;
@@ -179,6 +188,16 @@ mod tests {
         assert!(matches!(other.open(&sealed), Err(VaultError::WrongKey)));
         assert!(matches!(other.open("zz"), Err(VaultError::Token)));
         assert!(matches!(other.open("00"), Err(VaultError::Token)));
+    }
+
+    #[test]
+    fn forget_erases_the_master_key() {
+        let vault = Vault::new(MemoryStore::default());
+        vault.init().unwrap();
+        let status = vault.forget().unwrap();
+        assert!(!status.initialized && !status.unlocked);
+        assert!(vault.secrets.get(MASTER_KEY).unwrap().is_none());
+        assert!(matches!(vault.unlock(), Err(VaultError::Uninitialized)));
     }
 
     #[test]

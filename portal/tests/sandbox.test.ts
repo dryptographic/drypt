@@ -1,14 +1,18 @@
 /**
- * Strict decoders for the `/vault` and `/amm` sandboxes.
+ * Strict decoders for the sandbox routes.
  *
  * These shapes are served by `drypt serve` (crates/drypt-cli), not by
- * `drypt-rpc`, so they have no Rust-rendered fixture: the cases below are the
- * exact JSON the handlers emit, including their nullable fields.
+ * `drypt-rpc`. The golden shapes come from the Rust-rendered fixture
+ * (`crates/drypt-cli/tests/fixtures/sandbox.json`); the hand-written cases
+ * below stay as the rejection corpus. Regenerate the fixture after an
+ * intentional shape change with
+ * `DRYPT_UPDATE_SANDBOX_FIXTURE=1 cargo test -p drypt-cli --test sandbox_fixture`.
  *
  * Run with `pnpm -C portal test`.
  */
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -18,6 +22,32 @@ import {
   decodeDirectoryState,
   decodeVaultState,
 } from "../src/sandbox.ts";
+
+/** The shapes the Rust handlers actually emitted, keyed by route and case. */
+const fixture: Record<string, Record<string, unknown>> = JSON.parse(
+  readFileSync(
+    new URL("../../crates/drypt-cli/tests/fixtures/sandbox.json", import.meta.url),
+    "utf8",
+  ),
+);
+
+test("every shape the Rust handlers emit decodes unchanged", () => {
+  const decoders: Record<string, (value: unknown) => unknown> = {
+    vault: decodeVaultState,
+    amm: decodeAmmState,
+    staking: decodeStakingState,
+    asset: decodeAssetState,
+    directory: decodeDirectoryState,
+  };
+  for (const [route, cases] of Object.entries(fixture)) {
+    if (route === "comment") continue;
+    const decode = decoders[route];
+    assert.ok(decode, `no decoder for the fixture's ${route} route`);
+    for (const [name, value] of Object.entries(cases)) {
+      assert.deepEqual(decode(value), value, `${route}.${name}`);
+    }
+  }
+});
 
 const vaultState = {
   vault: { collateral: "200000000000000000000", debt: "100000000000000000000" },

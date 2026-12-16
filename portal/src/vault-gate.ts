@@ -21,7 +21,7 @@ import {
 	type VaultRecord,
 } from "./custody.ts";
 import {
-  deleteSecret,
+  vaultForget,
   isDesktop,
   vaultInit,
   vaultOpen,
@@ -220,7 +220,7 @@ export function mountVaultGate(): Promise<void> {
         }
         void (async () => {
           localStorage.removeItem(VAULT_KEY);
-          await deleteSecret("vault.master");
+          await vaultForget();
           location.reload();
         })();
       });
@@ -425,7 +425,7 @@ export function mountVaultGate(): Promise<void> {
 	        }
 	        void (async () => {
 	          localStorage.removeItem(VAULT_KEY);
-	          if (isDesktop()) await deleteSecret("vault.master");
+	          if (isDesktop()) await vaultForget();
 	          location.reload();
 	        })();
 	      });

@@ -1,0 +1,266 @@
+{
+  "amm": {
+    "added": {
+      "error": null,
+      "event": "added 100 A + 100 B · 100 shares",
+      "pools": [
+        {
+          "pair": {
+            "a": "0101010101010101010101010101010101010101010101010101010101010101",
+            "b": "0202020202020202020202020202020202020202020202020202020202020202"
+          },
+          "pool": {
+            "a": "100000000000000000000",
+            "b": "100000000000000000000",
+            "shares": "100000000000000000000"
+          },
+          "price": "1000000000000000000"
+        }
+      ],
+      "quote": null
+    },
+    "empty": {
+      "error": null,
+      "event": null,
+      "pools": [],
+      "quote": null
+    },
+    "quoted": {
+      "error": null,
+      "event": null,
+      "pools": [
+        {
+          "pair": {
+            "a": "0101010101010101010101010101010101010101010101010101010101010101",
+            "b": "0202020202020202020202020202020202020202020202020202020202020202"
+          },
+          "pool": {
+            "a": "100000000000000000000",
+            "b": "100000000000000000000",
+            "shares": "100000000000000000000"
+          },
+          "price": "1000000000000000000"
+        }
+      ],
+      "quote": {
+        "amount_in": "1000000000000000000",
+        "amount_out": "987158034397061298",
+        "fee": "3000000000000000",
+        "lp_fee": "2500000000000000",
+        "price_impact": "12841965602938702",
+        "reward_fee": "500000000000000"
+      }
+    },
+    "refused": {
+      "error": "no pool for this pair",
+      "event": null,
+      "pools": [
+        {
+          "pair": {
+            "a": "0101010101010101010101010101010101010101010101010101010101010101",
+            "b": "0202020202020202020202020202020202020202020202020202020202020202"
+          },
+          "pool": {
+            "a": "100000000000000000000",
+            "b": "100000000000000000000",
+            "shares": "100000000000000000000"
+          },
+          "price": "1000000000000000000"
+        }
+      ],
+      "quote": null
+    }
+  },
+  "asset": {
+    "refused": {
+      "assets": [
+        {
+          "decimals": 0,
+          "id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "issuer": null,
+          "mark": null,
+          "minted": "0",
+          "name": "drypt",
+          "renounced": false,
+          "symbol": "drypt"
+        },
+        {
+          "decimals": 6,
+          "id": "98b3c471d3aa9c20c9a4ef84a328b10e8e6c39822839b9f4846585dc0a5f7866",
+          "issuer": null,
+          "mark": null,
+          "minted": "0",
+          "name": "Solar",
+          "renounced": false,
+          "symbol": "SOLR"
+        }
+      ],
+      "error": "asset 0909090909090909090909090909090909090909090909090909090909090909 is not registered",
+      "event": null,
+      "minted": null
+    },
+    "registered": {
+      "assets": [
+        {
+          "decimals": 0,
+          "id": "0000000000000000000000000000000000000000000000000000000000000000",
+          "issuer": null,
+          "mark": null,
+          "minted": "0",
+          "name": "drypt",
+          "renounced": false,
+          "symbol": "drypt"
+        },
+        {
+          "decimals": 6,
+          "id": "98b3c471d3aa9c20c9a4ef84a328b10e8e6c39822839b9f4846585dc0a5f7866",
+          "issuer": null,
+          "mark": null,
+          "minted": "0",
+          "name": "Solar",
+          "renounced": false,
+          "symbol": "SOLR"
+        }
+      ],
+      "error": null,
+      "event": "registered SOLR · 98b3c471d3aa9c20c9a4ef84a328b10e8e6c39822839b9f4846585dc0a5f7866",
+      "minted": null
+    }
+  },
+  "comment": "Rendered by crates/drypt-cli/tests/sandbox_fixture.rs; regenerate with DRYPT_UPDATE_SANDBOX_FIXTURE=1 cargo test -p drypt-cli --test sandbox_fixture.",
+  "directory": {
+    "miss": {
+      "entry": null,
+      "error": null,
+      "event": "no one has claimed @nobody",
+      "handles": []
+    },
+    "status": {
+      "entry": null,
+      "error": null,
+      "event": null,
+      "handles": []
+    }
+  },
+  "staking": {
+    "claimed": {
+      "account": {
+        "claimed": "1000000000000000000",
+        "deposited": "1000000000000000000",
+        "index": "0",
+        "staked": "50000000000000000000"
+      },
+      "error": null,
+      "event": "claimed 1 · stake eae6e4b0…350e",
+      "height": "32",
+      "stakes": [
+        {
+          "accrued": "0",
+          "active": true,
+          "amount": "50000000000000000000",
+          "earning_since": "32",
+          "id": "eae6e4b05260952b09d1fe238810a4f92fe732ab43d8b8a076584bcd9ec9350e",
+          "stake_height": "0",
+          "unlock_height": "720"
+        }
+      ]
+    },
+    "refused": {
+      "account": {
+        "claimed": "1000000000000000000",
+        "deposited": "1000000000000000000",
+        "index": "0",
+        "staked": "50000000000000000000"
+      },
+      "error": "stake is locked until height 720, now 32",
+      "event": null,
+      "height": "32",
+      "stakes": [
+        {
+          "accrued": "0",
+          "active": true,
+          "amount": "50000000000000000000",
+          "earning_since": "32",
+          "id": "eae6e4b05260952b09d1fe238810a4f92fe732ab43d8b8a076584bcd9ec9350e",
+          "stake_height": "0",
+          "unlock_height": "720"
+        }
+      ]
+    },
+    "young": {
+      "account": {
+        "claimed": "0",
+        "deposited": "0",
+        "index": "0",
+        "staked": "0"
+      },
+      "error": null,
+      "event": "froze 50 at 0 · earns from 32 · unlock at 720",
+      "height": "0",
+      "stakes": [
+        {
+          "accrued": "0",
+          "active": false,
+          "amount": "50000000000000000000",
+          "earning_since": "32",
+          "id": "eae6e4b05260952b09d1fe238810a4f92fe732ab43d8b8a076584bcd9ec9350e",
+          "stake_height": "0",
+          "unlock_height": "720"
+        }
+      ]
+    }
+  },
+  "vault": {
+    "minted": {
+      "error": null,
+      "event": "minted 100 DRIP",
+      "pool": {
+        "collateral": "0",
+        "stable": "0"
+      },
+      "pool_share": null,
+      "price": "1000000000000000000",
+      "ratio": "2000000000000000000",
+      "total_collateral": "200000000000000000000",
+      "total_debt": "100000000000000000000",
+      "vault": {
+        "collateral": "200000000000000000000",
+        "debt": "100000000000000000000"
+      }
+    },
+    "opened": {
+      "error": null,
+      "event": "opened vault 1",
+      "pool": {
+        "collateral": "0",
+        "stable": "0"
+      },
+      "pool_share": null,
+      "price": "1000000000000000000",
+      "ratio": null,
+      "total_collateral": "0",
+      "total_debt": "0",
+      "vault": {
+        "collateral": "0",
+        "debt": "0"
+      }
+    },
+    "refused": {
+      "error": "vault would be undercollateralized",
+      "event": null,
+      "pool": {
+        "collateral": "0",
+        "stable": "0"
+      },
+      "pool_share": null,
+      "price": "1000000000000000000",
+      "ratio": "2000000000000000000",
+      "total_collateral": "200000000000000000000",
+      "total_debt": "100000000000000000000",
+      "vault": {
+        "collateral": "200000000000000000000",
+        "debt": "100000000000000000000"
+      }
+    }
+  }
+}

@@ -17,7 +17,7 @@ const POLL_MS = 10_000;
 const OFFLINE_POLL_MS = 5_000;
 const LOG_LINES = 60;
 
-type Phase = "connecting" | "online" | "offline";
+type Phase = "connecting" | "online" | "degraded" | "offline";
 
 type View = {
   phase: Phase;
@@ -118,7 +118,13 @@ export function mountNodeStatus(host: HTMLElement): () => void {
     if (chip.dataset.phase !== next.phase) {
       chip.dataset.phase = next.phase;
       chip.className = `chip node-chip ${
-        next.phase === "online" ? "ok" : next.phase === "offline" ? "danger" : "idle"
+        next.phase === "online"
+          ? "ok"
+          : next.phase === "degraded"
+            ? "warn"
+            : next.phase === "offline"
+              ? "danger"
+              : "idle"
       }`;
     }
     const endpoint = next.endpoint || "the dev proxy";
@@ -152,18 +158,22 @@ export function mountNodeStatus(host: HTMLElement): () => void {
         );
       }
       let height: number | null = null;
+      let degraded: string | null = null;
       try {
         height = (await fetchStatus()).height;
-      } catch {
-        // /health answered; a missing height is a degraded read, not offline.
+      } catch (error) {
+        // /health answered but the contract did not: a stale bearer token or a
+        // half-started node. The chip must not say "online" while every screen
+        // fails, so the reason is carried into the panel.
+        degraded = message(error);
       }
       paint({
-        phase: "online",
+        phase: degraded === null ? "online" : "degraded",
         height,
         endpoint: shell?.endpoint ?? nodeEndpoint(),
         protocol: health.protocol,
         chain: health.chain_id,
-        error: null,
+        error: degraded,
         managed: shell?.running ?? false,
         starting: shell?.starting ?? false,
       });

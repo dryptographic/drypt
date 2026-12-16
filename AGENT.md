@@ -123,6 +123,11 @@ HOME into the workspace:
   decodes it. After an intentional contract change run
   `DRYPT_UPDATE_WIRE_FIXTURES=1 cargo test -p drypt-rpc --test wire_fixture`,
   then update `portal/src/wire.ts`.
+- The sandbox shapes have the same guard at
+  `crates/drypt-cli/tests/fixtures/sandbox.json`: the handlers render it and
+  `portal/tests/sandbox.test.ts` decodes it. Regenerate with
+  `DRYPT_UPDATE_SANDBOX_FIXTURE=1 cargo test -p drypt-cli --test sandbox_fixture`,
+  then update `portal/src/sandbox.ts`.
 
 ## Notes
 

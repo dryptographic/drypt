@@ -98,6 +98,18 @@ export type AssetView = {
 
 export type RpcError = { code: number; message: string };
 
+/**
+ * The node's structured failure codes, mirrored from `RpcError` in
+ * `crates/drypt-rpc`. Callers branch on these instead of matching messages.
+ */
+export const RpcCode = {
+  INVALID_REQUEST: -32600,
+  PARSE_ERROR: -32700,
+  UNKNOWN_NOTE: -32001,
+  BLOCK_REJECTED: -32002,
+  INTERNAL: -32603,
+} as const;
+
 /** A request to a drypt node, tagged by `method` exactly like the Rust enum. */
 export type Request =
   | { method: "status" }

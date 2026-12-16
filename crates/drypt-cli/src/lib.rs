@@ -1728,8 +1728,14 @@ pub fn handle_directory(state: &mut ServeState, body: &str, replay: bool) -> Str
         }
     };
     let action = request["action"].as_str().unwrap_or_default();
-    if !replay {
-        if let Err(error) = record_if_mutating(state, "directory", body) {
+    // `register` is the only mutating action and it is deterministic, so it is
+    // journaled before it runs and a replay reproduces it exactly. Nothing
+    // else is journaled: `status` and `lookup` are polls, and `reset` is not a
+    // public action at all. In particular no request can write a record that a
+    // replay would treat as a privileged wipe: a replay must never do more
+    // than the live request did.
+    if !replay && action == "register" {
+        if let Err(error) = state.record("directory", body) {
             return directory_state(&state.handles, None, None, Some(error));
         }
     }
@@ -1738,14 +1744,10 @@ pub fn handle_directory(state: &mut ServeState, body: &str, replay: bool) -> Str
         "status" => Ok(String::new()),
         "lookup" => lookup_handle(state, &request, &mut entry),
         "register" => register_handle(state, &request, &mut entry),
-		// Clearing every claimed handle is a journal-replay hook, not a
-		// public action: a stranger must not be able to erase the directory.
-		"reset" if replay => {
-			state.handles.clear();
-			Ok("directory reset".into())
-		}
-		"reset" => Err("\"reset\" is not a public action".into()),
-		other => Err(format!("unknown action {other:?}")),
+        // Clearing every claimed handle has no public action: a stranger must
+        // not be able to erase the directory, live or through the journal.
+        "reset" => Err("\"reset\" is not a public action".into()),
+        other => Err(format!("unknown action {other:?}")),
     };
     match outcome {
         Ok(event) => directory_state(&state.handles, entry.as_ref(), Some(event), None),
@@ -3944,6 +3946,56 @@ mod tests {
         let missing = handle_directory(&mut state, r#"{"action":"lookup","handle":"nobody"}"#, false);
         assert!(missing.contains("\"entry\":null"), "{missing}");
         assert!(missing.contains("no one has claimed @nobody"), "{missing}");
+    }
+
+    #[test]
+    fn a_refused_directory_reset_can_never_wipe_on_replay() {
+        let dir = std::env::temp_dir().join(format!("drypt-directory-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let seed = [5u8; 32];
+        let view = kem_keypair(&[7u8; 64]);
+        let spend = kem_keypair(&[9u8; 64]);
+        let normalized = normalize_handle("alice").expect("valid handle");
+        let claim = serde_json::json!({
+            "action": "register",
+            "handle": "alice",
+            "address": {
+                "view_pk": hex::encode(&view.public_key),
+                "spend_pk": hex::encode(&spend.public_key),
+            },
+            "verifying_key": hex::encode(dsa_verifying_key(&seed)),
+            "signature": hex::encode(dsa_sign(
+                &seed,
+                &handle_claim_message(&normalized, &view.public_key, &spend.public_key),
+            )),
+        })
+        .to_string();
+
+        let mut state = serve_state(Some(&dir), None).expect("open");
+        let registered = handle_directory(&mut state, &claim, false);
+        assert!(registered.contains("@alice is yours"), "{registered}");
+
+        // A stranger's reset is refused, and it is not journaled.
+        let refused = handle_directory(&mut state, r#"{"action":"reset"}"#, false);
+        assert!(refused.contains("not a public action"), "{refused}");
+        let journal = std::fs::read_to_string(dir.join(JOURNAL_FILE)).expect("journal");
+        assert!(!journal.contains("reset"), "a refused request reached the journal: {journal}");
+
+        // A journal written by an older build may already hold that refused
+        // reset (every request was journaled before dispatch), and replaying
+        // it must not erase the claims.
+        state
+            .journal
+            .as_mut()
+            .expect("journal")
+            .append("directory", r#"{"action":"reset"}"#)
+            .expect("append");
+        let reopened = serve_state(Some(&dir), None).expect("reopen");
+        assert!(
+            reopened.handles.contains_key("alice"),
+            "a replayed reset erased the directory"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

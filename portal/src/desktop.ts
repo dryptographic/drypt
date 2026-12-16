@@ -1,14 +1,18 @@
 /**
  * Bridge to the drypt desktop shell (Tauri 2).
  *
- * The shell enables `withGlobalTauri`, so its commands are reachable without
- * bundling the Tauri JS API. In a browser every call degrades to `null`/`false`
- * and the portal keeps using the Vite proxy or `VITE_DRYPT_ENDPOINT`.
+ * Tauri injects `window.__TAURI_INTERNALS__` into every page it hosts; its
+ * `invoke` is exactly what the `@tauri-apps/api` package wraps. Reading that
+ * primitive directly keeps the portal free of runtime JS dependencies and lets
+ * the shell leave `withGlobalTauri` off, so the page gets no broader a surface
+ * than the commands it actually calls. In a browser every call degrades to
+ * `null`/`false` and the portal keeps using the Vite proxy or
+ * `VITE_DRYPT_ENDPOINT`.
  */
 
 type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 
-type TauriGlobal = { core?: { invoke?: Invoke } };
+type TauriInternals = { invoke?: Invoke };
 
 export type WindowPlacement = { x: number; y: number; width: number; height: number };
 
@@ -19,22 +23,24 @@ export type DesktopSettings = {
 
 type Outcome<T> = { ok: true; value: T } | { ok: false };
 
-function bridge(): Invoke | null {
-  const tauri = (window as Window & { __TAURI__?: TauriGlobal }).__TAURI__;
-  const invoke = tauri?.core?.invoke;
+/** The shell's command invoker, or `null` in a browser. */
+export function desktopInvoke(): Invoke | null {
+  const internals = (window as Window & { __TAURI_INTERNALS__?: TauriInternals })
+    .__TAURI_INTERNALS__;
+  const invoke = internals?.invoke;
   return typeof invoke === "function" ? invoke : null;
 }
 
 /** Whether the portal is running inside the drypt desktop shell. */
 export function isDesktop(): boolean {
-  return bridge() !== null;
+  return desktopInvoke() !== null;
 }
 
 async function invokeCommand<T>(
   command: string,
   args?: Record<string, unknown>,
 ): Promise<Outcome<T>> {
-  const invoke = bridge();
+  const invoke = desktopInvoke();
   if (!invoke) return { ok: false };
   try {
     return { ok: true, value: await invoke<T>(command, args) };
@@ -147,7 +153,20 @@ export async function setSecret(name: string, secret: string): Promise<boolean> 
   return (await invokeCommand<null>("secret_set", { name, secret })).ok;
 }
 
-/** Removes a secret from the OS keychain. Returns whether it is gone. */
+/**
+ * Erases the vault master key. The page never names the key: the shell owns it
+ * and this command is the only destructive path to it.
+ */
+export async function vaultForget(): Promise<VaultStatus | null> {
+  const outcome = await invokeCommand<VaultStatus>("vault_forget");
+  return outcome.ok ? outcome.value : null;
+}
+
+/**
+ * Removes a secret from the OS keychain. Returns whether it is gone. The shell
+ * refuses the reserved `vault.` namespace, so this can never touch the master
+ * key.
+ */
 export async function deleteSecret(name: string): Promise<boolean> {
   return (await invokeCommand<null>("secret_delete", { name })).ok;
 }

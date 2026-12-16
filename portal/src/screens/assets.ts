@@ -161,6 +161,11 @@ function group(value: bigint): string {
  * one whole coin, and what that does to the holding they type. Decimals are
  * display metadata; the ledger stores integers.
  */
+/** The opening holding in base units: the field counts whole coins. */
+function openingUnits(decimals: number, whole: string): bigint {
+  return BigInt(whole) * 10n ** BigInt(decimals);
+}
+
 function decimalsHelp(decimals: number, supply?: string): string {
   const perCoin = 10n ** BigInt(decimals);
   const coin = decimals === 0 ? "one base unit" : `${group(perCoin)} base units`;
@@ -476,10 +481,12 @@ export function mountAssets(root: HTMLElement): () => void {
         return say("Minting needs a full wallet. A watch can read, not mint.", "error");
       }
       if (!/^[1-9][0-9]*$/.test(supply.value.trim())) {
-        return say("Your opening holding is a positive whole number.", "error");
+        return say("Your opening holding is a positive whole number of coins.", "error");
       }
-      if (BigInt(supply.value.trim()) > 18_446_744_073_709_551_615n) {
-        return say("Your opening holding must fit in 64 bits.", "error");
+      // The ledger stores base units, so the 64-bit bound applies to the
+      // converted amount, not to the whole-coin count typed here.
+      if (openingUnits(draft.decimals, supply.value.trim()) > 18_446_744_073_709_551_615n) {
+        return say("Your opening holding in base units must fit in 64 bits. Lower it or use fewer decimals.", "error");
       }
       draft = { ...draft, gated: gated.checked, supply: supply.value.trim() };
       step = 3;
@@ -547,7 +554,10 @@ export function mountAssets(root: HTMLElement): () => void {
           ? "0 · whole units"
           : `${draft.decimals} · ${group(10n ** BigInt(draft.decimals))} base units per coin`,
       ],
-      ["your opening holding", draft.supply],
+      [
+        "your opening holding",
+        `${draft.supply} ${draft.symbol} · ${group(openingUnits(draft.decimals, draft.supply))} base units`,
+      ],
       ["mint authority", draft.gated ? "burned at genesis" : "none (display only)"],
       [
         "mint mark",
@@ -602,6 +612,10 @@ export function mountAssets(root: HTMLElement): () => void {
     openMarket.addEventListener("click", () => {
       location.hash = inAppLink(view.id);
     });
+    const openCoin = el("button", { class: "button ghost", type: "button" }, "Coin page");
+    openCoin.addEventListener("click", () => {
+      location.hash = `#/asset/${view.id}`;
+    });
     const again = el("button", { class: "button ghost", type: "button" }, "Create another");
     again.addEventListener("click", () => {
       step = 1;
@@ -632,7 +646,7 @@ export function mountAssets(root: HTMLElement): () => void {
         copyControl(assetLink(view.id), "Copy the asset link"),
         copyControl(inAppLink(view.id), "Copy the in-app link"),
       ),
-      el("div", { class: "actions" }, download, openMarket, again),
+      el("div", { class: "actions" }, download, openMarket, openCoin, again),
       ...warnings,
     );
   }
@@ -643,6 +657,9 @@ export function mountAssets(root: HTMLElement): () => void {
     if (session?.mode !== "full") return say("Unlock a full wallet first.", "error");
     busy = true;
     button.disabled = true;
+    // One conversion: everything downstream (the signed mint and the faucet)
+    // speaks base units, exactly what the ledger stores.
+    const units = openingUnits(draft.decimals, draft.supply).toString();
     let created: AssetView | null = null;
     let markPublished = false;
     const warnings: string[] = [];
@@ -703,9 +720,9 @@ export function mountAssets(root: HTMLElement): () => void {
         }
       }
 
-      say(`Minting ${draft.supply} ${draft.symbol}…`);
+      say(`Minting ${draft.supply} ${draft.symbol} (${group(BigInt(units))} base units)…`);
       if (created.issuer && seed) {
-        const minted = await mintIssued(session.wallet, created, seed, draft.supply);
+        const minted = await mintIssued(session.wallet, created, seed, units);
         if (minted.warning) warnings.push(minted.warning);
         if (readPendingMarks()[created.id]) {
           // The key can still publish the mark, so the mint stays open:
@@ -721,7 +738,7 @@ export function mountAssets(root: HTMLElement): () => void {
         const minted = await asset({
           action: "mint",
           asset: created.id,
-          amount: draft.supply,
+          amount: units,
           address: session.address,
         });
         if (minted.error) throw new Error(minted.error);
@@ -737,7 +754,8 @@ export function mountAssets(root: HTMLElement): () => void {
       void loadRegistry();
     } catch (error) {
       if (created) {
-        result = { view: created, mark: false, warnings: [...warnings, message(error)] };
+        // The mark may already be published: the failure is the step after it.
+        result = { view: created, mark: markPublished, warnings: [...warnings, message(error)] };
         step = 4;
         say("The coin exists, but the last step failed.", "error");
         void loadRegistry();

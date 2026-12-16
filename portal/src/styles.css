@@ -15,7 +15,8 @@
   --plate: #100f1f;
   --text: #ece9f3;
   --muted: #8d8aa2;
-  --faint: #5c5972;
+  /* The quietest text still meets 4.5:1 on the canvas (about 5.1:1). */
+  --faint: #807d96;
   --accent: #6b84bd;
   --accent-bright: #a9bae1;
   --sky: #8fa8dd;
@@ -33,11 +34,13 @@
   --base: 200ms;
   --slow: 360ms;
   /* STALPH is the voice of the app, but it ships one 400 cut over 83
-     glyphs: letters, digits and basic punctuation only. Missing glyphs -
-     < > [ ] _ and the typographic marks: fall through to a sans, never a
-     serif, so one word never mixes two families. */
+     glyphs: letters, digits and basic punctuation only. It stays on the
+     display surfaces (headings, eyebrows, the brand); body copy and controls
+     use the system sans, so long prose is never set in a display face.
+     Missing glyphs fall through to a sans, never a serif, so one word never
+     mixes two families. */
   --font-display: "STALPH", -apple-system, BlinkMacSystemFont, "SF Pro Text", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "STALPH", -apple-system, BlinkMacSystemFont, "SF Pro Text", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
 }
 
@@ -394,6 +397,8 @@ h1 {
   font-family: var(--font-mono);
   font-size: 0.9rem;
   color: var(--text);
+  /* 128-char keys must not blow out a narrow column. */
+  overflow-wrap: anywhere;
 }
 
 .roots {
@@ -2551,14 +2556,6 @@ summary:focus-visible {
   transition: color var(--fast) var(--ease), border-color var(--fast) var(--ease), background var(--fast) var(--ease);
 }
 
-.rail-index {
-  font-family: var(--font-mono);
-  font-size: 0.56rem;
-  letter-spacing: 0.08em;
-  color: var(--faint);
-  transition: color var(--fast) var(--ease);
-}
-
 .rail-link:hover {
   color: var(--text);
   background: rgba(169, 186, 225, 0.04);
@@ -2568,10 +2565,6 @@ summary:focus-visible {
   color: var(--text);
   border-left-color: var(--accent-bright);
   background: linear-gradient(90deg, rgba(169, 186, 225, 0.1), transparent 80%);
-}
-
-.rail-link[aria-current="page"] .rail-index {
-  color: var(--accent-bright);
 }
 
 .palette-trigger {
@@ -2814,6 +2807,23 @@ summary:focus-visible {
 
 .receive-grid .pair dd {
   word-break: break-all;
+}
+
+/* The coin page's mark: the issuer's published image, or the droplet. */
+.coin-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 72px;
+  height: 72px;
+  flex: none;
+  color: var(--accent-bright);
+}
+
+img.coin-mark {
+  object-fit: contain;
+  border: 1px solid var(--hairline);
+  background: var(--panel);
 }
 
 .hero-unit {
