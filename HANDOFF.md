@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 32/199 tasks open · updated 2026-12-15T17:14:18.143Z
+> dabba perpetual ledger — 15/222 tasks open · updated 2026-12-16T11:00:58.476Z
 
 ## Goal
 
@@ -211,6 +211,29 @@ the protocol underneath it.
 - [x] Reconcile TODO/HANDOFF open items against HEAD and record what remains
 - [x] Run the full gate set (cargo test/clippy, portal test/typecheck/build, audit snapshot)
 - [ ] Commit and push to origin
+- [x] Map staking: engine, payout pool, portal surface, welcome copy, README
+- [x] Write staking breakdown into welcome screen (app) and README
+- [x] Remove the Borrow drypt tab (drypt is not loans)
+- [x] Replace header Roles section with a proper account swap
+- [ ] Premium visual pass: header, welcome, staking card, empty/loading/error states
+- [x] Verify: cargo test, portal typecheck/test/build
+- [x] Commit locally and write handoff (push pending: this sandbox has no git credential)
+- [x] Probe mark geometry; find and fix the hard V line at the drop base
+- [x] Restructure the timeline (NF 432→576) and update gates.mjs constants
+- [x] Rework the water cycle: vapour → liquid → frozen solid → melt under the pink sun
+- [x] Add bubbles, whitecap spray, a breaking wave inside the drop, and screen-wide spray
+- [x] Mysterious-glory intro
+- [x] Infographic blossom: dryptographi / drypto / drypt
+- [x] Wordmark built from falling droplets splashing into STALPH letters
+- [x] Zero-dep render script; render frames; encode mp4s and poster
+- [x] Run the gates, verify, commit
+- [x] Lowercase native asset name/symbol and every displayed Drypt/DRYPT occurrence
+- [x] Remove the decorative account avatar
+- [x] Label accounts by @handle only; auto-name new accounts internally
+- [x] Retime the animation: instant centered drop, faster early tide
+- [x] Verify: cargo tests, portal typecheck + tests
+- [x] Re-render animation artifacts and check gates
+- [x] Commit the finished work locally
 
 ## State
 
@@ -574,9 +597,61 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 8/199 tasks still open; current focus: the proof system (G0), attestation finality (node half), the open validator set and the external audit (blocked: a proof system, a circuit and an outside auditor). Launch prep and the naming rename are closed; see the 2026-12-15T17:49Z entry.
+/daloop continue the HANDOFF.md ledger in this repo — 15/222 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
 
 ## Log
+
+### 2026-12-16T11:00:58.476Z — session close (write)
+- closed by: done · tasks 207/222 done
+- The three product commits are finished and verified locally, but they could not be pushed from this sandbox. lowercase branding, @handle-only accounts, and the faster droplet animation are committed o
+
+### 2026-12-16T10:54:06.096Z — session close (think)
+- closed by: prose · tasks 207/222 done
+- - Push is not possible from this sandbox (no GitHub credential), and drypt is local-only by policy, so the three commits sit on local `main`: `89bba61`, `7b4abf2`, `cd90e2f`. Push from your own shell 
+
+### 2026-12-15T23:58:57.248Z — session close (write)
+- closed by: done · tasks 200/215 done
+- The drypt animation now opens with the drop falling in from the sky instead of fading in, keeps descending like rain through the whole cycle while the water inside still rises, freezes, melts and drai
+
+### 2026-12-15T23:21:57.348Z — session close (write)
+- closed by: done · tasks 200/215 done
+- The drypt animation rework is complete and verified. - The title-card infographics are removed; the wordmark is now the climax (0.775–0.992, 15% larger, with a landing shock ring); the bezier crest sw
+
+### 2026-12-15T21:58:52.872Z — session close (write)
+- closed by: done · tasks 200/215 done
+- All five notes on the drypt animation are delivered and re-rendered end to end (assets/assets designed by savant/animation/). - Every text draw now uses STALPH, inlined from assets/STALPH.ttf as base6
+
+### 2026-12-15T21:43:30.144Z — session close (write)
+- closed by: pause · tasks 200/215 done
+- paused after 3 iterations
+
+### 2026-12-15T21:35:41.035Z — session close (write)
+- closed by: pause · tasks 200/215 done
+- paused after 2 iterations
+
+### 2026-12-15T21:30:05.795Z — session close (write)
+- closed by: done · tasks 200/215 done
+- The drypt animation is rebuilt end to end and verified. - In `assets/assets designed by savant/animation/`: the hard V line at the drop base is fixed (the water was clipped to the steel path's faceted
+
+### 2026-12-15T21:01:40.605Z — session close (write)
+- closed by: pause · tasks 191/206 done
+- paused after 3 iterations
+
+### 2026-12-15T20:38:03.375Z — session close (write)
+- closed by: done · tasks 191/206 done
+- Remaining items addressed: the two walkthrough captures are retaken and the mint-fee question is decided and recorded. Committed locally as 7f014b8 on top of 55c2293. - **Gallery** — 01-welcome.png an
+
+### 2026-12-15T20:06:01.653Z — session close (write)
+- closed by: prose · tasks 191/206 done
+- identity gate; the escape hatch covers it now.
+
+### 2026-12-15T18:24:20.394Z — session close (write)
+- closed by: pause · tasks 191/199 done
+- paused after 5 iterations
+
+### 2026-12-15T17:51:36.456Z — session close (write)
+- closed by: prose · tasks 191/199 done
+- **Open** — Push only: `git push origin main` from a machine with a GitHub login (two commits are local: `8e1c365`, `0fa9413`). Full copy/paste handoff in `docs/handoff-2026-12-15-launch-push.md`.
 
 ### 2026-12-15T17:49:21Z — launch prep (write)
 - closed by: done · naming, README, audit pin and gates
@@ -695,75 +770,3 @@ audit and a push (no remote in this sandbox).
 ### 2026-12-14T23:31:45.573Z — session close (write)
 - closed by: prose · tasks 157/168 done
 - cd /Users/wazuaz/workspace/drypt && git push -u origin main
-
-### 2026-12-14T23:26:54.325Z — session close (write)
-- closed by: done · tasks 157/168 done
-- BLOCKED: dryptographi/drypt was not created.: The GitHub token available to this session lacks admin access on the dryptographi org (POST /orgs/dryptographi/repos → 403 on every retry, including a
-
-### 2026-12-14T23:16:46.070Z — session close (write)
-- closed by: done · tasks 157/168 done
-- BLOCKED: dryptographi/drypt was not created.: The GitHub token available to this session still lacks admin access to the dryptographi org (create_repository → 403 on every retry, including after th
-
-### 2026-12-14T23:15:15.483Z — session close (write)
-- closed by: done · tasks 157/168 done
-- BLOCKED — no repo was created. `dryptographi/drypt` (private) could not be created from this session: the GitHub token behind the MCP tooling lacks admin access to the org (403 on every retry, includ
-
-### 2026-12-14T23:00:20.767Z — session close (write)
-- closed by: done · tasks 157/168 done
-- The work in this run is complete and verified, so I'm closing rather than starting filler work. **Shipped** (all committed on `main`): the dryp wave (droplet marks on a waterline, five switchable la
-
-### 2026-12-14T22:54:43.638Z — session close (write)
-- closed by: prose · tasks 157/168 done
-- **Open** — signed quotes (next trust step), a published feed, the org-scoped token, and the org push (`main` is at `e78a2ec`).
-
-### 2026-12-14T22:33:15.408Z — session close (write)
-- closed by: prose · tasks 157/168 done
-- `/oneline pick up drypt on main at c287280 — read docs/handoff-2026-12-14-waves.md and docs/launch-readiness.md for state.: Shipped the dryp wave (droplet marks on a waterline; five layers in Market,
-
-### 2026-12-14T19:08:41.289Z — session close (write)
-- closed by: done · tasks 157/168 done
-- Public readiness is complete in drypt: the README carries the about section and walkthroughs, all icon representations (tauri icon.png, the macOS Drypt.icns used by bundle-macos.sh:21, the favicon, th
-
-### 2026-12-14T18:44:30.337Z — session close (write)
-- closed by: pause · tasks 157/168 done
-- paused after 7 iterations
-
-### 2026-12-14T18:34:51.365Z — session close (write)
-- closed by: done · tasks 157/168 done
-- Verified the mint custody flow is already fully hardened in the committed code (seed stored before registration, note tracked before read-back, renounce recoverable via the pending sweep, watch wallet
-
-### 2026-12-14T18:24:08.026Z — session close (write)
-- closed by: done · tasks 157/168 done
-- drypt's public-readiness pass is shipped and fully verified, committed as a3a6ea1 on local main., **Repo**, README rewritten as the front door: what drypt is, why it matters, walkthroughs for the de
-
-### 2026-12-14T18:05:59.507Z — session close (write)
-- closed by: pause · tasks 157/168 done
-- paused after 39 iterations
-
-### 2026-12-14T17:05:29.763Z — session close (think)
-- closed by: pause · tasks 157/162 done
-- paused after 2 iterations
-
-### 2026-12-14T00:39:12.490Z — session close (write)
-- closed by: prose · tasks 157/162 done
-- - **Root cause** — `.gate` (portal/src/styles.css:1531) is a fixed, viewport-sized overlay centered with `place-items: center` and no overflow. The identity panel has no height cap, so on a laptop win
-
-### 2026-12-13T18:15:36.692Z — session close (write)
-- closed by: done · tasks 157/162 done
-- The premium pass is shipped on local main as bc547ff: the portal now speaks one Obsidian-vault material language, engraved surfaces, a scarce light reserved for value, mono specimen captions, with a
-
-### 2026-12-13T16:21:31.794Z — session close (write)
-- closed by: done · tasks 147/152 done
-- Shipped and verified three work items plus the desktop rebuild, committed locally as 5cf7b09 (never pushed)., **Minted pools**, wrote ADR 0006 (docs/adr/0006-minted-pools.md) and implemented the cho
-
-### 2026-12-13T14:42:57.919Z — session close (write)
-- closed by: prose · tasks 147/152 done
-- The priorities match the open list in `docs/handoff-2026-12-13-pq-tokens.md:33-49`: the shielded AMM and genesis split first (it's the direction you chose, and it's the one that needs a design decisio
-
-### 2026-12-13T14:30:46.563Z — session close (write)
-- closed by: prose · tasks 147/152 done
-- - **Identity** — Vault records carry a schema (`portal/src/custody.ts:19`); a pre-identity vault gets a blocking hard reset with a recovery-kit export and a typed `RESET`, never a silent unlock (`port
-
-### 2026-12-13T11:02:20.150Z — session close (think)
-- closed by: prose · tasks 147/152 done
-- - **Baseline** — Run `cargo test --workspace`, `pnpm -C portal test`, `typecheck`, `build` and `pnpm wasm:check`; record exact counts so every later step has a before/after. **Vault schema marker**
