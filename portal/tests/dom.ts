@@ -49,6 +49,8 @@ const BROWSER_GLOBALS = [
   "KeyboardEvent",
   "MouseEvent",
   "InputEvent",
+  "requestAnimationFrame",
+  "cancelAnimationFrame",
 ] as const;
 
 /**
