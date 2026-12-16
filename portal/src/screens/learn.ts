@@ -1,19 +1,19 @@
 /**
- * The launch landing: drypt as the water cycle it already is, a spring of
- * keys, a stream of notes, a well of a node, rain when a coin is minted, an
- * estuary of pools, and the tide of the stable unit.
+ * The Learn page: the whole reference, in one scroll.
  *
- * The piece is an infographic, not a brochure: every stop links to the real
- * screen that does the thing, and the two field questions (a node on an
- * always-on laptop, moving custody to another machine) are answered in place
- * from `docs/run-a-node.md` and the custody model.
+ * The cycle as the water it already is, the molecular primer that names each
+ * part, the three pools side by side, the payout math, a first sip, the node
+ * and custody field guides, and the glossary every screen draws from.
  *
- * Motion is CSS only. This module builds the DOM and arms the reveal
- * observer; `prefers-reduced-motion` removes every animation and leaves the
- * page whole.
+ * Every stop links to the real screen that does the thing, and the index
+ * scrolls in place. Motion is CSS only: this module builds the DOM and arms
+ * the reveal observer; `prefers-reduced-motion` removes every animation and
+ * leaves the page whole.
  */
 
+import { GLOSSARY } from "../glossary.ts";
 import { dropletMark } from "../mark.ts";
+import { MOLECULES } from "../molecules.ts";
 import { el } from "../ui.ts";
 
 type Stage = {
@@ -166,7 +166,7 @@ function hero(jump: HTMLButtonElement): HTMLElement {
     el(
       "div",
       { class: "wl-hero-copy" },
-      el("p", { class: "eyebrow" }, "drypt · the water cycle of money"),
+      el("p", { class: "eyebrow" }, "drypt · the molecular money"),
       el(
         "h1",
         { class: "wl-title" },
@@ -193,7 +193,7 @@ function hero(jump: HTMLButtonElement): HTMLElement {
 function cycle(): HTMLElement {
   return el(
     "section",
-    { class: "wl-section", "aria-labelledby": "wl-cycle-title" },
+    { class: "wl-section", id: "learn-cycle", "aria-labelledby": "wl-cycle-title" },
     sectionHead(
       "the cycle",
       "wl-cycle-title",
@@ -247,7 +247,7 @@ function staking(): HTMLElement {
     );
   return el(
     "section",
-    { class: "wl-section wl-staking", "aria-labelledby": "wl-staking-title" },
+    { class: "wl-section wl-staking", id: "learn-rewards", "aria-labelledby": "wl-staking-title" },
     sectionHead(
       "the payout pool",
       "wl-staking-title",
@@ -314,10 +314,124 @@ function staking(): HTMLElement {
   );
 }
 
+/**
+ * The molecular primer: the image, the word it stands for, and the one line
+ * that keeps the metaphor honest. Every row names the product term.
+ */
+function primer(): HTMLElement {
+  return el(
+    "section",
+    { class: "wl-section", id: "learn-primer", "aria-labelledby": "learn-primer-title" },
+    sectionHead(
+      "the primer",
+      "learn-primer-title",
+      "the chemistry of the money",
+      "the image is a handle, never a definition: each row names the product word beside it.",
+    ),
+    el(
+      "dl",
+      { class: "wl-molecules" },
+      ...MOLECULES.map((molecule) =>
+        el(
+          "div",
+          { class: "wl-molecule wl-reveal" },
+          el("dt", {}, el("span", { class: "wl-molecule-image" }, molecule.image), molecule.term),
+          el("dd", {}, molecule.line),
+        ),
+      ),
+    ),
+  );
+}
+
+/** The three places money can sit, side by side: they only rhyme. */
+function pools(): HTMLElement {
+  const rows: Array<[string, string, string, string]> = [
+    ["", "stability pool", "market pool", "staking"],
+    ["you put in", "the stable unit", "liquidity, or nothing in a minted pool", "a coin note"],
+    ["you earn", "seized collateral", "LP fee share, or the routed reward", "the routed reward, by stake"],
+    ["paid from", "liquidations", "swap fees", "swap fees"],
+    ["risk", "bad liquidations, peg stress", "impermanent loss (LP)", "principal locked 720 blocks"],
+    ["exit", "claim or withdraw anytime", "remove liquidity", "thaw after the unbond"],
+  ];
+  const [head, ...body] = rows;
+  return el(
+    "section",
+    { class: "wl-section", id: "learn-pools", "aria-labelledby": "learn-pools-title" },
+    sectionHead(
+      "three pools",
+      "learn-pools-title",
+      "stability, market, stake",
+      "they rhyme: a deposit, a share, a pro-rata payout. they share nothing else: different asset, source of yield, risk and unlock.",
+    ),
+    el(
+      "table",
+      { class: "wl-compare" },
+      el("thead", {}, el("tr", {}, ...head.map((cell) => el("th", {}, cell)))),
+      el(
+        "tbody",
+        {},
+        ...body.map((row) =>
+          el(
+            "tr",
+            {},
+            ...row.map((cell, index) =>
+              index === 0 ? el("th", { scope: "row" }, cell) : el("td", {}, cell),
+            ),
+          ),
+        ),
+      ),
+    ),
+    el(
+      "p",
+      { class: "wl-note" },
+      "the stability pool is the peg's insurance: your deposit absorbs a position that falls under its minimum. the market pool is where a trade happens. staking is the claim on the fee that trade pays. only the stability pool pays you in seized collateral.",
+    ),
+  );
+}
+
+/** Every word the portal uses, from the one glossary it shares. */
+function glossarySection(): HTMLElement {
+  return el(
+    "section",
+    { class: "wl-section", id: "learn-glossary", "aria-labelledby": "learn-glossary-title" },
+    sectionHead(
+      "every word",
+      "learn-glossary-title",
+      "the glossary",
+      "the same definitions the Help menu and each screen's note use.",
+    ),
+    el(
+      "dl",
+      { class: "wl-glossary" },
+      ...GLOSSARY.map((entry) =>
+        el("div", { class: "wl-term" }, el("dt", {}, entry.term), el("dd", {}, entry.definition)),
+      ),
+    ),
+  );
+}
+
+/** The in-page index. Buttons, not hash links: the router owns the hash. */
+function index(stops: Array<[string, string]>): HTMLElement {
+  return el(
+    "nav",
+    { class: "wl-index", "aria-label": "On this page" },
+    ...stops.map(([id, label]) => {
+      const jump = el("button", { class: "wl-index-link", type: "button" }, label);
+      jump.addEventListener("click", () => {
+        document.getElementById(id)?.scrollIntoView({
+          behavior: prefersReducedMotion() ? "auto" : "smooth",
+          block: "start",
+        });
+      });
+      return jump;
+    }),
+  );
+}
+
 function mint(): HTMLElement {
   return el(
     "section",
-    { class: "wl-section", "aria-labelledby": "wl-mint-title" },
+    { class: "wl-section", id: "learn-sip", "aria-labelledby": "wl-mint-title" },
     sectionHead(
       "first sip",
       "wl-mint-title",
@@ -349,7 +463,7 @@ function mint(): HTMLElement {
 function nodeCard(): HTMLElement {
   return el(
     "article",
-    { class: "wl-card wl-reveal", id: "wl-node" },
+    { class: "wl-card wl-reveal", id: "learn-node" },
     el("p", { class: "eyebrow" }, "the well"),
     el("h2", {}, "run your first node on an always-on laptop"),
     el(
@@ -424,7 +538,7 @@ function nodeCard(): HTMLElement {
 function moveCard(): HTMLElement {
   return el(
     "article",
-    { class: "wl-card wl-reveal" },
+    { class: "wl-card wl-reveal", id: "learn-travel" },
     el("p", { class: "eyebrow" }, "the spring travels"),
     el("h2", {}, "move to another machine without losing the water"),
     el(
@@ -519,7 +633,7 @@ function observeReveals(host: HTMLElement): () => void {
   return () => observer.disconnect();
 }
 
-export function mountWelcome(root: HTMLElement): () => void {
+export function mountLearn(root: HTMLElement): () => void {
   const node = nodeCard();
   const jump = el("button", { class: "wl-link", type: "button" }, "run a node");
   jump.addEventListener("click", () => {
@@ -530,10 +644,23 @@ export function mountWelcome(root: HTMLElement): () => void {
     "section",
     { class: "wl" },
     hero(jump),
+    index([
+      ["learn-primer", "primer"],
+      ["learn-cycle", "the cycle"],
+      ["learn-pools", "three pools"],
+      ["learn-rewards", "rewards"],
+      ["learn-sip", "first sip"],
+      ["learn-node", "the well"],
+      ["learn-travel", "travel"],
+      ["learn-glossary", "glossary"],
+    ]),
+    primer(),
     cycle(),
+    pools(),
     staking(),
     mint(),
     el("div", { class: "wl-notes" }, node, moveCard()),
+    glossarySection(),
     close(),
   );
   root.append(screen);

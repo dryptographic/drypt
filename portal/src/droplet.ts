@@ -1,11 +1,14 @@
 /**
- * The drypt droplet: a calm caustic mark that opens into the network it
- * stands for: three rings of notes, nullifiers, and assets/issuers, pulsed
- * by new blocks.
+ * The drypt network as the life cycle of water.
  *
- * The expanded view is a canvas (device pixel ratio capped at 2, paused while
- * the window is hidden). With `prefers-reduced-motion` it is a static labelled
- * SVG instead. Both carry a text summary beside them.
+ * One drop falls through five strata: vapour (issuance), precipitation (a
+ * mint), seep (the market), the aquifer (the ledger) and the spring (your
+ * wallet). At each crossing it leaves an H2O triplet that condenses onto the
+ * registry rings, and mist rises from the spring back to the vapour so the
+ * cycle closes. The view is always open: it is the hero, not a dialog.
+ *
+ * The canvas caps device pixel ratio at 2, pauses while the window is hidden,
+ * and yields to a static labelled SVG under `prefers-reduced-motion`.
  */
 
 import { dropletMark } from "./mark.ts";
@@ -22,9 +25,35 @@ const RINGS: Ring[] = [
   { label: "assets · issuers", radius: 0.9, nodes: 22, color: "rgba(141, 138, 162, 0.8)" },
 ];
 
-const AMBIENT_MS = 3_500;
+/** The descent, top to bottom; each stratum feeds one registry ring. */
+type Phase = { name: string; at: number; ring: number };
 
-let instances = 0;
+const PHASES: Phase[] = [
+  { name: "vapour", at: 0.1, ring: 2 },
+  { name: "precipitation", at: 0.28, ring: 2 },
+  { name: "seep", at: 0.46, ring: 1 },
+  { name: "aquifer", at: 0.64, ring: 0 },
+  { name: "spring", at: 0.84, ring: 0 },
+];
+
+const OXYGEN = "rgba(236, 231, 217, 0.95)";
+const HYDROGEN = "rgba(169, 186, 225, 0.9)";
+const STRATA = "rgba(169, 186, 225, 0.14)";
+const LABEL = "rgba(141, 138, 162, 0.85)";
+const MONO = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
+
+const AMBIENT_MS = 3_800;
+const TRIPLET_MS = 1_500;
+const MIST_MS = 2_400;
+/** Fraction of the stage height a drop falls per millisecond. */
+const DROP_SPEED = 0.00016;
+/** Concurrent drops and triplets: the whole scene stays well under 80 atoms. */
+const MAX_DROPS = 3;
+const MAX_TRIPLETS = 12;
+
+type Drop = { x: number; y: number; crossed: number };
+type Triplet = { phase: number; ring: number; node: number; t: number };
+type Mist = { x: number; startY: number; t: number; drift: number };
 
 export type DropletOptions = {
   /** False renders only the calm caustic mark (the onboarding hero). */
@@ -42,8 +71,7 @@ export function mountDroplet(host: HTMLElement, options: DropletOptions = {}): (
     );
     return () => undefined;
   }
-  instances += 1;
-  const stageId = `droplet-stage-${instances}`;
+
   const reduced =
     typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -52,117 +80,215 @@ export function mountDroplet(host: HTMLElement, options: DropletOptions = {}): (
   canvas.setAttribute("role", "img");
   canvas.setAttribute(
     "aria-label",
-    "Schematic of the drypt network: three rings for notes, nullifiers, and assets and issuers",
+    "The drypt network as the life cycle of water: one drop falls through vapour, precipitation, seep, the aquifer and the spring, condensing onto three registry rings for notes, nullifiers, and assets and issuers, while mist rises back to the top",
   );
+
   const still = el("div", { class: "droplet-still" });
-  if (reduced) still.append(staticNetwork());
-  else still.hidden = true;
+  if (reduced) {
+    canvas.hidden = true;
+    still.append(staticCycle());
+  } else {
+    still.hidden = true;
+  }
 
   const stage = el(
     "div",
-    { class: "droplet-stage", id: stageId, hidden: "" },
+    { class: "droplet-stage" },
     canvas,
     still,
     el(
       "p",
       { class: "droplet-summary" },
-      "A schematic, not a live tally: from the middle out, the note, nullifier, and asset/issuer registries. A pulse marks a new block.",
+      "The money as water: vapour is issuance, precipitation is a mint, seep is the market, the aquifer is the ledger, the spring is your wallet. Each crossing leaves a water molecule on the registries, and the mist carries the cycle back to the top. A pulse marks a new block.",
     ),
   );
-
-  const toggler = el(
-    "button",
-    {
-      class: "droplet-mark",
-      type: "button",
-      "aria-expanded": "false",
-      "aria-controls": stageId,
-    },
-    el("span", { class: "droplet-caustic", "aria-hidden": "true" }, dropletMark(96)),
-    el("span", { class: "droplet-hint" }, "Open the network"),
-  );
-
-  const wrap = el("div", { class: "droplet" }, toggler, stage);
-  host.append(wrap);
+  host.append(el("div", { class: "droplet" }, stage));
 
   const context = canvas.getContext("2d");
-  let expanded = false;
   let running = false;
   let frame = 0;
   let last = 0;
   let width = 0;
   let height = 0;
-  let pulses: Array<{ ring: number; t: number }> = [];
-  let nextRing = 0;
+  let clock = 0;
   let ambient = 0;
+  let drops: Drop[] = [];
+  let triplets: Triplet[] = [];
+  let mists: Mist[] = [];
+
+  const centerX = (): number => width / 2;
+  const centerY = (): number => height / 2;
+  const maxRadius = (): number => Math.min(width * 0.4, height * 0.42);
 
   function resize(): void {
     if (!context) return;
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
     width = stage.clientWidth;
-    height = Math.max(220, Math.min(360, Math.round(width * 0.56)));
+    height = Math.max(260, Math.min(420, Math.round(width * 0.62)));
     canvas.width = Math.max(1, Math.round(width * ratio));
     canvas.height = Math.max(1, Math.round(height * ratio));
     canvas.style.height = `${height}px`;
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    draw();
   }
 
-  function pulse(): void {
-    pulses.push({ ring: nextRing % RINGS.length, t: 0 });
-    nextRing += 1;
+  /** A ring node's current place; rings turn slowly so the scene breathes. */
+  function nodeAt(ring: number, node: number): { x: number; y: number } {
+    const spec = RINGS[ring];
+    const radius = maxRadius() * spec.radius;
+    const angle = (node / spec.nodes) * Math.PI * 2 - clock * 0.00004 * (1 + spec.radius);
+    return { x: centerX() + Math.cos(angle) * radius, y: centerY() + Math.sin(angle) * radius };
+  }
+
+  function spawnDrop(): void {
+    if (drops.length >= MAX_DROPS) return;
+    drops.push({ x: centerX() + (Math.random() - 0.5) * 12, y: -6, crossed: 0 });
+  }
+
+  function drawDrop(drop: Drop): void {
+    if (!context) return;
+    context.beginPath();
+    context.moveTo(drop.x, drop.y - 7);
+    context.bezierCurveTo(drop.x + 4, drop.y - 2, drop.x + 3, drop.y + 3, drop.x, drop.y + 3);
+    context.bezierCurveTo(drop.x - 3, drop.y + 3, drop.x - 4, drop.y - 2, drop.x, drop.y - 7);
+    context.fillStyle = HYDROGEN;
+    context.fill();
+  }
+
+  /** One water molecule: oxygen at the centre, two hydrogens at 104.5 degrees. */
+  function drawTriplet(triplet: Triplet): void {
+    if (!context) return;
+    const target = nodeAt(triplet.ring, triplet.node);
+    const startX = centerX();
+    const startY = height * PHASES[triplet.phase].at;
+    const progress = Math.min(1, triplet.t);
+    const ease = 1 - Math.pow(1 - progress, 3);
+    const x = startX + (target.x - startX) * ease;
+    const y = startY + (target.y - startY) * ease;
+    const alpha = progress < 0.15 ? progress / 0.15 : 1 - Math.max(0, (progress - 0.7) / 0.3);
+    const bond = 4.4;
+    const h1 = { x: x + Math.cos(-2.4827) * bond, y: y + Math.sin(-2.4827) * bond };
+    const h2 = { x: x + Math.cos(-0.6589) * bond, y: y + Math.sin(-0.6589) * bond };
+
+    context.globalAlpha = Math.max(0, alpha);
+    context.strokeStyle = "rgba(169, 186, 225, 0.55)";
+    context.lineWidth = 0.7;
+    context.beginPath();
+    context.moveTo(h1.x, h1.y);
+    context.lineTo(x, y);
+    context.lineTo(h2.x, h2.y);
+    context.stroke();
+    for (const atom of [h1, h2]) {
+      context.beginPath();
+      context.arc(atom.x, atom.y, 1.5, 0, Math.PI * 2);
+      context.fillStyle = HYDROGEN;
+      context.fill();
+    }
+    context.beginPath();
+    context.arc(x, y, 2.6, 0, Math.PI * 2);
+    context.fillStyle = OXYGEN;
+    context.fill();
+    context.globalAlpha = 1;
+  }
+
+  function drawMist(mist: Mist): void {
+    if (!context) return;
+    const vapourY = height * PHASES[0].at;
+    const y = mist.startY + (vapourY - mist.startY) * mist.t;
+    context.fillStyle = `rgba(169, 186, 225, ${(1 - mist.t) * 0.45})`;
+    context.fillRect(mist.x + mist.drift * mist.t, y, 1.2, 1.2);
   }
 
   function draw(): void {
     if (!context) return;
     context.clearRect(0, 0, width, height);
-    const cx = width / 2;
-    const cy = height / 2;
-    const max = Math.min(width, height) / 2 - 12;
 
-    for (const ring of RINGS) {
-      const radius = max * ring.radius;
+    // The column the drop travels down.
+    context.strokeStyle = "rgba(169, 186, 225, 0.1)";
+    context.setLineDash([2, 6]);
+    context.beginPath();
+    context.moveTo(centerX(), 0);
+    context.lineTo(centerX(), height);
+    context.stroke();
+    context.setLineDash([]);
+
+    // The five strata, labelled in their own names.
+    const rx = Math.min(width * 0.42, 320);
+    context.font = MONO;
+    context.textAlign = "left";
+    for (const phase of PHASES) {
+      const y = height * phase.at;
       context.beginPath();
-      context.arc(cx, cy, radius, 0, Math.PI * 2);
-      context.strokeStyle = "rgba(169, 186, 225, 0.16)";
+      context.ellipse(centerX(), y, rx, 9, 0, 0, Math.PI * 2);
+      context.strokeStyle = STRATA;
       context.lineWidth = 1;
       context.stroke();
-
-      for (let index = 0; index < ring.nodes; index += 1) {
-        const angle = (index / ring.nodes) * Math.PI * 2 - last * 0.00004 * (1 + ring.radius);
-        const x = cx + Math.cos(angle) * radius;
-        const y = cy + Math.sin(angle) * radius;
-        context.fillStyle = ring.color;
-        context.fillRect(x - 1.5, y - 1.5, 3, 3);
-      }
-
-      context.fillStyle = "rgba(141, 138, 162, 0.85)";
-      context.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
-      context.textAlign = "center";
-      context.fillText(ring.label, cx, cy - radius - 6);
+      context.fillStyle = LABEL;
+      context.fillText(phase.name, centerX() - rx, y - 9);
     }
 
-    for (const pulse of pulses) {
-      const ring = RINGS[pulse.ring];
-      const radius = max * ring.radius;
-      const angle = pulse.t * Math.PI * 2;
+    // The registries the molecules condense onto.
+    for (let ring = 0; ring < RINGS.length; ring += 1) {
+      const spec = RINGS[ring];
+      const radius = maxRadius() * spec.radius;
       context.beginPath();
-      context.arc(cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius, 2.4, 0, Math.PI * 2);
-      context.fillStyle = "rgba(236, 231, 217, 0.95)";
-      context.fill();
+      context.arc(centerX(), centerY(), radius, 0, Math.PI * 2);
+      context.strokeStyle = "rgba(169, 186, 225, 0.14)";
+      context.stroke();
+      for (let node = 0; node < spec.nodes; node += 1) {
+        const at = nodeAt(ring, node);
+        context.fillStyle = spec.color;
+        context.fillRect(at.x - 1.5, at.y - 1.5, 3, 3);
+      }
+      context.fillStyle = LABEL;
+      context.font = MONO;
+      context.textAlign = "center";
+      context.fillText(spec.label, centerX(), centerY() - radius - 6);
     }
+
+    for (const drop of drops) drawDrop(drop);
+    for (const triplet of triplets) drawTriplet(triplet);
+    for (const mist of mists) drawMist(mist);
   }
 
   function tick(now: number): void {
     if (!running) return;
     const delta = Math.min(now - last, 64) || 16;
     last = now;
-    for (const pulse of pulses) pulse.t += delta / 1_800;
-    pulses = pulses.filter((pulse) => pulse.t <= 1);
+    clock += delta;
     ambient += delta;
     if (ambient >= AMBIENT_MS) {
       ambient = 0;
-      pulse();
+      spawnDrop();
     }
+
+    for (const drop of drops) {
+      drop.y += height * DROP_SPEED * delta;
+      const phase = PHASES[drop.crossed];
+      if (phase && drop.y >= height * phase.at) {
+        if (triplets.length < MAX_TRIPLETS) {
+          triplets.push({
+            phase: drop.crossed,
+            ring: phase.ring,
+            node: Math.floor(Math.random() * RINGS[phase.ring].nodes),
+            t: 0,
+          });
+        }
+        drop.crossed += 1;
+      }
+    }
+    const spring = height * PHASES[PHASES.length - 1].at;
+    drops = drops.filter((drop) => {
+      if (drop.y < spring) return true;
+      mists.push({ x: drop.x, startY: spring, t: 0, drift: (Math.random() - 0.5) * 24 });
+      return false;
+    });
+
+    for (const triplet of triplets) triplet.t += delta / TRIPLET_MS;
+    triplets = triplets.filter((triplet) => triplet.t < 1);
+    for (const mist of mists) mist.t += delta / MIST_MS;
+    mists = mists.filter((mist) => mist.t < 1);
+
     draw();
     frame = requestAnimationFrame(tick);
   }
@@ -180,71 +306,99 @@ export function mountDroplet(host: HTMLElement, options: DropletOptions = {}): (
     cancelAnimationFrame(frame);
   }
 
-  function setExpanded(next: boolean): void {
-    expanded = next;
-    toggler.setAttribute("aria-expanded", String(next));
-    stage.hidden = !next;
-    toggler.querySelector(".droplet-hint")!.textContent = next ? "Close the network" : "Open the network";
-    if (!next) {
-      stop();
-      return;
-    }
-    if (reduced) {
-      drawStill();
-      return;
-    }
-    resize();
-    start();
-  }
-
-  function drawStill(): void {
-    still.replaceChildren(staticNetwork());
-  }
-
-  toggler.addEventListener("click", () => setExpanded(!expanded));
-  const onBlock = (): void => pulse();
+  const onBlock = (): void => spawnDrop();
   const onVisibility = (): void => {
     if (document.hidden) stop();
-    else if (expanded) start();
+    else start();
   };
+  const onResize = (): void => {
+    if (!reduced) resize();
+  };
+
   window.addEventListener("drypt:block", onBlock);
   document.addEventListener("visibilitychange", onVisibility);
-  window.addEventListener("resize", resize);
+  window.addEventListener("resize", onResize);
+
+  if (!reduced) {
+    resize();
+    spawnDrop();
+    start();
+  }
 
   return () => {
     stop();
     window.removeEventListener("drypt:block", onBlock);
     document.removeEventListener("visibilitychange", onVisibility);
-    window.removeEventListener("resize", resize);
+    window.removeEventListener("resize", onResize);
   };
 }
 
-/** The reduced-motion view: the same three rings, labelled, standing still. */
-function staticNetwork(): SVGSVGElement {
+/** The reduced-motion view: the same descent and rings, labelled, standing still. */
+function staticCycle(): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 320 200");
+  svg.setAttribute("viewBox", "0 0 320 220");
   svg.setAttribute("class", "droplet-svg");
   svg.setAttribute("aria-hidden", "true");
-  const cx = 160;
-  const cy = 104;
-  const max = 86;
+
+  const text = (x: number, y: number, content: string, anchor: string): void => {
+    const label = document.createElementNS(SVG_NS, "text");
+    label.setAttribute("x", String(x));
+    label.setAttribute("y", String(y));
+    label.setAttribute("text-anchor", anchor);
+    label.setAttribute("fill", LABEL);
+    label.setAttribute("font-family", "ui-monospace, SFMono-Regular, Menlo, monospace");
+    label.setAttribute("font-size", "9");
+    label.textContent = content;
+    svg.append(label);
+  };
+
+  for (const phase of PHASES) {
+    const y = 220 * phase.at;
+    const ellipse = document.createElementNS(SVG_NS, "ellipse");
+    ellipse.setAttribute("cx", "160");
+    ellipse.setAttribute("cy", String(y));
+    ellipse.setAttribute("rx", "128");
+    ellipse.setAttribute("ry", "7");
+    ellipse.setAttribute("fill", "none");
+    ellipse.setAttribute("stroke", STRATA);
+    svg.append(ellipse);
+    text(32, y - 6, phase.name, "start");
+  }
+
   for (const ring of RINGS) {
     const circle = document.createElementNS(SVG_NS, "circle");
-    circle.setAttribute("cx", String(cx));
-    circle.setAttribute("cy", String(cy));
-    circle.setAttribute("r", String(max * ring.radius));
+    circle.setAttribute("cx", "160");
+    circle.setAttribute("cy", "110");
+    circle.setAttribute("r", String(86 * ring.radius));
     circle.setAttribute("fill", "none");
     circle.setAttribute("stroke", "rgba(169, 186, 225, 0.3)");
     svg.append(circle);
-    const label = document.createElementNS(SVG_NS, "text");
-    label.setAttribute("x", String(cx));
-    label.setAttribute("y", String(cy - max * ring.radius - 5));
-    label.setAttribute("text-anchor", "middle");
-    label.setAttribute("fill", "rgba(141, 138, 162, 0.9)");
-    label.setAttribute("font-family", "ui-monospace, SFMono-Regular, Menlo, monospace");
-    label.setAttribute("font-size", "9");
-    label.textContent = ring.label;
-    svg.append(label);
+    text(160, 110 - 86 * ring.radius - 4, ring.label, "middle");
+  }
+
+  // One falling drop and one condensed molecule, so the still reads as the cycle.
+  const drop = document.createElementNS(SVG_NS, "circle");
+  drop.setAttribute("cx", "160");
+  drop.setAttribute("cy", "64");
+  drop.setAttribute("r", "2.2");
+  drop.setAttribute("fill", HYDROGEN);
+  svg.append(drop);
+  const oxygen = document.createElementNS(SVG_NS, "circle");
+  oxygen.setAttribute("cx", "186");
+  oxygen.setAttribute("cy", "151");
+  oxygen.setAttribute("r", "2.6");
+  oxygen.setAttribute("fill", OXYGEN);
+  svg.append(oxygen);
+  for (const [dx, dy] of [
+    [-4.1, -1.6],
+    [1.6, -4.1],
+  ]) {
+    const hydrogen = document.createElementNS(SVG_NS, "circle");
+    hydrogen.setAttribute("cx", String(186 + dx));
+    hydrogen.setAttribute("cy", String(151 + dy));
+    hydrogen.setAttribute("r", "1.5");
+    hydrogen.setAttribute("fill", HYDROGEN);
+    svg.append(hydrogen);
   }
   return svg;
 }

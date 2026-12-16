@@ -453,6 +453,22 @@ export function mountSettings(root: HTMLElement): () => void {
     el("section", { class: "card" }, el("h2", {}, "Accounts"), profilesSlot),
     el("section", { class: "card" }, el("h2", {}, "Watch-only"), watchSlot),
     el("section", { class: "card" }, el("h2", {}, "Recovery"), exportSlot),
+    el(
+      "section",
+      { class: "card" },
+      el("h2", {}, "Learn"),
+      el(
+        "p",
+        { class: "card-note" },
+        "The reference page: what drypt, dryptographi and drypto mean, the water cycle the network follows, the three pools, and the whole glossary.",
+      ),
+      el(
+        "a",
+        { class: "quiet-link", href: "#/learn" },
+        "Open Learn",
+        el("span", { "aria-hidden": "true" }, " →"),
+      ),
+    ),
     el("section", { class: "card" }, el("h2", {}, "Danger zone"), dangerSlot),
   );
   return () => {};

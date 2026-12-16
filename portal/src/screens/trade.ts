@@ -13,7 +13,15 @@ import {
   type AssetView,
   type BlockWindow,
 } from "../rpc";
-import type { AmmPoolView, AmmQuote, StakingAction, StakingState } from "../sandbox";
+import type { AmmPoolView, AmmQuote, StakeView, StakingAction, StakingState } from "../sandbox";
+import { ensureHoldings, holdingsByAsset, subscribeHoldings, type Holding } from "../holdings.ts";
+import {
+  addStake,
+  frozenCommitments,
+  loadStakes,
+  removeStake,
+  saveStakes,
+} from "../stakes.ts";
 import { spanLabel, waveElement } from "../wave.ts";
 import {
   chainSeries,
@@ -128,22 +136,30 @@ export function mountTrade(root: HTMLElement): () => void {
   let stakeState: StakingState | null = null;
   /** Why the reward account could not be read, when it could not. */
   let stakeError: string | null = null;
+  /** The lane the card shows and stakes into. */
+  let stakeAsset = NATIVE;
+  /** Picked notes by commitment: whole notes only, several at a time. */
+  const stakePicks = new Set<string>();
+  /** The stakes this vault has frozen, so their notes cannot be spent. */
+  let frozen = loadStakes();
   const stakeSlot = el("div", { class: "slot", "aria-live": "polite" });
-  const stakeAmount = el("input", {
-    name: "stake-amount",
-    placeholder: "amount",
-    inputmode: "decimal",
-    "aria-label": "Stake amount",
+  const stakeSearch = el("input", {
+    name: "stake-search",
+    type: "search",
+    placeholder: "Search your coins",
+    autocomplete: "off",
+    "aria-label": "Search the coins you hold",
   });
+  const stakePicker = el("div", { class: "stake-picker" });
+  const stakeChosen = el("p", { class: "stake-chosen", "aria-live": "polite" });
   const heightInput = el("input", {
     name: "height",
     value: "0",
     inputmode: "numeric",
     "aria-label": "Block height",
   });
-  const stakeButton = el("button", { class: "button", type: "button" }, "Stake");
-  const claimButton = el("button", { class: "button ghost", type: "button" }, "Claim");
-  const unstakeButton = el("button", { class: "button ghost", type: "button" }, "Unstake");
+  const stakeButton = el("button", { class: "button", type: "button" }, "Freeze selected");
+  const claimAllButton = el("button", { class: "button ghost", type: "button" }, "Claim all");
   const advanceButton = el("button", { class: "button ghost", type: "button" }, "Advance");
   // One feedback line per card: a swap refusal must not appear under the
   // liquidity forms (or the reverse).
@@ -979,13 +995,9 @@ export function mountTrade(root: HTMLElement): () => void {
   slippage.addEventListener("input", renderQuote);
   searchInput.addEventListener("input", renderRegistry);
 
-  stakeButton.addEventListener("click", () => {
-    const amount = positive(stakeAmount);
-    if (amount === null) return refuse(stakeFeedback, "Amount is a positive decimal.");
-    void runStaking({ action: "stake", amount });
-  });
-  claimButton.addEventListener("click", () => void runStaking({ action: "claim" }));
-  unstakeButton.addEventListener("click", () => void runStaking({ action: "unstake" }));
+  stakeSearch.addEventListener("input", renderStakePicker);
+  stakeButton.addEventListener("click", () => void stakePicked());
+  claimAllButton.addEventListener("click", () => void claimAll());
   advanceButton.addEventListener("click", () => {
     const height = Number.parseInt(heightInput.value, 10);
     if (!Number.isSafeInteger(height) || height < 0) {
@@ -1091,6 +1103,158 @@ export function mountTrade(root: HTMLElement): () => void {
     }
   }
 
+  /** An amount in its asset's own decimals, with the asset's label. */
+  function amountOf(asset: string, raw: string): string {
+    const places = entryOf(asset)?.decimals;
+    const value = typeof places === "number" ? formatUnits(BigInt(raw), places) : raw;
+    return `${value} ${unitLabel(asset)}`;
+  }
+
+  /** The notes held for the selected lane, frozen ones aside. */
+  function pickableNotes(): Holding[] {
+    const frozenNotes = frozenCommitments(frozen);
+    return (holdingsByAsset().get(stakeAsset) ?? []).filter(
+      (note) => !frozenNotes.has(note.commitment),
+    );
+  }
+
+  /**
+   * The stake picker: search the coins you hold, pick a lane, tick whole
+   * notes. A note is never split, so the picked notes are exactly what locks.
+   */
+  function renderStakePicker(): void {
+    const query = stakeSearch.value.trim().toLowerCase();
+    const held = holdingsByAsset();
+    const assets = [...held.keys()]
+      .map((id) => ({ id, notes: held.get(id) ?? [] }))
+      .filter((entry) => {
+        const symbol = symbolOf(entry.id).toLowerCase();
+        return !query || symbol.includes(query) || entry.id.includes(query);
+      })
+      .sort((a, b) => symbolOf(a.id).localeCompare(symbolOf(b.id)));
+    if (!assets.some((entry) => entry.id === stakeAsset) && assets.length > 0) {
+      // The lane's last free note left: follow the list instead of showing
+      // an empty picker under a coin nothing can stake.
+      stakeAsset = assets[0].id;
+      stakePicks.clear();
+    }
+    const chips = assets.map((entry) => {
+      const chip = el(
+        "button",
+        { class: "stake-asset", type: "button", "aria-pressed": String(entry.id === stakeAsset) },
+        symbolOf(entry.id),
+        el("span", { class: "stake-asset-count" }, String(entry.notes.length)),
+      );
+      chip.addEventListener("click", () => {
+        stakeAsset = entry.id;
+        stakePicks.clear();
+        void runStaking({ action: "status", asset: stakeAsset });
+        renderStakePicker();
+      });
+      return chip;
+    });
+    const pickable = pickableNotes();
+    const noteRows = pickable.map((note) => {
+      const box = el("input", {
+        type: "checkbox",
+        "aria-label": `Freeze ${shortHex(note.commitment)}`,
+      });
+      box.checked = stakePicks.has(note.commitment);
+      box.addEventListener("change", () => {
+        if (box.checked) stakePicks.add(note.commitment);
+        else stakePicks.delete(note.commitment);
+        renderChosen(pickable);
+      });
+      return el(
+        "label",
+        { class: "stake-note" },
+        box,
+        el("span", { class: "stake-note-id" }, shortHex(note.commitment)),
+        el("span", { class: "stake-note-amount" }, amountOf(note.asset, note.amount)),
+      );
+    });
+    stakePicker.replaceChildren(
+      assets.length > 0
+        ? el("div", { class: "stake-assets", role: "group", "aria-label": "Your coins" }, ...chips)
+        : el("p", { class: "card-note" }, "No opened notes yet: unlock your wallet to stake from it."),
+      ...(noteRows.length > 0
+        ? noteRows
+        : pickable.length === 0 && assets.length > 0
+          ? [el("p", { class: "card-note" }, "No free note of this coin: every note is staked.")]
+          : []),
+    );
+    renderChosen(pickable);
+  }
+
+  function renderChosen(pickable: Holding[]): void {
+    const chosen = pickable.filter((note) => stakePicks.has(note.commitment));
+    const total = chosen.reduce((sum, note) => sum + BigInt(note.amount), 0n);
+    stakeChosen.textContent =
+      chosen.length === 0
+        ? "Pick one or more notes: each freezes whole."
+        : `${chosen.length} note${chosen.length === 1 ? "" : "s"} · ${amountOf(stakeAsset, total.toString())} freezes`;
+    stakeButton.disabled = chosen.length === 0;
+  }
+
+  /**
+   * Freezes every picked note, one request each: the sandbox handles one
+   * stake per call. The new stake in each answer is the one just created.
+   */
+  async function stakePicked(): Promise<void> {
+    const picked = pickableNotes().filter((note) => stakePicks.has(note.commitment));
+    if (picked.length === 0) return refuse(stakeFeedback, "Pick a note to freeze.");
+    const before = new Set((stakeState?.stakes ?? []).map((stake) => stake.id));
+    let froze = 0;
+    for (const note of picked) {
+      await runStaking({
+        action: "stake",
+        asset: stakeAsset,
+        amount: note.amount,
+        commitment: note.commitment,
+        nullifier: note.nullifier,
+      });
+      const created = stakeState?.stakes.find((stake) => !before.has(stake.id));
+      if (!created) continue;
+      before.add(created.id);
+      frozen = addStake(frozen, {
+        id: created.id,
+        commitment: note.commitment,
+        asset: stakeAsset,
+        amount: note.amount,
+        stake_height: created.stake_height,
+        unlock_height: created.unlock_height,
+      });
+      froze += 1;
+    }
+    if (froze === 0) return;
+    saveStakes(frozen);
+    stakePicks.clear();
+    renderStakePicker();
+    renderStaking();
+  }
+
+  /** Claims every stake of the lane that has something accrued. */
+  async function claimAll(): Promise<void> {
+    const earning = (stakeState?.stakes ?? []).filter((stake) => BigInt(stake.accrued) > 0n);
+    if (earning.length === 0) return refuse(stakeFeedback, "Nothing has accrued in this coin yet.");
+    for (const stake of earning) {
+      await runStaking({ action: "claim", asset: stakeAsset, id: stake.id });
+    }
+  }
+
+  /** Thaws one stake and forgets it locally, so its note is spendable again. */
+  async function unstakeStake(stake: StakeView): Promise<void> {
+    await runStaking({ action: "unstake", asset: stakeAsset, id: stake.id });
+    if (stakeState?.stakes.some((entry) => entry.id === stake.id)) return;
+    frozen = removeStake(frozen, stake.id);
+    saveStakes(frozen);
+    renderStakePicker();
+  }
+
+  /**
+   * The lane's account and stakes. Each row claims its own reward or thaws on
+   * its own unlock height; Claim all walks the lane.
+   */
   function renderStaking(): void {
     if (!stakeState) {
       stakeSlot.replaceChildren(
@@ -1103,6 +1267,7 @@ export function mountTrade(root: HTMLElement): () => void {
     const stats = el("dl", { class: "stats" });
     const rows: Array<[string, string]> = [
       ["height", stakeState.height],
+      ["coin", symbolOf(stakeAsset)],
       ["staked", formatWad(stakeState.account.staked)],
       ["reward index", formatWad(stakeState.account.index)],
       ["fees routed", formatWad(stakeState.account.deposited)],
@@ -1111,27 +1276,36 @@ export function mountTrade(root: HTMLElement): () => void {
     for (const [name, value] of rows) {
       stats.append(el("div", { class: "pair" }, el("dt", {}, name), el("dd", {}, value)));
     }
-    const stakes = stakeState.stakes.map((stake) =>
-      el(
+    const stakes = stakeState.stakes.map((stake) => {
+      const claim = el("button", { class: "copy", type: "button" }, "claim");
+      claim.disabled = BigInt(stake.accrued) === 0n;
+      claim.addEventListener("click", () =>
+        void runStaking({ action: "claim", asset: stakeAsset, id: stake.id }),
+      );
+      const thaw = el("button", { class: "copy", type: "button" }, "unstake");
+      thaw.disabled = BigInt(stake.unlock_height) > BigInt(stakeState?.height ?? "0");
+      thaw.addEventListener("click", () => void unstakeStake(stake));
+      return el(
         "div",
-        { class: "pair" },
+        { class: "stake-row" },
         el(
-          "dt",
-          {},
-          `${shortHex(stake.id)} · ${stake.active ? "earning" : `waits to ${stake.earning_since}`}`,
+          "div",
+          { class: "stake-row-text" },
+          el(
+            "span",
+            {},
+            `${shortHex(stake.id)} · ${stake.active ? "earning" : `waits to ${stake.earning_since}`}`,
+          ),
+          el(
+            "span",
+            { class: "stake-row-detail" },
+            `${formatWad(stake.amount)} · accrued ${formatWad(stake.accrued)} · unlocks ${stake.unlock_height}`,
+          ),
         ),
-        el(
-          "dd",
-          {},
-          `${formatWad(stake.amount)} · accrued ${formatWad(stake.accrued)} · unlocks ${stake.unlock_height}`,
-        ),
-      ),
-    );
-    const tone = stakeState.error
-      ? "error"
-      : stakeState.event
-        ? "ok"
-        : undefined;
+        el("div", { class: "stake-row-actions" }, claim, thaw),
+      );
+    });
+    const tone = stakeState.error ? "error" : stakeState.event ? "ok" : undefined;
     stakeSlot.replaceChildren(
       stats,
       ...(stakes.length > 0 ? stakes : [el("p", { class: "card-note" }, "No stake yet.")]),
@@ -1189,6 +1363,7 @@ export function mountTrade(root: HTMLElement): () => void {
     renderPool();
     renderQuote();
     renderStaking();
+    renderStakePicker();
     renderWaves();
     scheduleQuote();
     void loadMarks();
@@ -1245,15 +1420,17 @@ export function mountTrade(root: HTMLElement): () => void {
       el(
         "p",
         { class: "card-note" },
-        "A frozen note earns the fee the pool routes to stakers. It starts earning after an age gate, and its principal unlocks after the unbond. The sandbox advances block height by hand; a node follows the chain.",
+        "A frozen note earns the fee the pool routes to stakers of its coin. It starts earning after an age gate, and its principal unlocks after the unbond. Whole notes freeze, one or several at a time: a staked note is marked frozen in this vault and cannot be sent. The node does not move it yet, so the reward lane is accounting until the protocol stake lands with the proofs (G0). The sandbox advances block height by hand; a node follows the chain.",
       ),
       el(
         "div",
         { class: "form-row" },
-        el("label", { class: "field" }, el("span", {}, "Amount"), stakeAmount),
+        el("label", { class: "field" }, el("span", {}, "Your coins"), stakeSearch),
         el("label", { class: "field" }, el("span", {}, "Block height"), heightInput),
       ),
-      el("div", { class: "actions" }, stakeButton, claimButton, unstakeButton, advanceButton),
+      stakePicker,
+      stakeChosen,
+      el("div", { class: "actions" }, stakeButton, claimAllButton, advanceButton),
       stakeFeedback,
     ),
     el(
@@ -1291,8 +1468,11 @@ export function mountTrade(root: HTMLElement): () => void {
   renderPool();
   renderQuote();
   void load();
+  const unsubscribe = subscribeHoldings(renderStakePicker);
+  void ensureHoldings().then(renderStakePicker);
   const sampler = window.setInterval(() => void refreshPools(), 30_000);
   return () => {
+    unsubscribe();
     window.clearTimeout(debounce);
     window.clearInterval(sampler);
   };

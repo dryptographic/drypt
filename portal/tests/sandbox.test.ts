@@ -85,6 +85,7 @@ const ammState = {
 };
 
 const stakingState = {
+  asset: "00".repeat(32),
   height: "720",
   account: {
     staked: "50000000000000000000",
@@ -101,6 +102,15 @@ const stakingState = {
       unlock_height: "720",
       active: true,
       accrued: "0",
+    },
+  ],
+  lanes: [
+    {
+      asset: "00".repeat(32),
+      staked: "50000000000000000000",
+      deposited: "1000000000000000000",
+      claimed: "1000000000000000000",
+      stakes: 1,
     },
   ],
   event: "claimed 1 · stake ababab…abab",
@@ -156,9 +166,11 @@ test("staking state decodes exactly the handler's shape", () => {
 
 test("staking state accepts an empty account", () => {
   const empty = {
+    asset: "00".repeat(32),
     height: "0",
     account: { staked: "0", index: "0", deposited: "0", claimed: "0" },
     stakes: [],
+    lanes: [],
     event: null,
     error: null,
   };
@@ -179,6 +191,16 @@ test("staking decoder rejects anything off-shape", () => {
       "an account missing claimed",
       { ...stakingState, account: { staked: "0", index: "0", deposited: "0" } },
     ],
+    ["lanes that are not an array", { ...stakingState, lanes: stakingState.lanes[0] }],
+    [
+      "a lane with an extra field",
+      { ...stakingState, lanes: [{ ...stakingState.lanes[0], owner: "1" }] },
+    ],
+    [
+      "a lane with a fractional stake count",
+      { ...stakingState, lanes: [{ ...stakingState.lanes[0], stakes: "1.5" }] },
+    ],
+    ["an asset that is not a string", { ...stakingState, asset: 1 }],
     ["an error that is not a string", { ...stakingState, error: { message: "x" } }],
   ];
   for (const [name, value] of cases) {

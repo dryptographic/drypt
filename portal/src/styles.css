@@ -1963,19 +1963,6 @@ summary:focus-visible {
   width: 100%;
 }
 
-.droplet-mark {
-  appearance: none;
-  justify-self: center;
-  display: grid;
-  gap: 12px;
-  justify-items: center;
-  padding: 18px;
-  border: 0;
-  background: none;
-  color: var(--accent);
-  cursor: pointer;
-}
-
 .droplet-caustic {
   position: relative;
   display: grid;
@@ -2009,25 +1996,9 @@ summary:focus-visible {
   }
 }
 
-.droplet-hint {
-  font-family: var(--font-mono);
-  font-size: 0.68rem;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--muted);
-  transition: color 140ms ease;
-}
-
-.droplet-mark:hover .droplet-hint {
-  color: var(--text);
-}
-
 .droplet-stage {
   display: grid;
   gap: 12px;
-  padding-top: 6px;
-  border-top: 1px solid var(--hairline);
-  animation: rise 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 .droplet-canvas {
@@ -2060,6 +2031,81 @@ summary:focus-visible {
 .droplet-static .droplet-caustic {
   width: 110px;
   height: 110px;
+}
+
+/* The swipe indicator: a sliver at the edge a gesture heads for. It never
+   takes a pointer and never joins the layout. */
+.swipe-edge {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  z-index: 40;
+  width: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+
+.swipe-edge-back {
+  left: 0;
+  background: linear-gradient(180deg, transparent, var(--accent), transparent);
+}
+
+.swipe-edge-forward {
+  right: 0;
+  background: linear-gradient(180deg, transparent, var(--accent), transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swipe-edge {
+    transition: none;
+  }
+}
+
+/* ---- Liquid details: the dead space, faintly occupied ----
+   Backgrounds only: nothing here joins a layout, takes a pointer, or moves.
+   Each is a hairline of water at an alpha you notice only when it is gone. */
+
+/* The screen holds a waterline, thinning as it rises. */
+.screen {
+  background-image:
+    repeating-linear-gradient(180deg, rgba(169, 186, 225, 0.028) 0 1px, transparent 1px 26px),
+    radial-gradient(120% 55% at 50% 100%, rgba(107, 132, 189, 0.05), transparent 72%);
+  background-repeat: repeat, no-repeat;
+  background-position: 0 0, bottom;
+}
+
+/* A meniscus under each card heading, and two condensation beads at the
+   card's upper corner: the plate is wet, not decorated. */
+.card h2 {
+  background: linear-gradient(90deg, rgba(169, 186, 225, 0.16), transparent 38%) bottom left / 100% 1px
+    no-repeat;
+}
+
+.card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(3px 2px at calc(100% - 11px) 10px, rgba(169, 186, 225, 0.16), transparent),
+    radial-gradient(2px 1.4px at calc(100% - 17px) 13px, rgba(169, 186, 225, 0.1), transparent);
+}
+
+/* The rail's gutter is a capillary: a bead every few rows. */
+.rail {
+  background-image: radial-gradient(circle, rgba(169, 186, 225, 0.12) 0 1px, transparent 1.6px);
+  background-size: 4px 44px;
+  background-repeat: repeat-y;
+  background-position: 0 6px;
+}
+
+/* A tide line of beads under the footer's hairline. */
+.foot {
+  background-image: radial-gradient(circle at 2px 0, rgba(169, 186, 225, 0.16) 0 1px, transparent 1.4px);
+  background-size: 18px 4px;
+  background-repeat: repeat-x;
+  background-position: 0 0;
 }
 
 /* ---- Guided surfaces: steps, choices, marks, the market ---- */

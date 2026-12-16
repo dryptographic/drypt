@@ -792,24 +792,33 @@ struct HandleEntry {
     verifying_key: Vec<u8>,
 }
 
-/// The staking sandbox: one asset's custody, the note serial it mints and the
-/// height it is at.
-///
-/// The stake card drives it, and its reward account is the receiving end of
-/// the fee the pool splits out.
-struct StakeSandbox {
+/// One asset's staking lane: its custody, and the note serial it mints for
+/// the sandbox's synthetic stakes.
+#[derive(Clone, Debug, Default)]
+struct StakeLane {
     custody: StakeCustody,
     next_note: u64,
+}
+
+/// The staking sandbox: one lane per asset, and the height they share.
+///
+/// The stake card drives it, and each lane's reward account is the receiving
+/// end of the fee the pool splits out for that asset.
+#[derive(Clone, Debug, Default)]
+struct StakeSandbox {
+    lanes: BTreeMap<AssetId, StakeLane>,
     height: u64,
 }
 
-impl Default for StakeSandbox {
-    fn default() -> Self {
-        Self {
-            custody: StakeCustody::new(),
-            next_note: 0,
-            height: 0,
-        }
+impl StakeSandbox {
+    /// The lane of `asset`, created empty on first use.
+    fn lane_mut(&mut self, asset: AssetId) -> &mut StakeLane {
+        self.lanes.entry(asset).or_default()
+    }
+
+    /// The lane of `asset`, if anything ever touched it.
+    fn lane(&self, asset: &AssetId) -> Option<&StakeLane> {
+        self.lanes.get(asset)
     }
 }
 
@@ -1197,11 +1206,16 @@ fn amm_state(
 /// Renders the staking sandbox as the stake card's JSON state.
 fn staking_state(
     sandbox: &StakeSandbox,
+    asset: AssetId,
     event: Option<String>,
     error: Option<String>,
 ) -> String {
-    let pool = sandbox.custody.pool();
-    let stakes: Vec<serde_json::Value> = sandbox
+    // The selected lane keeps the shape the card always read; a lane nothing
+    // has touched yet reads as an empty one instead of minting state on read.
+    let empty = StakeLane::default();
+    let lane = sandbox.lane(&asset).unwrap_or(&empty);
+    let pool = lane.custody.pool();
+    let stakes: Vec<serde_json::Value> = lane
         .custody
         .stakes()
         .map(|record| {
@@ -1212,14 +1226,29 @@ fn staking_state(
                 "earning_since": record.earning_since().to_string(),
                 "unlock_height": record.unlock_height().to_string(),
                 "active": record.active(),
-                "accrued": sandbox
+                "accrued": lane
                     .custody
                     .accrued(&record.id())
                     .map_or_else(|_| "0".to_owned(), |reward| reward.to_string()),
             })
         })
         .collect();
+    let lanes: Vec<serde_json::Value> = sandbox
+        .lanes
+        .iter()
+        .map(|(id, lane)| {
+            let pool = lane.custody.pool();
+            serde_json::json!({
+                "asset": hex::encode(id),
+                "staked": pool.total_staked().to_string(),
+                "deposited": pool.deposited().to_string(),
+                "claimed": pool.claimed().to_string(),
+                "stakes": lane.custody.stake_count(),
+            })
+        })
+        .collect();
     serde_json::json!({
+        "asset": hex::encode(asset),
         "height": sandbox.height.to_string(),
         "account": {
             "staked": pool.total_staked().to_string(),
@@ -1228,6 +1257,7 @@ fn staking_state(
             "claimed": pool.claimed().to_string(),
         },
         "stakes": stakes,
+        "lanes": lanes,
         "event": event.filter(|event| !event.is_empty()),
         "error": error,
     })
@@ -1238,20 +1268,35 @@ fn staking_state(
 pub fn handle_staking(state: &mut ServeState, body: &str) -> String {
     let request: serde_json::Value = match serde_json::from_str(body) {
         Ok(request) => request,
-        Err(error) => return staking_state(&state.staking, None, Some(error.to_string())),
+        Err(error) => {
+            return staking_state(&state.staking, NATIVE_ASSET, None, Some(error.to_string()))
+        }
+    };
+    let asset = match staking_asset(&request) {
+        Ok(asset) => asset,
+        Err(error) => return staking_state(&state.staking, NATIVE_ASSET, None, Some(error)),
     };
     let outcome = match request["action"].as_str().unwrap_or_default() {
         "status" => Ok(String::new()),
-        "stake" => stake_note(&mut state.staking, &request),
+        "stake" => stake_note(&mut state.staking, asset, &request),
         "advance" => advance_height(&mut state.staking, &request),
-        "route" => route_fee(&mut state.staking, &request),
-        "claim" => claim_reward(&mut state.staking, &request),
-        "unstake" => unstake_principal(&mut state.staking, &request),
+        "route" => route_fee(&mut state.staking, asset, &request),
+        "claim" => claim_reward(&mut state.staking, asset, &request),
+        "unstake" => unstake_principal(&mut state.staking, asset, &request),
         other => Err(format!("unknown action {other:?}")),
     };
     match outcome {
-        Ok(event) => staking_state(&state.staking, Some(event), None),
-        Err(error) => staking_state(&state.staking, None, Some(error)),
+        Ok(event) => staking_state(&state.staking, asset, Some(event), None),
+        Err(error) => staking_state(&state.staking, asset, None, Some(error)),
+    }
+}
+
+/// The lane a request names: an explicit `asset`, or the native unit.
+fn staking_asset(request: &serde_json::Value) -> Result<AssetId, String> {
+    if request.get("asset").is_some() {
+        asset_field(request, "asset")
+    } else {
+        Ok(NATIVE_ASSET)
     }
 }
 
@@ -1263,39 +1308,69 @@ fn height_field(request: &serde_json::Value, name: &str) -> Option<u64> {
 }
 
 /// The stake a request names, or the first open one.
-fn stake_field(sandbox: &StakeSandbox, request: &serde_json::Value) -> Result<[u8; 32], String> {
+fn stake_field(custody: &StakeCustody, request: &serde_json::Value) -> Result<[u8; 32], String> {
     match request["id"].as_str() {
-        Some(raw) => {
-            let bytes = hex::decode(raw).map_err(|_| "id is not hex".to_owned())?;
-            <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| "id must be 32 bytes".to_owned())
-        }
-        None => sandbox
-            .custody
+        Some(raw) => node_field(raw, "id"),
+        None => custody
             .stakes()
             .next()
             .map(|record| record.id())
-            .ok_or_else(|| "no stake is open".to_owned()),
+            .ok_or_else(|| "no stake is open in this asset".to_owned()),
     }
 }
 
-/// Freezes a fresh sandbox note at the current height.
-fn stake_note(sandbox: &mut StakeSandbox, request: &serde_json::Value) -> Result<String, String> {
+/// Reads a 32-byte hex field: a commitment, a nullifier or a stake id.
+fn node_field(raw: &str, name: &str) -> Result<[u8; 32], String> {
+    let bytes = hex::decode(raw).map_err(|_| format!("{name} is not hex"))?;
+    <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| format!("{name} must be 32 bytes"))
+}
+
+/// Freezes a held note (its real commitment and nullifier, so a note can only
+/// stake once) or, when the request carries no identity, a fresh sandbox note.
+fn stake_note(
+    sandbox: &mut StakeSandbox,
+    asset: AssetId,
+    request: &serde_json::Value,
+) -> Result<String, String> {
     let amount = required(field(request, "amount"))?;
-    let serial = sandbox.next_note.to_le_bytes();
-    let note = StakeNote {
-        commitment: hash_parts(b"drypt/sandbox/stake-commitment", &[&serial]),
-        nullifier: hash_parts(b"drypt/sandbox/stake-nullifier", &[&serial]),
-        amount,
+    let note = match (request["commitment"].as_str(), request["nullifier"].as_str()) {
+        (Some(commitment), Some(nullifier)) => StakeNote {
+            commitment: node_field(commitment, "commitment")?,
+            nullifier: node_field(nullifier, "nullifier")?,
+            amount,
+        },
+        (None, None) => {
+            let lane = sandbox.lane_mut(asset);
+            let serial = lane.next_note.to_le_bytes();
+            lane.next_note += 1;
+            StakeNote {
+                commitment: hash_parts(b"drypt/sandbox/stake-commitment", &[&serial]),
+                nullifier: hash_parts(b"drypt/sandbox/stake-nullifier", &[&serial]),
+                amount,
+            }
+        }
+        _ => return Err("commitment and nullifier come together".to_owned()),
     };
-    let id = sandbox
+    let height = sandbox.height;
+    // A note is frozen once, whichever lane it is staked in: each lane keeps
+    // its own nullifier map, so the check has to span them.
+    if sandbox.lanes.values().any(|lane| {
+        lane.custody
+            .stakes()
+            .any(|record| record.note().nullifier == note.nullifier)
+    }) {
+        return Err("this note is already staked".to_owned());
+    }
+    let lane = sandbox.lane_mut(asset);
+    let id = lane
         .custody
-        .stake(note, sandbox.height)
+        .stake(note, height)
         .map_err(|error| error.to_string())?;
-    sandbox.next_note += 1;
-    let record = sandbox.custody.stake_of(&id).ok_or("the stake vanished")?;
+    let record = lane.custody.stake_of(&id).ok_or("the stake vanished")?;
     Ok(format!(
-        "froze {} at {} · earns from {} · unlock at {}",
+        "froze {} of {} at {} · earns from {} · unlock at {}",
         wad(amount),
+        short(&asset),
         record.stake_height(),
         record.earning_since(),
         record.unlock_height()
@@ -1314,37 +1389,53 @@ fn advance_height(
             sandbox.height
         ));
     }
-    sandbox
-        .custody
-        .advance(height)
-        .map_err(|error| error.to_string())?;
+    // Every lane advances or none does: a half-advanced sandbox would report
+    // a height its stakes have not entered at.
+    let mut next = sandbox.lanes.clone();
+    for lane in next.values_mut() {
+        lane.custody
+            .advance(height)
+            .map_err(|error| error.to_string())?;
+    }
+    sandbox.lanes = next;
     sandbox.height = height;
     Ok(format!("height {height}"))
 }
 
 /// Credits the reward account with a fee routed out of a pool.
-fn route_fee(sandbox: &mut StakeSandbox, request: &serde_json::Value) -> Result<String, String> {
+fn route_fee(
+    sandbox: &mut StakeSandbox,
+    asset: AssetId,
+    request: &serde_json::Value,
+) -> Result<String, String> {
     let amount = required(field(request, "amount"))?;
     sandbox
+        .lane_mut(asset)
         .custody
         .deposit(amount)
         .map_err(|error| error.to_string())?;
-    Ok(format!("routed {} to stakers", wad(amount)))
+    Ok(format!("routed {} to stakers of {}", wad(amount), short(&asset)))
 }
 
 /// Claims reward, bounded by what is accrued when no amount is given.
-fn claim_reward(sandbox: &mut StakeSandbox, request: &serde_json::Value) -> Result<String, String> {
-    let id = stake_field(sandbox, request)?;
+fn claim_reward(
+    sandbox: &mut StakeSandbox,
+    asset: AssetId,
+    request: &serde_json::Value,
+) -> Result<String, String> {
+    let height = sandbox.height;
+    let lane = sandbox.lane_mut(asset);
+    let id = stake_field(&lane.custody, request)?;
     let amount = match field(request, "amount") {
         Some(amount) => amount,
-        None => sandbox
+        None => lane
             .custody
             .accrued(&id)
             .map_err(|error| error.to_string())?,
     };
-    let paid = sandbox
+    let paid = lane
         .custody
-        .claim(&id, amount, sandbox.height)
+        .claim(&id, amount, height)
         .map_err(|error| error.to_string())?;
     Ok(format!("claimed {} · stake {}", wad(paid), short(&id)))
 }
@@ -1352,12 +1443,15 @@ fn claim_reward(sandbox: &mut StakeSandbox, request: &serde_json::Value) -> Resu
 /// Thaws a stake once its unlock height has passed.
 fn unstake_principal(
     sandbox: &mut StakeSandbox,
+    asset: AssetId,
     request: &serde_json::Value,
 ) -> Result<String, String> {
-    let id = stake_field(sandbox, request)?;
-    let thawed = sandbox
+    let height = sandbox.height;
+    let lane = sandbox.lane_mut(asset);
+    let id = stake_field(&lane.custody, request)?;
+    let thawed = lane
         .custody
-        .unstake(&id, sandbox.height)
+        .unstake(&id, height)
         .map_err(|error| error.to_string())?;
     Ok(format!(
         "thawed {} principal + {} reward",
@@ -2586,7 +2680,7 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
                 let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
                 match record_if_mutating(&mut state, "staking", &body) {
                     Ok(()) => handle_staking(&mut state, &body),
-                    Err(error) => staking_state(&state.staking, None, Some(error)),
+                    Err(error) => staking_state(&state.staking, NATIVE_ASSET, Some(error), None),
                 }
             };
             respond(
@@ -3224,6 +3318,58 @@ mod tests {
         let thawed = handle_staking(&mut state, r#"{"action":"unstake"}"#);
         assert!(thawed.contains("thawed"), "{thawed}");
         assert!(thawed.contains("\"stakes\":[]"), "{thawed}");
+    }
+
+    #[test]
+    fn stake_lanes_are_per_asset_and_a_note_stakes_once_across_them() {
+        let mut state = serve_state(None, None).expect("state");
+        let alpha = "11".repeat(32);
+        let beta = "22".repeat(32);
+        let stake = |asset: &str, commitment: &str, nullifier: &str| {
+            format!(
+                r#"{{"action":"stake","asset":"{asset}","amount":"1000000000000000000","commitment":"{}","nullifier":"{}"}}"#,
+                commitment.repeat(32),
+                nullifier.repeat(32)
+            )
+        };
+
+        let first = handle_staking(&mut state, &stake(&alpha, "aa", "bb"));
+        assert!(!first.contains("\"error\":\""), "{first}");
+
+        // Each lane has its own nullifier map, so the sandbox itself must
+        // refuse a note already frozen in another lane.
+        let again = handle_staking(&mut state, &stake(&beta, "aa", "bb"));
+        assert!(again.contains("this note is already staked"), "{again}");
+
+        // A different note in the second asset opens a second lane.
+        let second = handle_staking(&mut state, &stake(&beta, "cc", "dd"));
+        assert!(!second.contains("\"error\":\""), "{second}");
+        assert!(second.contains("\"lanes\":[{\"asset\":\"1111"), "{second}");
+        assert!(second.contains("\"asset\":\"2222"), "{second}");
+
+        // Fees route per lane, and each lane's account holds only its own.
+        for (asset, amount) in [(&alpha, 1), (&beta, 2)] {
+            let routed = handle_staking(
+                &mut state,
+                &format!(
+                    r#"{{"action":"route","asset":"{asset}","amount":"{}"}}"#,
+                    amount * 1_000_000_000_000_000_000u128
+                ),
+            );
+            assert!(routed.contains(&format!("\"deposited\":\"{}", amount)), "{routed}");
+        }
+        handle_staking(&mut state, r#"{"action":"advance","height":32}"#);
+
+        for (asset, claimed) in [(&alpha, 1), (&beta, 2)] {
+            let claim =
+                handle_staking(&mut state, &format!(r#"{{"action":"claim","asset":"{asset}"}}"#));
+            assert!(claim.contains(&format!("claimed {claimed} ")), "{claim}");
+        }
+        // The selected lane keeps the card's old shape; the index lists both.
+        let alpha_id = node_field(&alpha, "asset").expect("asset id");
+        let alpha_state = staking_state(&state.staking, alpha_id, None, None);
+        assert_eq!(alpha_state.matches("\"asset\":\"").count(), 3, "{alpha_state}");
+        assert!(alpha_state.contains("\"claimed\":\"1000000000000000000\""), "{alpha_state}");
     }
 
     #[test]

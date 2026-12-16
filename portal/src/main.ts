@@ -1,12 +1,12 @@
 import "./styles.css";
-import "./screens/welcome.css";
+import "./screens/learn.css";
 import { desktopSettings, getSecret, isDesktop, nodeToken, setSecret } from "./desktop";
 import { mountTitlebar } from "./titlebar";
 import { setAuthToken, setEndpoint, setTransport } from "./rpc";
 import { loadWasmNode } from "./wasm";
 import { mountAssets } from "./screens/assets";
 import { mountCloud } from "./screens/cloud";
-import { mountWelcome } from "./screens/welcome";
+import { mountLearn } from "./screens/learn";
 import { mountHome } from "./screens/home";
 import { mountSettings } from "./screens/settings";
 import { mountTrade } from "./screens/trade";
@@ -24,6 +24,9 @@ import { createIdleLock, idleMsFor, lockNow, type IdleLock } from "./lock";
 import { mountPalette } from "./palette";
 import { loadSettings, subscribeSettings, takeLegacyNodeToken } from "./settings";
 import { el } from "./ui";
+import { createNavigation } from "./navigation";
+import { createSwipeNav } from "./swipe-nav";
+import { mountSwipeIndicator } from "./swipe-indicator";
 
 type Screen = {
   id: string;
@@ -36,15 +39,15 @@ type Screen = {
 
 const screens: Screen[] = [
   { id: "home", label: "Home", group: "Start", mount: mountHome },
-  // The long-form welcome page stays reachable by hash, but the launch is Home:
-  // a returning user should not scroll a manifesto to reach their wallet.
-  { id: "welcome", label: "Welcome", group: "Start", mount: mountWelcome, hidden: true },
   { id: "wallet", label: "Wallet", group: "Money", mount: mountWallet },
   { id: "create", label: "Create", group: "Money", mount: mountAssets },
   { id: "market", label: "Market", group: "Trade", mount: mountTrade },
   { id: "stable", label: "Stable", group: "Trade", mount: mountVault },
   { id: "network", label: "Network", group: "Network", mount: mountCloud },
   { id: "settings", label: "Settings", group: "System", mount: mountSettings },
+  // The reference page lost its place as a launch landing; it belongs beside
+  // Settings, where a user goes to learn how the thing works.
+  { id: "learn", label: "Learn", group: "System", mount: mountLearn },
 ];
 
 /** Old route ids stay working: links in notes, docs and bookmarks outlive a rename. */
@@ -53,6 +56,7 @@ const ALIASES: Record<string, string> = {
   trade: "market",
   vault: "stable",
   cloud: "network",
+  welcome: "learn",
 };
 
 const app = document.querySelector<HTMLDivElement>("#app");
@@ -271,16 +275,69 @@ function render(): void {
   if (screen) mountScreen(screen.mount);
 }
 
+const nav = createNavigation(location.hash || "#/home");
+
+/** Renders a destination, then puts the viewport where it wants to be. */
+function travel(result: { hash: string; scroll: number | null }): void {
+  render();
+  requestAnimationFrame(() => {
+    const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    window.scrollTo({ top: result.scroll === null ? 0 : Math.min(result.scroll, max) });
+  });
+}
+
+/** Moves through the in-memory stacks without adding a browser history entry. */
+function move(direction: "back" | "forward"): boolean {
+  const result = nav.go(direction, window.scrollY);
+  if (!result) return false;
+  history.replaceState(null, "", result.hash);
+  travel(result);
+  return true;
+}
+
 window.addEventListener("hashchange", () => {
-  if (booted) render();
+  if (!booted) return;
+  // A link click opens at the top; the browser's own back restores where you were.
+  travel(nav.arrive(location.hash || "#/home", window.scrollY));
 });
+
+const swipe = createSwipeNav(
+  {
+    onSwipe: (direction) => {
+      move(direction);
+    },
+    canSwipe: (direction) => booted && nav.can(direction),
+  },
+  window,
+);
+mountSwipeIndicator(document.body, swipe);
 
 document.addEventListener("keydown", (event) => {
   if (!booted) return;
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
     event.preventDefault();
     palette.open();
+    return;
   }
+  // The keyboard and the swipe are the same move: back is ⌘[ on macOS and
+  // Alt+Left elsewhere, forward the mirror.
+  const mac = /mac/i.test(navigator.userAgent);
+  const back = mac
+    ? event.metaKey && event.code === "BracketLeft"
+    : event.altKey && event.code === "ArrowLeft";
+  const forward = mac
+    ? event.metaKey && event.code === "BracketRight"
+    : event.altKey && event.code === "ArrowRight";
+  if (!back && !forward) return;
+  // A field keeps its own editing keys.
+  const target = event.target;
+  if (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+  ) {
+    return;
+  }
+  if (move(back ? "back" : "forward")) event.preventDefault();
 });
 
 /** Opens the first-run tour over the shell; Help replays it on demand. */

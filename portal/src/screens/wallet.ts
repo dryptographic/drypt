@@ -29,6 +29,7 @@ import {
 } from "../address-book.ts";
 import { loadHistory, record, saveHistory, type HistoryEntry } from "../history.ts";
 import { custodyValue, setCustodyValue } from "../custody.ts";
+import { clearHoldings, publishHoldings, type Holding } from "../holdings.ts";
 import { loadIdentity as storedIdentity, sameAddress } from "../identity.ts";
 import { exact, object, text, wad } from "../json.ts";
 import {
@@ -53,6 +54,7 @@ import { arm, copyControl, el, message, problem, screenHead, spinner } from "../
 import { signReceive, verifyReceive, type WasmWallet, type WasmWatch } from "../wasm.ts";
 import { decodeReceiveCard, encodeReceiveCard } from "../receive-card.ts";
 import { clearWatchAccount, loadWatchAccount, saveWatchAccount } from "../watch.ts";
+import { frozenCommitments, loadStakes } from "../stakes.ts";
 
 const STORE_KEY = "drypt.tracked";
 const COMMITMENT = /^[0-9a-fA-F]{64}$/;
@@ -297,8 +299,27 @@ function walletCards(
   let registry = new Map<string, AssetMeta>();
   let myHandle: string | null = null;
   const opened = new Map<string, NoteState>();
+  /** Staked notes are frozen: marked here, and never offered to Send. */
+  const frozenStakes = loadStakes();
+  const frozen = frozenCommitments(frozenStakes);
+  const frozenUnlock = new Map(
+    frozenStakes.map((stake) => [stake.commitment, stake.unlock_height]),
+  );
   /** Bumped on every unlock so an in-flight open cannot cross wallets. */
   let generation = 0;
+
+  /**
+   * Mirrors the notes this screen really opened into the shared list: only a
+   * note the commitment proved ours, and that the node holds, is spendable.
+   */
+  function syncHoldings(): void {
+    const held: Holding[] = [];
+    for (const state of opened.values()) {
+      if (state.kind !== "held" || !state.onChain) continue;
+      held.push({ ...state.note, onChain: true });
+    }
+    publishHoldings(held);
+  }
 
   function unit(asset: string): string {
     if (asset === NATIVE_ASSET) return registry.get(NATIVE_ASSET)?.symbol ?? "drypt";
@@ -403,6 +424,7 @@ function walletCards(
             watchFeedback.dataset.tone = "ok";
             generation += 1;
             opened.clear();
+            clearHoldings();
             wallet = null;
             watch = session.wallet;
             own = session.address;
@@ -593,8 +615,18 @@ function walletCards(
     for (const commitment of commitments) {
       const note = stored.get(commitment);
       const state = opened.get(commitment);
-      const status = el("span", { class: "note-status" }, note ? describe(state, amountNumber) : "checking…");
-      if (state?.kind === "held" && state.onChain) status.dataset.tone = "ok";
+      const unlock = frozenUnlock.get(commitment);
+      const status = el(
+        "span",
+        { class: "note-status" },
+        unlock !== undefined
+          ? `frozen · unlocks at ${unlock}`
+          : note
+            ? describe(state, amountNumber)
+            : "checking…",
+      );
+      if (unlock !== undefined) status.dataset.tone = "warn";
+      else if (state?.kind === "held" && state.onChain) status.dataset.tone = "ok";
       const row = el(
         "li",
         { class: "note-row" },
@@ -625,6 +657,8 @@ function walletCards(
     const previous = noteSelect.value;
     noteSelect.replaceChildren();
     for (const note of notes) {
+      // A staked note is frozen until its unbond: Send must not offer it.
+      if (frozen.has(note.commitment)) continue;
       const state = opened.get(note.commitment);
       const label =
         state?.kind === "held"
@@ -633,6 +667,9 @@ function walletCards(
             ? `${shortHex(note.commitment)} · ${amountText(state.asset, state.amount)}`
             : shortHex(note.commitment);
       noteSelect.append(el("option", { value: note.commitment }, label));
+    }
+    if (noteSelect.options.length === 0) {
+      noteSelect.append(el("option", { value: "", disabled: "" }, "No spendable note"));
     }
     if (notes.some((note) => note.commitment === previous)) noteSelect.value = previous;
   }
@@ -648,6 +685,7 @@ function walletCards(
       notes = removeNote(notes, commitment);
       opened.delete(commitment);
       store.untrack(commitment);
+      syncHoldings();
       const failure = persist();
       if (failure) {
         notes = previous;
@@ -694,6 +732,7 @@ function walletCards(
         } else {
           const onChain = await fetchNote(note.commitment);
           opened.set(note.commitment, { kind: "held", note: read, onChain: onChain !== null });
+          syncHoldings();
         }
       } else if (watching) {
         const read = watchedNote(watching.open_note(JSON.stringify(note.sealed)));
@@ -1050,6 +1089,7 @@ function walletCards(
         unlockFeedback.dataset.tone = "ok";
         generation += 1;
         opened.clear();
+        clearHoldings();
         wallet = session.mode === "full" ? session.wallet : null;
         watch = null;
         own = session.address;
@@ -1104,6 +1144,7 @@ function walletCards(
         throw new Error(failure);
       }
       opened.set(note.commitment, { kind: "held", note, onChain: true });
+      syncHoldings();
       importInput.value = "";
       notesFeedback.textContent = already
         ? "Already held · refreshed."
@@ -1304,6 +1345,7 @@ function walletCards(
       notes = removeNote(notes, commitment);
       opened.delete(commitment);
       store.untrack(commitment);
+      syncHoldings();
       if (change > 0n) {
         const changeOutput = outputs[1];
         notes = addNote(notes, {
@@ -1339,6 +1381,7 @@ function walletCards(
       own = session?.address ?? null;
       if (!session) {
         opened.clear();
+        clearHoldings();
         myHandle = null;
         generation += 1;
       }

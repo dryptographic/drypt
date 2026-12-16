@@ -13,7 +13,8 @@ export type HelpOptions = { onReplay: () => void };
 export function mountHelp(host: HTMLElement, options: HelpOptions): void {
   const replay = el("button", { class: "help-entry", type: "button" }, "Replay the tour");
   const glossary = el("button", { class: "help-entry", type: "button" }, "Glossary");
-  const panel = el("div", { class: "help-panel" }, replay, glossary);
+  const learn = el("a", { class: "help-entry", href: "#/learn" }, "Learn drypt");
+  const panel = el("div", { class: "help-panel" }, replay, glossary, learn);
   const details = el(
     "details",
     { class: "help-menu" },
@@ -28,6 +29,9 @@ export function mountHelp(host: HTMLElement, options: HelpOptions): void {
   glossary.addEventListener("click", () => {
     details.open = false;
     openGlossary();
+  });
+  learn.addEventListener("click", () => {
+    details.open = false;
   });
 
   host.append(details);

@@ -31,6 +31,7 @@ export const SLOTS = [
   "history",
   "watch",
   "identity",
+  "stakes",
 ] as const;
 
 export type Slot = (typeof SLOTS)[number];
@@ -48,6 +49,9 @@ export const LEGACY_KEYS: Record<Slot, string> = {
   // Identity is new with the vault schema that requires it; the plaintext key
   // exists only so a pre-custody build that wrote one still migrates.
   identity: "drypt.identity.v1",
+  // Frozen stakes are new: the plaintext key only lets a pre-custody build's
+  // list migrate. An older build drops this slot on its next write.
+  stakes: "drypt.stakes.v1",
 };
 
 /** The decrypted document: one JSON string per custody slot. */

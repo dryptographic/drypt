@@ -70,20 +70,40 @@ export type StakingAccount = {
 };
 
 export type StakingState = {
+  /** The lane these account and stakes figures belong to. */
+  asset: string;
   height: string;
   account: StakingAccount;
   stakes: StakeView[];
+  /** Every asset with a lane, so the picker lists coins in one round-trip. */
+  lanes: StakeLaneView[];
   event: string | null;
   error: string | null;
 };
 
+/** One asset's staking lane: its reward account and open stakes. */
+export type StakeLaneView = {
+  asset: string;
+  staked: string;
+  deposited: string;
+  claimed: string;
+  stakes: number;
+};
+
 export type StakingAction =
-  | { action: "status" }
-  | { action: "stake"; amount: string }
+  | { action: "status"; asset?: string }
+  | {
+      action: "stake";
+      amount: string;
+      asset?: string;
+      /** The held note's identity: a note can only stake once. */
+      commitment?: string;
+      nullifier?: string;
+    }
   | { action: "advance"; height: number }
-  | { action: "route"; amount: string }
-  | { action: "claim"; id?: string; amount?: string }
-  | { action: "unstake"; id?: string };
+  | { action: "route"; amount: string; asset?: string }
+  | { action: "claim"; asset?: string; id?: string; amount?: string }
+  | { action: "unstake"; asset?: string; id?: string };
 
 export type AmmAction =
   | { action: "status" }
@@ -371,7 +391,16 @@ function ammQuote(value: unknown, path: string): AmmQuote {
   };
 }
 
-const STAKING_FIELDS = ["height", "account", "stakes", "event", "error"] as const;
+const STAKING_FIELDS = [
+  "asset",
+  "height",
+  "account",
+  "stakes",
+  "lanes",
+  "event",
+  "error",
+] as const;
+const LANE_FIELDS = ["asset", "staked", "deposited", "claimed", "stakes"] as const;
 const STAKING_ACCOUNT_FIELDS = ["staked", "index", "deposited", "claimed"] as const;
 const STAKE_FIELDS = [
   "id",
@@ -403,7 +432,9 @@ export function decodeStakingState(value: unknown): StakingState {
   const account = object(state.account, "staking state.account");
   exact(account, "staking state.account", STAKING_ACCOUNT_FIELDS);
   if (!Array.isArray(state.stakes)) malformed("staking state.stakes", "an array");
+  if (!Array.isArray(state.lanes)) malformed("staking state.lanes", "an array");
   return {
+    asset: text(state.asset, "staking state.asset"),
     height: wad(state.height, "staking state.height"),
     account: {
       staked: wad(account.staked, "staking state.account.staked"),
@@ -412,8 +443,21 @@ export function decodeStakingState(value: unknown): StakingState {
       claimed: wad(account.claimed, "staking state.account.claimed"),
     },
     stakes: state.stakes.map((stake, index) => stakeView(stake, `staking state.stakes[${index}]`)),
+    lanes: state.lanes.map((lane, index) => stakeLane(lane, `staking state.lanes[${index}]`)),
     event: note(state.event, "staking state.event"),
     error: note(state.error, "staking state.error"),
+  };
+}
+
+function stakeLane(value: unknown, path: string): StakeLaneView {
+  const lane = object(value, path);
+  exact(lane, path, LANE_FIELDS);
+  return {
+    asset: text(lane.asset, `${path}.asset`),
+    staked: wad(lane.staked, `${path}.staked`),
+    deposited: wad(lane.deposited, `${path}.deposited`),
+    claimed: wad(lane.claimed, `${path}.claimed`),
+    stakes: count(lane.stakes, `${path}.stakes`),
   };
 }
 

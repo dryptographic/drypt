@@ -33,3 +33,19 @@ Verified:
 
 Next:
 - 18's interactive check: launch `dist/Drypt.dmg` and press `⌘⌥I`; no devtools window should open. A human has to do this.
+
+## 2026-12-16 · feat/molecular-network · session 3
+
+Done:
+- 20 the network view is the water cycle and never closes: `portal/src/droplet.ts` draws one drop through vapour, precipitation, seep, the aquifer and the spring, condensing H2O triplets onto the registry rings while mist rises back. No toggler, no hint, no hidden state; `drypt:block` starts an extra drop; the canvas caps DPR at 2, pauses when hidden, and a labelled static SVG stands in under reduced motion. The onboarding hero keeps the calm mark via `{ expandable: false }`.
+- 21 the molecular language and the Learn page: `portal/src/molecules.ts` maps each image to a product term; the old welcome page is `screens/learn.ts` at `#/learn` (alias `#/welcome`), listed in the System group beside Settings and linked from Help and Settings. It carries the primer, the cycle, the three-pool comparison, the payout math, a first sip, the node and custody guides, and the whole shared glossary, with an in-page index.
+- 22 staking is per asset: `StakeSandbox` is now lanes keyed by `AssetId`, each with its own custody; requests name their lane with `asset`, and the sandbox refuses a note already frozen in any lane. Market has an asset search and a note picker fed by the wallet's published holdings; a staked note is frozen in the `stakes` custody slot and never offered to Send. The card says the node does not move the note yet.
+- 23 navigation remembers: `portal/src/navigation.ts` keeps capped in-memory stacks; a link opens at the top, back and forward restore scroll, and the browser's own button is treated as the move it is. `portal/src/swipe-nav.ts` ports the gesture (axis accumulation, commit threshold, cooldown, scroll trap, edge drag) and `swipe-indicator.ts` draws the 2px sliver. ⌘[ / ⌘] and Alt+Left/Right do the same move.
+- 24 liquid details: backgrounds only in `portal/src/styles.css` (a waterline on the screen, a meniscus and condensation beads on cards, a capillary bead line in the rail gutter, a tide line over the footer). No layout, no pointer, no motion.
+
+Verified:
+- `cargo test -p drypt-cli` (39 pass, including the new lane test), `pnpm -C portal typecheck`, `pnpm -C portal test` (158 pass), `pnpm -C portal build`.
+
+Next:
+- 25 protocol-level staking: it needs the spend-authorisation and conservation proofs, a ledger stake section with replay and finality, and wasm stake builders (ADR 0009).
+- A visual pass of the new network view in a browser is still owed: the portal's vault gate needs a real unlock, so the screenshots were not taken here.

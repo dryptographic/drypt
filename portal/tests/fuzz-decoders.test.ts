@@ -95,6 +95,7 @@ const ammState = {
 };
 
 const stakingState = {
+  asset: "00".repeat(32),
   height: "720",
   account: {
     staked: "50000000000000000000",
@@ -111,6 +112,15 @@ const stakingState = {
       unlock_height: "720",
       active: true,
       accrued: "0",
+    },
+  ],
+  lanes: [
+    {
+      asset: "00".repeat(32),
+      staked: "50000000000000000000",
+      deposited: "1000000000000000000",
+      claimed: "1000000000000000000",
+      stakes: 1,
     },
   ],
   event: "claimed 1 · stake ababab…abab",
