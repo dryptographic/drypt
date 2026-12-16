@@ -13,6 +13,7 @@ import { shortHex } from "./format.ts";
 import {
   loadIdentity,
   normalizeHandle,
+  profileLabel,
   sameAddress,
   saveIdentity,
   type Identity,
@@ -327,7 +328,7 @@ export function mountIdentityGate(): Promise<void> {
         el("span", { class: "gate-accounts-label" }, others.length === 1 ? "Another account:" : "Other accounts:"),
       );
       for (const name of others) {
-        const button = el("button", { class: "gate-account", type: "button" }, name);
+        const button = el("button", { class: "gate-account", type: "button" }, profileLabel(name));
         button.addEventListener("click", () => {
           if (switchProfile(name)) location.reload();
         });

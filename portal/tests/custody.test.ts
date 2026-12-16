@@ -12,6 +12,7 @@ import {
   VAULT_KEY,
   VAULT_SCHEMA,
   activeProfile,
+  createAccount,
   createProfile,
   custodyValue,
   deleteProfile,
@@ -19,6 +20,7 @@ import {
   installCustody,
   openCustody,
   profileNames,
+  profileSlot,
   readVaultRecord,
   releaseCustody,
   setCustodyValue,
@@ -211,6 +213,28 @@ test("each profile keeps its own slots across a reopen", async () => {
   await reopen(storage);
   assert.equal(activeProfile(), "Main");
   assert.equal(custodyValue("notes"), "[main]");
+  releaseCustody();
+});
+
+test("createAccount generates a unique internal name and switches to it", () => {
+  installCustody(new MemoryStorage(), cipher(), empty());
+  assert.equal(createAccount(), "Account 2");
+  assert.equal(activeProfile(), "Account 2");
+  assert.equal(createAccount(), "Account 3");
+  assert.equal(activeProfile(), "Account 3");
+  assert.ok(switchProfile("Main"));
+  assert.equal(createAccount(), "Account 4", "the counter never reuses a name");
+  releaseCustody();
+});
+
+test("profileSlot reads the active and the inactive profiles alike", () => {
+  installCustody(new MemoryStorage(), cipher(), empty());
+  setCustodyValue("notes", "[main]");
+  assert.ok(createProfile("Treasury"));
+  setCustodyValue("notes", "[treasury]");
+  assert.equal(profileSlot("Treasury", "notes"), "[treasury]");
+  assert.equal(profileSlot("Main", "notes"), "[main]");
+  assert.equal(profileSlot("Missing", "notes"), null);
   releaseCustody();
 });
 

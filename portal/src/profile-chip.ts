@@ -1,7 +1,11 @@
 /**
  * The header's account switcher: which account in this vault is live, with
- * its handle in view, and a popover to switch or open another without diving
+ * its @handle in view, and a popover to switch or open another without diving
  * into Settings.
+ *
+ * An account is labelled by its @handle alone. The local name that keys it in
+ * the vault document is generated, never shown: identity is the handle the
+ * wallet signed for.
  *
  * The shell is built before the vault gates, so nothing is read at mount: the
  * list is painted from custody every time the popover opens. A switch reloads
@@ -10,44 +14,25 @@
 
 import {
   activeProfile,
-  createProfile,
+  createAccount,
   custodyInstalled,
   profileNames,
   switchProfile,
 } from "./custody";
-import { loadIdentity } from "./identity";
-import { shortHex } from "./format";
+import { profileLabel } from "./identity";
 import { el } from "./ui";
 
-/** One letter: the avatar is a monogram of the account, not a face. */
-function monogram(name: string): string {
-  return [...name][0]?.toUpperCase() ?? "·";
-}
-
-function avatar(name: string): HTMLElement {
-  return el("span", { class: "account-avatar", "aria-hidden": "true" }, monogram(name));
-}
-
 export function mountProfileChip(host: HTMLElement): () => void {
-  const nameText = el("span", { class: "acct-name" }, "…");
-  const handleText = el("span", { class: "account-handle" });
-  const avatarSlot = el("span", { class: "account-avatar-slot" }, avatar("·"));
+  const handleText = el("span", { class: "account-handle" }, "…");
   const summary = el(
     "summary",
     { class: "account-pill", "aria-label": "Active account" },
-    avatarSlot,
-    el("span", { class: "account-meta" }, nameText, handleText),
+    handleText,
     el("span", { class: "account-caret", "aria-hidden": "true" }),
   );
 
   const count = el("span", { class: "account-count" });
   const list = el("ul", { class: "account-list" });
-  const nameInput = el("input", {
-    name: "account",
-    placeholder: "Treasury",
-    autocomplete: "off",
-    "aria-label": "New account name",
-  });
   const note = el("p", { class: "feedback", "aria-live": "polite" });
   const add = el("button", { class: "button ghost", type: "button" }, "Open another account");
 
@@ -61,12 +46,7 @@ export function mountProfileChip(host: HTMLElement): () => void {
       count,
     ),
     list,
-    el(
-      "div",
-      { class: "account-create" },
-      el("label", { class: "field" }, el("span", {}, "New account"), nameInput),
-      add,
-    ),
+    el("div", { class: "account-create" }, add),
     note,
     el(
       "p",
@@ -82,8 +62,7 @@ export function mountProfileChip(host: HTMLElement): () => void {
     note.textContent = "";
     delete note.dataset.tone;
     if (!custodyInstalled()) {
-      nameText.textContent = "locked";
-      handleText.textContent = "";
+      handleText.textContent = "locked";
       count.textContent = "";
       add.disabled = true;
       list.replaceChildren(
@@ -97,24 +76,17 @@ export function mountProfileChip(host: HTMLElement): () => void {
     }
     add.disabled = false;
     const active = activeProfile();
-    const identity = loadIdentity();
-    if (nameText.textContent !== active) nameText.textContent = active;
-    handleText.textContent = identity ? `@${identity.handle}` : "no handle yet";
-    avatarSlot.replaceChildren(avatar(active));
+    handleText.textContent = profileLabel(active);
 
     const names = profileNames();
     count.textContent = names.length === 1 ? "1 account" : `${names.length} accounts`;
     list.replaceChildren(
       ...names.map((name) => {
         const isActive = name === active;
-        const sub = isActive
-          ? identity
-            ? `@${identity.handle} · ${shortHex(identity.address.view_pk, 6, 4)}`
-            : "the live account"
-          : "another account in this vault";
+        const label = profileLabel(name);
         const use = el(
           "button",
-          { class: "account-switch", type: "button", "aria-label": `Switch to ${name}` },
+          { class: "account-switch", type: "button", "aria-label": `Switch to ${label}` },
           isActive ? "active" : "switch",
         );
         use.disabled = isActive;
@@ -124,13 +96,7 @@ export function mountProfileChip(host: HTMLElement): () => void {
         return el(
           "li",
           { class: `account-row${isActive ? " is-active" : ""}` },
-          avatar(name),
-          el(
-            "span",
-            { class: "account-row-copy" },
-            el("span", { class: "account-row-name" }, name),
-            el("span", { class: "account-row-sub" }, sub),
-          ),
+          el("span", { class: "account-row-name" }, label),
           use,
         );
       }),
@@ -138,8 +104,8 @@ export function mountProfileChip(host: HTMLElement): () => void {
   }
 
   add.addEventListener("click", () => {
-    if (!createProfile(nameInput.value)) {
-      note.textContent = "An account needs a unique name of 1 to 32 characters.";
+    if (createAccount() === null) {
+      note.textContent = "Open another account from an unlocked vault.";
       note.dataset.tone = "error";
       return;
     }

@@ -11,11 +11,12 @@ import {
   decodeIdentity,
   loadIdentity,
   normalizeHandle,
+  profileLabel,
   sameAddress,
   saveIdentity,
   type Identity,
 } from "../src/identity.ts";
-import { installCustody, releaseCustody, type CustodyCipher } from "../src/custody.ts";
+import { createProfile, installCustody, releaseCustody, type CustodyCipher } from "../src/custody.ts";
 
 class MemoryStorage {
   readonly data = new Map<string, string>();
@@ -65,6 +66,16 @@ test("an identity round-trips through custody", () => {
   installCustody(new MemoryStorage(), cipher, { version: 1, slots: {} });
   assert.equal(saveIdentity(identity()), true);
   assert.deepEqual(loadIdentity(), identity());
+  releaseCustody();
+});
+
+test("an account is labelled by its handle, never its local name", () => {
+  installCustody(new MemoryStorage(), cipher, { version: 1, slots: {} });
+  assert.equal(profileLabel("Main"), "unclaimed account");
+  saveIdentity(identity());
+  assert.ok(createProfile("Treasury"));
+  assert.equal(profileLabel("Main"), "@alice", "another profile's identity is readable without switching");
+  assert.equal(profileLabel("Treasury"), "unclaimed account");
   releaseCustody();
 });
 

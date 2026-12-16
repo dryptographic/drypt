@@ -210,6 +210,20 @@ export function profileNames(): string[] {
 }
 
 /**
+ * One slot's raw JSON for any profile, active or not, or null. The active
+ * profile reads through `document.slots`; every other one through `profiles`.
+ */
+export function profileSlot(name: string, slot: Slot): string | null {
+  const document = installed?.document;
+  if (!document) return null;
+  const slots = name === (document.active ?? DEFAULT_PROFILE)
+    ? document.slots
+    : document.profiles?.[name];
+  const value = slots?.[slot];
+  return typeof value === "string" ? value : null;
+}
+
+/**
  * Makes `name` the live profile, stashing the current one first. The caller
  * should reload afterwards: screens hold values read from the old profile.
  */
@@ -241,6 +255,21 @@ export function createProfile(name: string): boolean {
   document.active = trimmed;
   persist(installed);
   return true;
+}
+
+/**
+ * Opens a fresh account under a generated internal name and switches to it.
+ *
+ * The name keys the vault document; it is never shown. An account is labelled
+ * by the @handle its identity gate claims, so asking for a name up front would
+ * be a second, weaker identity. Returns the name, or null without a vault.
+ */
+export function createAccount(): string | null {
+  const taken = new Set(profileNames());
+  let n = taken.size + 1;
+  while (taken.has(`Account ${n}`)) n++;
+  const name = `Account ${n}`;
+  return createProfile(name) ? name : null;
 }
 
 /** Deletes a non-active profile. The active one is refused. */

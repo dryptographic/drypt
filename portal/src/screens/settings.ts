@@ -1,6 +1,6 @@
 import {
   activeProfile,
-  createProfile,
+  createAccount,
   custodyInstalled,
   deleteProfile,
   profileNames,
@@ -8,6 +8,7 @@ import {
   switchProfile,
   VAULT_KEY,
 } from "../custody.ts";
+import { profileLabel } from "../identity.ts";
 import { isDesktop, nodeStart, nodeStatus, nodeStop, nodeToken, setNodeEndpoint } from "../desktop.ts";
 import { shortHex } from "../format.ts";
 import { loadWatchAccount } from "../watch.ts";
@@ -261,9 +262,10 @@ export function mountSettings(root: HTMLElement): () => void {
       const list = el("ul", { class: "notes" });
       for (const name of profileNames()) {
         const isActive = name === active;
+        const label = profileLabel(name);
         const use = el(
           "button",
-          { class: "copy", type: "button", "aria-label": `Switch to ${name}` },
+          { class: "copy", type: "button", "aria-label": `Switch to ${label}` },
           "switch",
         );
         use.disabled = isActive;
@@ -272,7 +274,7 @@ export function mountSettings(root: HTMLElement): () => void {
         });
         const remove = el(
           "button",
-          { class: "copy", type: "button", "aria-label": `Delete ${name}` },
+          { class: "copy", type: "button", "aria-label": `Delete ${label}` },
           "remove",
         );
         remove.disabled = isActive;
@@ -283,23 +285,17 @@ export function mountSettings(root: HTMLElement): () => void {
           el(
             "li",
             { class: "note-row" },
-            el("span", { class: "grow" }, isActive ? `${name} · active` : name),
+            el("span", { class: "grow" }, isActive ? `${label} · active` : label),
             use,
             remove,
           ),
         );
       }
-      const nameInput = el("input", {
-        name: "profile",
-        placeholder: "Treasury",
-        autocomplete: "off",
-        "aria-label": "New profile name",
-      });
       const note = el("p", { class: "feedback", "aria-live": "polite" });
-      const add = el("button", { class: "button ghost", type: "button" }, "Create profile");
+      const add = el("button", { class: "button ghost", type: "button" }, "Create account");
       add.addEventListener("click", () => {
-        if (!createProfile(nameInput.value)) {
-          note.textContent = "A profile needs a unique name of 1 to 32 characters.";
+        if (createAccount() === null) {
+          note.textContent = "Could not open another account.";
           note.dataset.tone = "error";
           return;
         }
@@ -307,11 +303,6 @@ export function mountSettings(root: HTMLElement): () => void {
       });
       profilesSlot.replaceChildren(
         list,
-        el(
-          "div",
-          { class: "form-row" },
-          el("label", { class: "field" }, el("span", {}, "New profile"), nameInput),
-        ),
         el("div", { class: "actions" }, add),
         note,
       );
@@ -319,7 +310,7 @@ export function mountSettings(root: HTMLElement): () => void {
     paint();
   } else {
     profilesSlot.append(
-      el("p", { class: "card-note" }, "Unlock the vault to keep more than one profile."),
+      el("p", { class: "card-note" }, "Unlock the vault to keep more than one account."),
     );
   }
 
@@ -389,7 +380,7 @@ export function mountSettings(root: HTMLElement): () => void {
       testSlot,
       processSlot,
     ),
-    el("section", { class: "card" }, el("h2", {}, "Profiles"), profilesSlot),
+    el("section", { class: "card" }, el("h2", {}, "Accounts"), profilesSlot),
     el("section", { class: "card" }, el("h2", {}, "Watch-only"), watchSlot),
     el("section", { class: "card" }, el("h2", {}, "Recovery"), exportSlot),
     el("section", { class: "card" }, el("h2", {}, "Danger zone"), dangerSlot),

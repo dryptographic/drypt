@@ -1184,8 +1184,8 @@ summary:focus-visible {
 }
 
 /* Header account switcher: which account is live, one click from swapping.
-   The pill is glass over the header's dark water: a caustic monogram, the
-   account's name, its handle, and a caret that turns when the panel opens. */
+   The pill is glass over the header's dark water: the account's @handle and
+   a caret that turns when the panel opens. */
 .account-host {
   position: relative;
 }
@@ -1198,7 +1198,7 @@ summary:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 9px;
-  padding: 5px 10px 5px 5px;
+  padding: 6px 10px;
   border: 1px solid var(--hairline);
   background: linear-gradient(180deg, rgba(169, 186, 225, 0.07), rgba(169, 186, 225, 0.015));
   box-shadow: var(--engrave);
@@ -1216,54 +1216,15 @@ summary:focus-visible {
   outline-offset: 2px;
 }
 
-.account-avatar-slot {
-  display: inline-flex;
-}
-
-/* The avatar is a monogram under a caustic: light from the top left, the
-   letter lit, no image request. */
-.account-avatar {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border: 1px solid var(--hairline-strong);
-  background:
-    radial-gradient(circle at 32% 22%, rgba(169, 186, 225, 0.34), rgba(107, 132, 189, 0.1) 58%, transparent 78%),
-    rgba(8, 7, 18, 0.8);
-  color: var(--accent-bright);
+.account-handle {
+  max-width: 20ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: var(--font-mono);
   font-size: 0.72rem;
-  line-height: 1;
-  text-transform: uppercase;
-  text-shadow: 0 0 12px rgba(169, 186, 225, 0.45);
-}
-
-.account-meta {
-  display: grid;
-  gap: 1px;
-  line-height: 1.1;
-  text-align: left;
-}
-
-.acct-name {
-  max-width: 14ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.76rem;
+  letter-spacing: 0.04em;
   color: var(--text);
-}
-
-.account-handle {
-  max-width: 16ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-mono);
-  font-size: 0.58rem;
-  letter-spacing: 0.06em;
-  color: var(--muted);
 }
 
 /* A drawn caret, not a glyph: the font has no triangle, and one CSS shape
@@ -1336,18 +1297,12 @@ summary:focus-visible {
 }
 
 .account-row-name {
-  font-size: 0.82rem;
-  color: var(--text);
-}
-
-.account-row-sub {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: 0.6rem;
-  letter-spacing: 0.04em;
-  color: var(--muted);
+  font-size: 0.78rem;
+  color: var(--text);
 }
 
 .account-switch {
@@ -1385,16 +1340,6 @@ summary:focus-visible {
   flex-wrap: wrap;
   align-items: end;
   gap: 8px;
-}
-
-.account-create .field {
-  flex: 1 1 160px;
-}
-
-@media (max-width: 760px) {
-  .account-handle {
-    display: none;
-  }
 }
 
 .node-panel {

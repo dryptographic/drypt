@@ -11,7 +11,7 @@
  * decoded strictly, like every other stored value.
  */
 
-import { custodyValue, setCustodyValue } from "./custody.ts";
+import { custodyValue, profileSlot, setCustodyValue } from "./custody.ts";
 import { exact, malformed, object, text } from "./json.ts";
 
 /** ML-KEM-768 public key: 1184 bytes, hex. */
@@ -90,6 +90,26 @@ export function loadIdentity(): Identity | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The stored identity of any account in the vault, active or not. The
+ * switcher and the gate use it to label every account by its @handle.
+ */
+export function loadProfileIdentity(name: string): Identity | null {
+  const raw = profileSlot(name, "identity");
+  if (raw === null || raw === "") return null;
+  try {
+    return decodeIdentity(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+/** What an account is called on screen: its @handle, never its local key. */
+export function profileLabel(name: string): string {
+  const identity = loadProfileIdentity(name);
+  return identity ? `@${identity.handle}` : "unclaimed account";
 }
 
 /** Persists the identity, re-checking it so a bad record is never written. */
