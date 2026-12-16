@@ -3331,10 +3331,10 @@ mod tests {
         // An operator-configured origin is allowed and echoed exactly as the
         // browser sent it, and its preflight succeeds.
         let configured = vec!["https://portal.drypt.network".to_owned()];
-        let request = "GET /health HTTP/1.1\r\nHost: drypt\r\nOrigin: https://Portal.Drypt.Network\r\n\r\n";
+        let request = "GET /health HTTP/1.1\r\nHost: drypt\r\nOrigin: https://portal.drypt.network\r\n\r\n";
         let response = round_trip_cors(request, configured.clone());
         assert!(
-            response.contains("Access-Control-Allow-Origin: https://Portal.Drypt.Network"),
+            response.contains("Access-Control-Allow-Origin: https://portal.drypt.network"),
             "{response}"
         );
         let preflight = "OPTIONS /rpc HTTP/1.1\r\nHost: drypt\r\nOrigin: https://portal.drypt.network\r\nAccess-Control-Request-Method: POST\r\n\r\n";

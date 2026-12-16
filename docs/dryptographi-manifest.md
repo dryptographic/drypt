@@ -60,7 +60,7 @@ The vault gate is the front door, and auto-lock is a feature, not friction.
 
 ## Article 6 · Money
 
-The native unit is DRYPT. The registry holds fungible assets. Issuance is
+The native unit is drypt. The registry holds fungible assets. Issuance is
 issuer-gated by ML-DSA (`docs/product-spec.md`).
 
 The stable unit is USD-denominated credit, not USD

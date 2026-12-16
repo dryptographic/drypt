@@ -298,7 +298,7 @@ function walletCards(
   let generation = 0;
 
   function unit(asset: string): string {
-    if (asset === NATIVE_ASSET) return registry.get(NATIVE_ASSET)?.symbol ?? "DRYPT";
+    if (asset === NATIVE_ASSET) return registry.get(NATIVE_ASSET)?.symbol ?? "drypt";
     return registry.get(asset)?.symbol ?? shortHex(asset);
   }
 

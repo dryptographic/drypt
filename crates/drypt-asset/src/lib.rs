@@ -533,8 +533,8 @@ impl Registry {
     /// A fresh registry holding only the native unit.
     pub fn new() -> Self {
         let descriptor = Descriptor {
-            name: "Drypt".to_owned(),
-            symbol: "DRYPT".to_owned(),
+            name: "drypt".to_owned(),
+            symbol: "drypt".to_owned(),
             decimals: 0,
             issuer: None,
         };
@@ -721,7 +721,8 @@ mod tests {
         let registry = Registry::new();
         assert_eq!(registry.len(), 1);
         let native = registry.get(&NATIVE_ASSET).expect("native");
-        assert_eq!(native.descriptor.symbol, "DRYPT");
+        assert_eq!(native.descriptor.name, "drypt");
+        assert_eq!(native.descriptor.symbol, "drypt");
         assert_eq!(native.descriptor.issuer, None);
         assert_eq!(native.minted, 0);
         assert_eq!(registry.list().next(), Some(native));

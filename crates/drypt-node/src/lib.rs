@@ -1028,7 +1028,7 @@ mod tests {
             Response::Assets(list) => {
                 assert_eq!(list.len(), 1);
                 assert_eq!(list[0].id, hex::encode([0u8; 32]));
-                assert_eq!(list[0].symbol, "DRYPT");
+                assert_eq!(list[0].symbol, "drypt");
                 assert_eq!(list[0].minted, "0");
             }
             other => panic!("expected assets, got {other:?}"),

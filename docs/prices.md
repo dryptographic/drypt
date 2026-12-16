@@ -48,13 +48,13 @@ venue and its timestamp:
 
 - `asset`: the 64-hex asset id.
 - `quote`: the unit the price is in: a 64-hex asset id (the zero id is the
-  native DRYPT unit) or a short token such as `USD`.
+  native drypt unit) or a short token such as `USD`.
 - `price`: a non-negative decimal **string**. A JSON float would already
   have lost precision before the decoder saw it.
 - `at`: Unix milliseconds, as the venue observed it.
 - `source`: a non-empty label, at most 64 characters.
 
-Quotes are grouped by `(asset, quote)`, so a DRYPT price and a USD price of
+Quotes are grouped by `(asset, quote)`, so a drypt price and a USD price of
 the same asset never share one waterline. An absent feed is silence; a feed
 that is present and unreadable is reported in the Market.
 

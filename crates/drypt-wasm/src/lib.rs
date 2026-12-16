@@ -969,7 +969,7 @@ mod tests {
     fn asset_registry_speaks_the_contract() {
         let mut node = DryptNode::new();
         let listed = node.handle(r#"{"method":"assets"}"#);
-        assert!(listed.contains("\"symbol\":\"DRYPT\""), "{listed}");
+        assert!(listed.contains("\"symbol\":\"drypt\""), "{listed}");
         assert!(
             listed.contains("\"id\":\"0000000000000000000000000000000000000000000000000000000000000000\""),
             "{listed}"

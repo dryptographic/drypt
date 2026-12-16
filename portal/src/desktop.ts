@@ -1,5 +1,5 @@
 /**
- * Bridge to the Drypt desktop shell (Tauri 2).
+ * Bridge to the drypt desktop shell (Tauri 2).
  *
  * The shell enables `withGlobalTauri`, so its commands are reachable without
  * bundling the Tauri JS API. In a browser every call degrades to `null`/`false`
@@ -25,7 +25,7 @@ function bridge(): Invoke | null {
   return typeof invoke === "function" ? invoke : null;
 }
 
-/** Whether the portal is running inside the Drypt desktop shell. */
+/** Whether the portal is running inside the drypt desktop shell. */
 export function isDesktop(): boolean {
   return bridge() !== null;
 }

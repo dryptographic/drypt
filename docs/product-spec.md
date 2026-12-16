@@ -118,7 +118,7 @@ the security aesthetic: every pixel that is not information is removed.
   would fix supply in the same block the coin is born and let the seed be
   destroyed synchronously. It changes consensus (`apply_mint`), so it waits on
   G0.
-- Native unit naming: the native descriptor is `Drypt`/`DRYPT`, so a brand coin
+- Native unit naming: the native descriptor is `drypt`/`drypt`, so a brand coin
   minted under the same ticker collides in the registry. Decide before the
   first mint: rename the native descriptor, or mint the brand coin under a
   distinct ticker.

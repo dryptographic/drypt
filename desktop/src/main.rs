@@ -770,7 +770,7 @@ fn main() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("failed to build the Drypt desktop shell")
+        .expect("failed to build the drypt desktop shell")
         .run(|app, event| {
             if let RunEvent::Exit = event {
                 reap(&app.state::<NodeState>());

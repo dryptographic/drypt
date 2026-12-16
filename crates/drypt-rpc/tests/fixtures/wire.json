@@ -88,9 +88,9 @@
           "id": "0000000000000000000000000000000000000000000000000000000000000000",
           "issuer": null,
           "minted": "42",
-          "name": "Drypt",
+          "name": "drypt",
           "renounced": false,
-          "symbol": "DRYPT"
+          "symbol": "drypt"
         }
       ]
     },

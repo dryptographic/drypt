@@ -115,8 +115,8 @@ fn render() -> String {
         .expect("response"),
         "assets": serde_json::to_value(Response::Assets(vec![AssetView {
             id: "00".repeat(32),
-            name: "Drypt".into(),
-            symbol: "DRYPT".into(),
+            name: "drypt".into(),
+            symbol: "drypt".into(),
             decimals: 0,
             minted: "42".into(),
             issuer: None,

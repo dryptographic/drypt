@@ -205,7 +205,7 @@ export function mountTrade(root: HTMLElement): () => void {
 
   /** A quote unit: the native unit, a registered asset, or a feed token like USD. */
   function unitLabel(quote: string): string {
-    if (quote === NATIVE) return "DRYPT";
+    if (quote === NATIVE) return "drypt";
     return /^[0-9a-f]{64}$/.test(quote) ? symbolOf(quote) : quote;
   }
 
@@ -220,7 +220,7 @@ export function mountTrade(root: HTMLElement): () => void {
     return pools.find((entry) => entry.pair.a === pair.a && entry.pair.b === pair.b) ?? null;
   }
 
-  /** Native units per one unit of `id`, through its direct pool with DRYPT. */
+  /** Native units per one unit of `id`, through its direct pool with drypt. */
   function priceInNative(id: string): string | null {
     if (id === NATIVE) return (10n ** 18n).toString();
     const pool = pools.find(
@@ -408,7 +408,7 @@ export function mountTrade(root: HTMLElement): () => void {
         el("td", { class: "symbol" }, entry.symbol),
         el("td", { class: "issuer" }, entry.issuer ? shortHex(entry.issuer) : "none"),
         el("td", { class: "num" }, entry.id === NATIVE ? "native unit" : entry.minted),
-        el("td", { class: "num price" }, price === null ? "no market" : `${shortWad(price)} DRYPT`),
+        el("td", { class: "num price" }, price === null ? "no market" : `${shortWad(price)} drypt`),
         el("td", { class: "num" }, String(poolsOf(entry.id))),
       );
       // The name button is the keyboard path; the whole row follows the mouse.
@@ -681,7 +681,7 @@ export function mountTrade(root: HTMLElement): () => void {
       ["asset id", shortHex(entry.id)],
       ["minted", entry.minted],
       ["issuer", entry.issuer ? shortHex(entry.issuer) : "none"],
-      ["market price", price === null ? "no pool with DRYPT" : `${formatWad(price)} DRYPT`],
+      ["market price", price === null ? "no pool with drypt" : `${formatWad(price)} drypt`],
       ["pools", String(pools.filter((pool) => pool.pair.a === entry.id || pool.pair.b === entry.id).length)],
     ]) {
       stats.append(el("div", { class: "pair" }, el("dt", {}, label), el("dd", {}, value)));

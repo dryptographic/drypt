@@ -189,6 +189,6 @@ export function priceSeries(samples: PriceSample[], asset: string): WavePoint[] 
       at: sample.at,
       value: sample.price,
       label: "pool price",
-      exact: `${sample.price} DRYPT per unit`,
+      exact: `${sample.price} drypt per unit`,
     }));
 }
