@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 15/222 tasks open · updated 2026-12-16T11:00:58.476Z
+> dabba perpetual ledger — 9/222 tasks open · updated 2026-12-16T11:09:17.827Z
 
 ## Goal
 
@@ -597,9 +597,13 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 15/222 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
+/daloop continue the HANDOFF.md ledger in this repo — 9/222 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-work…
 
 ## Log
+
+### 2026-12-16T11:09:17.827Z — session close (write)
+- closed by: prose · tasks 213/222 done
+- git push origin main
 
 ### 2026-12-16T11:00:58.476Z — session close (write)
 - closed by: done · tasks 207/222 done
