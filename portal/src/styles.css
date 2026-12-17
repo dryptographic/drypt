@@ -3491,7 +3491,7 @@ input[type="checkbox"]:focus-visible {
   margin: 2px 0 0;
   padding: 10px 0 0;
   list-style: none;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--hairline);
   font-family: var(--font-mono);
   font-size: 0.62rem;
   letter-spacing: 0.03em;
@@ -3572,4 +3572,207 @@ input[type="checkbox"]:focus-visible {
     flex-direction: column;
     gap: 4px;
   }
+}
+
+/* =====================================================================
+   The dream layer
+   ---------------------------------------------------------------------
+   One caustic light over the whole product. The material stays squared and
+   the value stays ivory; what changes is the air around it: pink and cyan
+   refracted from the icon, a wet sheen on plates, a horizon that is never
+   quite flat. Additive only: no rule here moves a box.
+   ===================================================================== */
+
+:root {
+  --sheen: linear-gradient(115deg, rgba(244, 148, 190, 0.12), transparent 36%, rgba(159, 216, 232, 0.09) 70%, transparent);
+}
+
+::selection {
+  background: rgba(244, 148, 190, 0.28);
+  color: var(--text);
+}
+
+body {
+  background:
+    radial-gradient(1100px 720px at 82% -14%, rgba(61, 90, 153, 0.3), transparent 62%),
+    radial-gradient(760px 560px at -6% 22%, rgba(244, 148, 190, 0.075), transparent 60%),
+    radial-gradient(820px 620px at 8% 34%, rgba(40, 52, 104, 0.38), transparent 58%),
+    radial-gradient(900px 620px at 52% 114%, rgba(18, 26, 54, 0.7), transparent 62%),
+    radial-gradient(700px 460px at 92% 72%, rgba(159, 216, 232, 0.055), transparent 64%),
+    var(--ink);
+}
+
+body::before {
+  background:
+    conic-gradient(from 210deg at 30% 40%, transparent 0deg, rgba(107, 132, 189, 0.06) 40deg, transparent 90deg),
+    conic-gradient(from 20deg at 70% 60%, transparent 0deg, rgba(244, 148, 190, 0.05) 50deg, transparent 110deg),
+    conic-gradient(from 140deg at 50% 18%, transparent 0deg, rgba(159, 216, 232, 0.04) 60deg, transparent 130deg);
+}
+
+/* Type: one cut carries the voice; light does the emphasis. */
+h1,
+.account-name,
+.wl-title {
+  text-shadow: 0 0 38px rgba(169, 186, 225, 0.22);
+}
+
+.eyebrow {
+  color: var(--accent-bright);
+  opacity: 0.85;
+}
+
+.brand .mark svg {
+  filter: drop-shadow(0 0 10px rgba(169, 186, 225, 0.45));
+}
+
+/* The bar keeps a waterline instead of a border. */
+.bar {
+  border-bottom-color: transparent;
+  background-image: linear-gradient(90deg, rgba(169, 186, 225, 0.25), rgba(244, 148, 190, 0.18) 42%, rgba(159, 216, 232, 0.1) 70%, transparent);
+  background-repeat: no-repeat;
+  background-size: 100% 1px;
+  background-position: bottom;
+}
+
+/* Plates: a wet top light and a caustic corner, never more than a breath. */
+.card {
+  border-color: rgba(169, 186, 225, 0.18);
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.032), transparent 26%),
+    radial-gradient(120% 90% at 100% 0%, rgba(244, 148, 190, 0.055), transparent 55%),
+    radial-gradient(90% 80% at 0% 100%, rgba(159, 216, 232, 0.045), transparent 60%);
+  transition: border-color var(--base) var(--ease), box-shadow var(--base) var(--ease);
+}
+
+.card:hover {
+  border-color: rgba(169, 186, 225, 0.28);
+  box-shadow: var(--engrave), 0 0 44px -20px rgba(244, 148, 190, 0.35);
+}
+
+.card h2 {
+  background: linear-gradient(90deg, rgba(244, 148, 190, 0.3), rgba(169, 186, 225, 0.2) 40%, transparent 72%) bottom left / 100% 1px no-repeat;
+}
+
+/* The one lit action: warm ivory with a caustic pass on hover. */
+.button {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(120deg, #f3efe3, #eee4ee 58%, #dde8f4);
+}
+
+.button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--sheen);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--base) var(--ease);
+}
+
+.button:hover::after {
+  opacity: 1;
+}
+
+.button.ghost {
+  background: transparent;
+}
+
+.button.ghost:hover {
+  border-color: rgba(244, 148, 190, 0.45);
+  background: rgba(244, 148, 190, 0.05);
+  box-shadow: var(--engrave), 0 0 28px -14px rgba(244, 148, 190, 0.45);
+}
+
+.tab[aria-current="page"] {
+  background: linear-gradient(120deg, var(--value), #f2e8f0 58%, #e4ecf6);
+}
+
+/* Inputs: focus is a caustic ring, not a browser outline. */
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none;
+  border-color: rgba(244, 148, 190, 0.5);
+  box-shadow: 0 0 0 1px rgba(244, 148, 190, 0.28), 0 0 26px -10px rgba(159, 216, 232, 0.55);
+}
+
+/* Disclosures and dialogs share one night-glass material. */
+.account-panel,
+.node-panel,
+.palette-panel,
+.gate-panel,
+.onboarding-panel,
+.glossary-panel {
+  border-color: rgba(169, 186, 225, 0.24);
+  background-image:
+    radial-gradient(130% 100% at 100% 0%, rgba(244, 148, 190, 0.07), transparent 55%),
+    radial-gradient(110% 90% at 0% 100%, rgba(159, 216, 232, 0.055), transparent 60%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 30%);
+  box-shadow: 0 40px 120px -32px rgba(0, 0, 0, 0.9), 0 0 70px -36px rgba(244, 148, 190, 0.4);
+}
+
+/* The gate's halo: the mark in its own light. */
+.gate-art::before {
+  background:
+    conic-gradient(from 210deg, transparent 0deg, rgba(244, 148, 190, 0.16) 70deg, transparent 150deg),
+    radial-gradient(circle at 46% 42%, rgba(169, 186, 225, 0.28), transparent 62%);
+}
+
+/* Tables read like water: the header is the surface, a row is a current. */
+.market-table th {
+  color: var(--accent-bright);
+}
+
+.market-table tbody tr:hover {
+  background: linear-gradient(90deg, rgba(244, 148, 190, 0.06), rgba(169, 186, 225, 0.05) 50%, transparent 80%);
+}
+
+.activity-row:hover,
+.index-row:hover {
+  background: linear-gradient(90deg, rgba(244, 148, 190, 0.055), rgba(169, 186, 225, 0.045) 45%, transparent 78%);
+}
+
+.activity-lamp,
+.seal-lamp {
+  box-shadow: 0 0 10px rgba(169, 186, 225, 0.55);
+}
+
+.index-number {
+  color: var(--accent-bright);
+  opacity: 0.7;
+}
+
+.quiet-link:hover,
+.wl-link:hover,
+.wl-sip-go:hover {
+  color: var(--accent-bright);
+  text-shadow: 0 0 18px rgba(169, 186, 225, 0.35);
+}
+
+.notice {
+  background-image: linear-gradient(120deg, rgba(244, 148, 190, 0.07), transparent 55%);
+}
+
+.foot {
+  border-top-color: rgba(169, 186, 225, 0.18);
+}
+
+.foot-state {
+  color: var(--accent-bright);
+  opacity: 0.8;
+}
+
+/* The rail's active current: a lit filament with the icon's pink at its tip. */
+.rail-link[aria-current="page"] {
+  background: linear-gradient(90deg, rgba(169, 186, 225, 0.12), rgba(244, 148, 190, 0.05) 62%, transparent 88%);
+}
+
+.home-hero {
+  background:
+    radial-gradient(420px 260px at 50% 30%, rgba(107, 132, 189, 0.14), transparent 70%),
+    radial-gradient(300px 180px at 82% 76%, rgba(244, 148, 190, 0.06), transparent 70%),
+    radial-gradient(260px 160px at 18% 82%, rgba(159, 216, 232, 0.05), transparent 70%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.02), transparent),
+    rgba(8, 7, 18, 0.5);
 }
