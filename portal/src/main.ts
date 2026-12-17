@@ -27,6 +27,7 @@ import { el } from "./ui";
 import { createNavigation } from "./navigation";
 import { createSwipeNav } from "./swipe-nav";
 import { mountSwipeIndicator } from "./swipe-indicator";
+import { watchWidth } from "./width";
 
 type Screen = {
   id: string;
@@ -62,6 +63,12 @@ const ALIASES: Record<string, string> = {
 const app = document.querySelector<HTMLDivElement>("#app");
 if (!app) throw new Error("#app is missing from index.html");
 const root: HTMLDivElement = app;
+
+// One width source for the shell's page-level bands; components below it use
+// container queries against their own box instead of re-reading the window.
+watchWidth((band) => {
+  document.documentElement.dataset.viewport = band;
+});
 
 let booted = false;
 
