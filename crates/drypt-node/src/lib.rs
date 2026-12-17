@@ -191,6 +191,8 @@ pub struct Node {
     finality: Finality,
     /// The durable finalized-head checkpoint, on a data directory.
     finalized_head: Option<FinalizedHead>,
+    /// The latest attestation this node made, hex-encoded, for relay.
+    last_attestation: Option<String>,
 }
 
 impl Default for Node {
@@ -219,6 +221,7 @@ impl Node {
             validators: ValidatorSet::new(Vec::new()),
             finality: Finality::default(),
             finalized_head: None,
+            last_attestation: None,
         }
     }
 
@@ -253,6 +256,7 @@ impl Node {
             validators: ValidatorSet::new(Vec::new()),
             finality: Finality::default(),
             finalized_head: Some(finalized_head),
+            last_attestation: None,
         };
         for (index, (block, observed_at)) in blocks.iter().enumerate() {
             if let Err(error) = node.apply(block, *observed_at) {
@@ -505,6 +509,7 @@ impl Node {
             } => self.draft(&notes, &nullifiers, &mints, &renounces),
             Request::Submit { block } => self.submit(&block),
             Request::Attest { attestation } => self.attestation(&attestation),
+            Request::Witness => self.witness(),
         }
     }
 
@@ -862,6 +867,7 @@ impl Node {
             return Ok(());
         }
         let attestation = Attestation::sign(self.ledger.chain_id(), block, height, &seed);
+        self.last_attestation = Some(hex::encode(attestation.encode()));
         self.record_attestation(attestation)
     }
 
@@ -920,6 +926,13 @@ impl Node {
     /// Relays one attestation from the wire. A malformed one is a parameter
     /// error and an unknown block is ignored, so relaying can never panic or
     /// advance finality past the chain this node holds.
+    /// The latest attestation this node made, hex-encoded, for peer relay.
+    fn witness(&self) -> Response {
+        Response::Witness {
+            attestation: self.last_attestation.clone(),
+        }
+    }
+
     fn attestation(&mut self, raw: &str) -> Response {
         let bytes = match hex::decode(raw) {
             Ok(bytes) => bytes,

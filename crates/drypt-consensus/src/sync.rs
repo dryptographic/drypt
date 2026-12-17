@@ -19,6 +19,8 @@ pub enum SyncAction {
     Apply(Block),
     /// Close the link.
     Drop(Fault),
+    /// Relay one attestation to the node, which verifies it.
+    Attest(String),
 }
 
 /// The follower side of a peer link.
@@ -76,6 +78,7 @@ impl Sync {
                 self.learned.extend(addresses);
                 Vec::new()
             }
+            Message::Attestation(raw) => vec![SyncAction::Attest(raw)],
             // Serving a range or a gossip block is the transport's job.
             Message::Get(_) | Message::Block(_) | Message::GetBlocks { .. } => Vec::new(),
         }

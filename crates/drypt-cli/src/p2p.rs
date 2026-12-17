@@ -133,6 +133,17 @@ fn local_head(state: &Shared) -> drypt_consensus::Head {
     }
 }
 
+/// This node's latest attestation, hex-encoded, if it made one.
+fn local_witness(state: &Shared) -> Option<String> {
+    match state
+        .lock()
+        .map(|mut state| state.node.handle(Request::Witness))
+    {
+        Ok(Response::Witness { attestation }) => attestation,
+        _ => None,
+    }
+}
+
 fn chain_id(state: &Shared) -> [u8; 32] {
     state
         .lock()
@@ -209,6 +220,12 @@ fn link(mut conn: Connection, net: Net) -> Result<(), String> {
                                     conn.send(&message).map_err(|error| error.to_string())?;
                                 }
                             }
+                            // Share the attestation this node just made, if any:
+                            // finality spreads peer to peer, never by trust.
+                            if let Some(raw) = local_witness(&net.state) {
+                                conn.send(&Message::Attestation(raw))
+                                    .map_err(|error| error.to_string())?;
+                            }
                         }
                         Ok(Response::Error(error)) => {
                             return Err(format!(
@@ -219,6 +236,14 @@ fn link(mut conn: Connection, net: Net) -> Result<(), String> {
                         Ok(other) => return Err(format!("unexpected submit answer: {other:?}")),
                         Err(_) => return Err("state lock poisoned".to_owned()),
                     }
+                }
+                // A peer's attestation goes to the node, which verifies it
+                // like any other: a relay is never trusted.
+                SyncAction::Attest(raw) => {
+                    let _ = net
+                        .state
+                        .lock()
+                        .map(|mut state| state.node.handle(Request::Attest { attestation: raw }));
                 }
             }
         }
@@ -455,6 +480,12 @@ mod tests {
                         }
                     }
                     SyncAction::Drop(fault) => panic!("link dropped: {fault}"),
+                    SyncAction::Attest(raw) => {
+                        follower
+                            .lock()
+                            .map(|mut state| state.node.handle(Request::Attest { attestation: raw }))
+                            .expect("attest");
+                    }
                 }
             }
         }

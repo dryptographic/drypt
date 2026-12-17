@@ -23,6 +23,7 @@ const HELLO_TAG: u8 = 3;
 const GET_BLOCKS_TAG: u8 = 4;
 const BLOCKS_TAG: u8 = 5;
 const PEERS_TAG: u8 = 6;
+const ATTEST_TAG: u8 = 7;
 const HEAD_PAYLOAD: usize = 8 + 32;
 const ID_PAYLOAD: usize = 32;
 const HELLO_PAYLOAD: usize = 32 + HEAD_PAYLOAD;
@@ -51,6 +52,10 @@ pub enum WireError {
     AddressKind(u8),
     #[error("address payload is truncated")]
     AddressTruncated,
+    #[error("attestation payload is not utf-8")]
+    AttestationText,
+    #[error("attestation length prefix claims more bytes than the payload holds")]
+    AttestationLength,
     #[error("frame of {0} bytes exceeds the {MAX_FRAME} byte limit")]
     TooLarge(usize),
 }
@@ -101,6 +106,13 @@ pub fn encode(message: &Message) -> Vec<u8> {
                 out.extend_from_slice(&(encoded.len() as u32).to_le_bytes());
                 out.extend_from_slice(&encoded);
             }
+            out
+        }
+        Message::Attestation(raw) => {
+            let mut out = Vec::with_capacity(5 + raw.len());
+            out.push(ATTEST_TAG);
+            out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+            out.extend_from_slice(raw.as_bytes());
             out
         }
         Message::Peers(addresses) => {
@@ -229,6 +241,16 @@ pub fn decode(payload: &[u8]) -> Result<Message, WireError> {
                 blocks.push(Block::decode(raw)?);
             }
             Ok(Message::Blocks(blocks))
+        }
+        ATTEST_TAG => {
+            let mut rest = rest;
+            let len = take_u32(&mut rest)? as usize;
+            let raw = rest.get(..len).ok_or(WireError::AttestationLength)?;
+            if raw.len() != rest.len() {
+                return Err(WireError::AttestationLength);
+            }
+            let text = std::str::from_utf8(raw).map_err(|_| WireError::AttestationText)?;
+            Ok(Message::Attestation(text.to_owned()))
         }
         PEERS_TAG => {
             let mut rest = rest;

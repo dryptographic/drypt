@@ -47,6 +47,8 @@ pub enum Message {
     Blocks(Vec<Block>),
     /// Addresses the sender knows, for discovery.
     Peers(Vec<SocketAddr>),
+    /// One signed attestation, hex-encoded, relayed toward validators.
+    Attestation(String),
 }
 
 /// Most blocks one sync answer carries: a frame stays far from the limit.
@@ -228,7 +230,8 @@ impl Consensus {
             Message::Hello { .. }
             | Message::GetBlocks { .. }
             | Message::Blocks(_)
-            | Message::Peers(_) => Vec::new(),
+            | Message::Peers(_)
+            | Message::Attestation(_) => Vec::new(),
         }
     }
 

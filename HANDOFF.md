@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 24/286 tasks open · updated 2026-12-17T20:38:59.639Z
+> dabba perpetual ledger — 23/286 tasks open · updated 2026-12-17T20:44:11.258Z
 
 ## Goal
 
@@ -287,7 +287,7 @@ the protocol underneath it.
 - [x] Update HANDOFF.md ledger + commit if the sandbox permits; otherwise report exactly what remains
 - [~] Re-read plan-state, handoff, RPC contract, node status, TODO, testnet README
 - [ ] Add RPC `attest` method (or verify it exists) and `peers` on status
-- [ ] Add crates/drypt-node/tests/finality.rs integration test
+- [x] Add crates/drypt-node/tests/finality.rs integration test (loop 4: already shipped at HEAD; three tests in `crates/drypt-node/tests/finality.rs`: a relayed attestation completes the quorum and the finalized head survives a restart, a malformed attestation is -32602, an unknown block is never finalized; the cargo gate cannot run in this sandbox)
 - [ ] Close O0: --genesis-digest check in node + publish digest in deploy/testnet/README.md
 - [ ] Update TODO.md / handoff docs for the finished state
 - [ ] Run full gates: cargo test --workspace, clippy, portal, desktop, repro-check, audit snapshot
@@ -664,9 +664,12 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 24/286 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
+/daloop continue the HANDOFF.md ledger in this repo — 23/286 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
 
 ## Log
+
+### 2026-12-17T20:44:11.258Z — loop session 4 (write)
+- closed by: prose · tasks 263/286 done
 
 ### 2026-12-17T20:38:59.639Z — loop session 3 (write)
 - closed by: done · tasks 262/286 done

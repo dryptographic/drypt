@@ -100,7 +100,8 @@ pub fn receive_card_message(
 /// 3: the series method and observed-at on block heads
 /// 4: the finalized head on status
 /// 5: the attest method
-pub const API_LEVEL: u32 = 5;
+/// 6: the witness method
+pub const API_LEVEL: u32 = 6;
 
 /// A request from a client to a drypt node.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,6 +143,9 @@ pub enum Request {
     /// validator signs the block it applied; any node forwards it, and only a
     /// quorum of the configured validators can advance the finalized head.
     Attest { attestation: String },
+    /// This node's latest attestation (hex), if it made one: peers relay it
+    /// to spread finality without trusting whoever carried it.
+    Witness,
 }
 
 /// A response from a drypt node.
@@ -164,6 +168,8 @@ pub enum Response {
         height: u64,
         finalized_height: Option<u64>,
     },
+    /// The node's latest attestation (hex), or none when it never attested.
+    Witness { attestation: Option<String> },
     Error(RpcError),
 }
 

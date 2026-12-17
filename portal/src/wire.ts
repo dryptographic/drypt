@@ -138,7 +138,8 @@ export type Request =
       params: { notes: string[]; nullifiers: string[]; mints: string[]; renounces: string[] };
     }
   | { method: "submit"; params: { block: string } }
-  | { method: "attest"; params: { attestation: string } };
+  | { method: "attest"; params: { attestation: string } }
+  | { method: "witness" };
 
 /** A node response, tagged by its single variant name. */
 export type Response =
@@ -153,6 +154,7 @@ export type Response =
   | { drafted: { block: string; height: number } }
   | { submitted: { block_id: string } }
   | { attested: { height: number; finalized_height: number | null } }
+  | { witness: { attestation: string | null } }
   | { error: RpcError };
 
 export function statusRequest(): Request {
@@ -386,6 +388,7 @@ const RESPONSE_TAGS = [
   "drafted",
   "submitted",
   "attested",
+  "witness",
   "error",
 ] as const;
 
@@ -447,6 +450,18 @@ export function decodeResponse(value: unknown): Response {
             attested.finalized_height === null
               ? null
               : count(attested.finalized_height, "attested.finalized_height"),
+        },
+      };
+    }
+    case "witness": {
+      const witness = object(envelope.witness, "witness");
+      exact(witness, "witness", ["attestation"]);
+      return {
+        witness: {
+          attestation:
+            witness.attestation === null
+              ? null
+              : text(witness.attestation, "witness.attestation"),
         },
       };
     }
