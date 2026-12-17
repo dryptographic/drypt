@@ -11,10 +11,12 @@
  * leaves the page whole.
  */
 
+import { mountCaustic } from "../caustic.ts";
 import { mountDroplet } from "../droplet.ts";
 import { GLOSSARY } from "../glossary.ts";
 import { dropletMark } from "../mark.ts";
 import { MOLECULES } from "../molecules.ts";
+import { moleculeGlyph } from "../molecule-art.ts";
 import { el } from "../ui.ts";
 
 type Stage = {
@@ -308,8 +310,22 @@ function primer(): HTMLElement {
       ...MOLECULES.map((molecule) =>
         el(
           "div",
-          { class: "wl-molecule wl-reveal" },
-          el("dt", {}, el("span", { class: "wl-molecule-image" }, molecule.image), molecule.term),
+          { class: "wl-molecule wl-reveal", tabindex: "0" },
+          el(
+            "dt",
+            {},
+            el(
+              "span",
+              { class: "wl-molecule-art", "aria-hidden": "true" },
+              moleculeGlyph(molecule.image),
+            ),
+            el(
+              "span",
+              { class: "wl-molecule-words" },
+              el("span", { class: "wl-molecule-image" }, molecule.image),
+              el("span", { class: "wl-molecule-term" }, molecule.term),
+            ),
+          ),
           el("dd", {}, molecule.line),
         ),
       ),
@@ -639,12 +655,16 @@ export function mountLearn(root: HTMLElement): () => void {
   );
   root.append(screen);
 
-  // The hero is the same water-lifecycle scene Home mounts; it stops with the screen.
+  // The hero is the same water-lifecycle scene Home mounts; it stops with the
+  // screen, as does the caustic light behind the primer.
   const visual = screen.querySelector<HTMLElement>(".wl-hero-visual");
   const stopDroplet = visual ? mountDroplet(visual, { summary: false }) : () => undefined;
+  const primerHost = screen.querySelector<HTMLElement>("#learn-primer");
+  const stopCaustic = primerHost ? mountCaustic(primerHost) : () => undefined;
   const stopReveals = observeReveals(screen);
   return () => {
     stopDroplet();
+    stopCaustic();
     stopReveals();
   };
 }
