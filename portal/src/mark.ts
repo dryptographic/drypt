@@ -17,7 +17,7 @@ export const MARK_INK = "#6581b8";
 export const MARK_LIGHT = "#9baad1";
 
 /** The inner blade, filled with the darker of the two blues. */
-const BLADE =
+export const MARK_BLADE =
   "M420.60789508566927,160 L534.9078950856693,487.74 L500.1978950856693,656.73 " +
   "L398.52789508566923,682.89 C398.52789508566923,682.89 289.95789508566924,589.9300000000001 " +
   "286.26789508566924,590.0500000000001 C282.57789508566924,590.1700000000001 " +
@@ -25,7 +25,7 @@ const BLADE =
   "L420.60789508566927,160 Z";
 
 /** The outer droplet, filled with the lighter blue. */
-const DROPLET =
+export const MARK_DROPLET =
   "M504.6448162683431,615.8828512262631 C485.05705309937827,661.51861235142 " +
   "422.8565873915877,678.5802580715331 377.7591791653662,657.7501420588704 " +
   "C332.66177093914536,636.9614378076654 305.78553775382153,587.2259122983068 " +
@@ -72,6 +72,6 @@ export function dropletMark(size = 22, label?: string): SVGSVGElement {
     svg.setAttribute("aria-hidden", "true");
     svg.setAttribute("focusable", "false");
   }
-  svg.append(path(DROPLET, MARK_LIGHT), path(BLADE, MARK_INK));
+  svg.append(path(MARK_DROPLET, MARK_LIGHT), path(MARK_BLADE, MARK_INK));
   return svg;
 }

@@ -11,6 +11,7 @@
  * leaves the page whole.
  */
 
+import { mountDroplet } from "../droplet.ts";
 import { GLOSSARY } from "../glossary.ts";
 import { dropletMark } from "../mark.ts";
 import { MOLECULES } from "../molecules.ts";
@@ -132,33 +133,6 @@ function codeBlock(lines: string[]): HTMLElement {
   return el("pre", { class: "wl-code" }, el("code", {}, lines.join("\n")));
 }
 
-/** The calm caustic mark: three rings, the droplet, and water rising. */
-function scene(): HTMLElement {
-  const drops = [
-    { x: "24%", delay: "0s", duration: "8.4s" },
-    { x: "38%", delay: "-2.6s", duration: "7.2s" },
-    { x: "52%", delay: "-5.1s", duration: "9.1s" },
-    { x: "66%", delay: "-1.4s", duration: "7.8s" },
-    { x: "78%", delay: "-4.2s", duration: "8.8s" },
-    { x: "46%", delay: "-6.3s", duration: "10.2s" },
-  ];
-  return el(
-    "div",
-    { class: "wl-scene", "aria-hidden": "true" },
-    el("div", { class: "wl-ring wl-ring-1" }),
-    el("div", { class: "wl-ring wl-ring-2" }),
-    el("div", { class: "wl-ring wl-ring-3" }),
-    el("div", { class: "wl-core" }, dropletMark(96)),
-    ...drops.map((drop) => {
-      const bead = el("span", { class: "wl-drop" });
-      bead.style.setProperty("--x", drop.x);
-      bead.style.setProperty("--delay", drop.delay);
-      bead.style.setProperty("--dur", drop.duration);
-      return bead;
-    }),
-  );
-}
-
 function hero(jump: HTMLButtonElement): HTMLElement {
   return el(
     "header",
@@ -186,7 +160,7 @@ function hero(jump: HTMLButtonElement): HTMLElement {
         jump,
       ),
     ),
-    scene(),
+    el("div", { class: "wl-hero-visual" }),
   );
 }
 
@@ -664,5 +638,13 @@ export function mountLearn(root: HTMLElement): () => void {
     close(),
   );
   root.append(screen);
-  return observeReveals(screen);
+
+  // The hero is the same water-lifecycle scene Home mounts; it stops with the screen.
+  const visual = screen.querySelector<HTMLElement>(".wl-hero-visual");
+  const stopDroplet = visual ? mountDroplet(visual, { summary: false }) : () => undefined;
+  const stopReveals = observeReveals(screen);
+  return () => {
+    stopDroplet();
+    stopReveals();
+  };
 }

@@ -86,121 +86,16 @@
   outline-offset: 3px;
 }
 
-/* The caustic mark: three rings, the droplet, water rising through it. */
-
-.wl-scene {
-  position: relative;
-  width: min(100%, 330px);
-  aspect-ratio: 1;
-  margin-inline: auto;
+/* The hero visual: the shared water-lifecycle scene. */
+.wl-hero-visual {
   display: grid;
   place-items: center;
-  isolation: isolate;
+  width: 100%;
+  min-width: 0;
 }
 
-.wl-ring {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  aspect-ratio: 1;
-  border: 1px solid var(--hairline);
-  border-radius: 50%;
-  translate: -50% -50%;
-  animation: wl-breathe 11s var(--ease) infinite;
-}
-
-.wl-ring::after {
-  content: "";
-  position: absolute;
-  top: -2px;
-  left: 50%;
-  width: 4px;
-  height: 4px;
-  margin-left: -2px;
-  border-radius: 50%;
-  background: var(--accent-bright);
-  opacity: 0.55;
-}
-
-.wl-ring-1 {
-  width: 46%;
-  animation-delay: -2s;
-}
-
-.wl-ring-2 {
-  width: 70%;
-  animation-delay: -5s;
-}
-
-.wl-ring-3 {
-  width: 94%;
-  animation-delay: -8s;
-}
-
-.wl-core {
-  position: relative;
-  z-index: 2;
-  display: grid;
-  place-items: center;
-  width: 30%;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: radial-gradient(
-    circle,
-    rgba(107, 132, 189, 0.28),
-    rgba(107, 132, 189, 0.04) 55%,
-    transparent 72%
-  );
-  animation: wl-float 9s var(--ease) infinite;
-}
-
-.wl-core svg {
-  width: 62%;
-  height: auto;
-  filter: drop-shadow(0 0 18px rgba(169, 186, 225, 0.35));
-}
-
-.wl-drop {
-  position: absolute;
-  left: var(--x, 50%);
-  bottom: 22%;
-  width: 5px;
-  height: 5px;
-  background: var(--accent-bright);
-  border-radius: 0 50% 50% 50%;
-  rotate: 45deg;
-  opacity: 0;
-  animation: wl-rise var(--dur, 8s) linear infinite;
-  animation-delay: var(--delay, 0s);
-}
-
-@keyframes wl-rise {
-  0% {
-    opacity: 0;
-    transform: translateY(0) scale(0.7);
-  }
-  10% {
-    opacity: 0.85;
-  }
-  65% {
-    opacity: 0.4;
-  }
-  100% {
-    opacity: 0;
-    transform: translateY(-150px) scale(1.1);
-  }
-}
-
-@keyframes wl-breathe {
-  0%,
-  100% {
-    scale: 1;
-    opacity: 0.5;
-  }
-  50% {
-    scale: 1.04;
-    opacity: 0.95;
-  }
+.wl-hero-visual .droplet {
+  width: 100%;
 }
 
 @keyframes wl-float {
@@ -749,9 +644,10 @@
     overflow-wrap: anywhere;
   }
 
-  .wl-scene {
+  .wl-hero-visual {
     order: -1;
-    width: min(100%, 230px);
+    width: min(100%, 280px);
+    justify-self: center;
   }
 
   .wl-stop-link {
@@ -772,17 +668,10 @@
 /* ---- reduced motion: the static infographic is the whole page ---- */
 
 @media (prefers-reduced-motion: reduce) {
-  .wl-ring,
-  .wl-core,
-  .wl-drop,
   .wl-close-mark,
   .wl-cycle::before,
   .wl-staking::before {
     animation: none;
-  }
-
-  .wl-drop {
-    display: none;
   }
 
   .wl-reveal {
