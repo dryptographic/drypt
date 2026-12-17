@@ -11,7 +11,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 /// A 32-byte hash output.
@@ -691,13 +691,29 @@ fn fold_records<H: NodeHasher>(hasher: &H, records: &[Vec<u8>]) -> Node {
     acc
 }
 
+/// Domain for a validator's key commitment, which the header carries.
+///
+/// Fixed here rather than taken from [`NodeHasher`]: a validator's identity
+/// must not change when the ledger's pluggable hash does, or a parameter
+/// upgrade would silently re-identify every validator (ADR 0021).
+pub const DOMAIN_VALIDATOR: &[u8] = b"drypt/consensus/producer/v0";
+
+/// The commitment a header carries for a validator's verifying key.
+///
+/// A function of the ledger's own [`NodeHasher`], so the state machine stays
+/// hash-agnostic and no dependency on a concrete hash enters here.
+pub fn validator_commitment<H: NodeHasher>(hasher: &H, verifying_key: &[u8]) -> Node {
+    hasher.inner(&hasher.leaf(DOMAIN_VALIDATOR), &hasher.leaf(verifying_key))
+}
+
 /// One change to the validator set a block declares.
 ///
-/// A validator is named by its key commitment, the same name the producer
-/// field uses, so the ledger never handles a verifying key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A validator joins by its verifying key: the commitment is derived from it,
+/// so the chain alone is enough for a node to verify that validator's
+/// attestations (ADR 0021). A removal names a commitment already on chain.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ValidatorChange {
-    Add(Node),
+    Add(Vec<u8>),
     Remove(Node),
 }
 
@@ -709,25 +725,27 @@ impl ValidatorChange {
         }
     }
 
-    fn node(&self) -> &Node {
+    fn encode(&self) -> Vec<u8> {
+        let mut out = vec![self.tag()];
         match self {
-            Self::Add(node) | Self::Remove(node) => node,
+            Self::Add(key) => {
+                let len: u32 = key.len().try_into().expect("a verifying key fits u32");
+                out.extend_from_slice(&len.to_le_bytes());
+                out.extend_from_slice(key);
+            }
+            Self::Remove(node) => out.extend_from_slice(node),
         }
-    }
-
-    fn encode(&self) -> [u8; 33] {
-        let mut out = [0u8; 33];
-        out[0] = self.tag();
-        out[1..].copy_from_slice(self.node());
         out
     }
 
     fn decode(cursor: &mut Cursor<'_>) -> Result<Self, CodecError> {
         let tag = cursor.take(1)?[0];
-        let node = cursor.node()?;
         match tag {
-            0 => Ok(Self::Add(node)),
-            1 => Ok(Self::Remove(node)),
+            0 => {
+                let len = cursor.u32()? as usize;
+                Ok(Self::Add(cursor.take(len)?.to_vec()))
+            }
+            1 => Ok(Self::Remove(cursor.node()?)),
             _ => Err(CodecError::Malformed),
         }
     }
@@ -743,19 +761,33 @@ pub fn validators_root<H: NodeHasher>(hasher: &H, validators: &BTreeSet<Node>) -
     hasher.inner(&hasher.leaf(b"drypt/ledger/validators/v0"), &acc)
 }
 
+/// What a block's validator changes produce.
+struct AppliedChanges {
+    /// The committed set after the changes.
+    validators: BTreeSet<Node>,
+    /// The verifying keys new members bring, by commitment.
+    keys: Vec<(Node, Vec<u8>)>,
+}
+
 /// Applies validator changes to a set, refusing anything ambiguous: adding a
-/// member twice, or removing one that is not there.
-fn apply_changes(
+/// member twice, or removing one that is not there. Also returns the
+/// verifying keys the added members bring, which the ledger keeps so it can
+/// hand out the active set as keys.
+fn apply_changes<H: NodeHasher>(
+    hasher: &H,
     validators: &BTreeSet<Node>,
     changes: &[ValidatorChange],
-) -> Result<BTreeSet<Node>, LedgerError> {
+) -> Result<AppliedChanges, LedgerError> {
     let mut next = validators.clone();
+    let mut added = Vec::new();
     for change in changes {
         match change {
-            ValidatorChange::Add(node) => {
-                if !next.insert(*node) {
-                    return Err(LedgerError::ValidatorExists(*node));
+            ValidatorChange::Add(key) => {
+                let node = validator_commitment(hasher, key);
+                if !next.insert(node) {
+                    return Err(LedgerError::ValidatorExists(node));
                 }
+                added.push((node, key.clone()));
             }
             ValidatorChange::Remove(node) => {
                 if !next.remove(node) {
@@ -769,7 +801,10 @@ fn apply_changes(
     if next.is_empty() && !validators.is_empty() {
         return Err(LedgerError::ValidatorSetEmpty);
     }
-    Ok(next)
+    Ok(AppliedChanges {
+        validators: next,
+        keys: added,
+    })
 }
 
 /// Blocks a validator change waits before it decides authority.
@@ -789,6 +824,10 @@ pub struct Ledger<H: NodeHasher> {
     /// The committed validator set, as key commitments. Rebuilt from the
     /// block log: the header commits to it and every change is in a block.
     validators: BTreeSet<Node>,
+    /// The verifying key behind each commitment, learned from the `Add`
+    /// changes on chain and rebuilt by replay, so a node that has the blocks
+    /// verifies attestations with no configuration (ADR 0021).
+    keys: BTreeMap<Node, Vec<u8>>,
     /// The committed set after each of the last [`VALIDATOR_DELAY`] blocks,
     /// oldest first: its front decides authority at the next block.
     window: VecDeque<BTreeSet<Node>>,
@@ -828,6 +867,7 @@ impl<H: NodeHasher> Ledger<H> {
             spent: BTreeSet::new(),
             header,
             validators: validators.clone(),
+            keys: BTreeMap::new(),
             window: VecDeque::new(),
             genesis: validators,
         }
@@ -842,6 +882,35 @@ impl<H: NodeHasher> Ledger<H> {
         } else {
             self.window.front().expect("a full window")
         }
+    }
+
+    /// The verifying keys of the set that decides authority at the next
+    /// block, or `None` when the chain names a validator whose key this
+    /// ledger never learned.
+    pub fn active_validator_keys(&self) -> Option<Vec<Vec<u8>>> {
+        self.active_validators()
+            .iter()
+            .map(|node| self.keys.get(node).cloned())
+            .collect()
+    }
+
+    /// The verifying key behind a commitment, once the chain declared it.
+    pub fn validator_key(&self, commitment: &Node) -> Option<&[u8]> {
+        self.keys.get(commitment).map(Vec::as_slice)
+    }
+
+    /// The set at height 0, as key commitments.
+    pub fn genesis_validators(&self) -> &BTreeSet<Node> {
+        &self.genesis
+    }
+
+    /// The verifying keys of the set at height 0, or `None` when one is not
+    /// on chain. Empty before the first block.
+    pub fn genesis_keys(&self) -> Option<Vec<Vec<u8>>> {
+        self.genesis
+            .iter()
+            .map(|node| self.keys.get(node).cloned())
+            .collect()
     }
 
     /// The chain id this ledger accepts blocks for.
@@ -909,7 +978,8 @@ impl<H: NodeHasher> Ledger<H> {
         renounces: Vec<Vec<u8>>,
         validator_changes: Vec<ValidatorChange>,
     ) -> Result<Block, LedgerError> {
-        let validators = apply_changes(&self.validators, &validator_changes)?;
+        let validators =
+            apply_changes(&self.hasher, &self.validators, &validator_changes)?.validators;
         let mut mmr = self.mmr.clone();
         let mut spent = self.spent.clone();
         for n in &nullifiers {
@@ -997,7 +1067,9 @@ impl<H: NodeHasher> Ledger<H> {
                 found: block.header.issuance_root,
             });
         }
-        let validators = apply_changes(&self.validators, &block.validator_changes)?;
+        let applied =
+            apply_changes(&self.hasher, &self.validators, &block.validator_changes)?;
+        let validators = applied.validators;
         let expected_validators = validators_root(&self.hasher, &validators);
         if block.header.validators_root != expected_validators {
             return Err(LedgerError::ValidatorsRoot {
@@ -1008,6 +1080,18 @@ impl<H: NodeHasher> Ledger<H> {
         self.mmr = mmr;
         self.spent = spent;
         self.validators = validators;
+        for (node, key) in applied.keys {
+            self.keys.insert(node, key);
+        }
+        for change in &block.validator_changes {
+            if let ValidatorChange::Remove(node) = change {
+                // A block may remove and re-add the same commitment: the key
+                // the re-add declared must survive the earlier removal.
+                if !self.validators.contains(node) {
+                    self.keys.remove(node);
+                }
+            }
+        }
         // The genesis block establishes the base authority immediately:
         // there is no earlier set to protect, so the delay starts after it.
         if self.window.is_empty() {
@@ -1063,6 +1147,16 @@ mod tests {
         fn peak_bag(&self, size: u64, peaks: &Node) -> Node {
             mix(b"bag", &[&size.to_le_bytes(), peaks])
         }
+    }
+
+    /// A verifying key for tests: any bytes are a key.
+    fn key(byte: u8) -> Vec<u8> {
+        vec![byte; 32]
+    }
+
+    /// The commitment `key(byte)` produces.
+    fn committed(byte: u8) -> Node {
+        validator_commitment(&TestHasher, &key(byte))
     }
 
     #[test]
@@ -1191,26 +1285,26 @@ mod tests {
         assert!(ledger.validators().is_empty(), "a fresh chain declares no validators");
 
         let block = ledger
-            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add([1u8; 32])])
+            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(1))])
             .expect("draft");
         ledger.apply(&block).expect("apply");
-        assert!(ledger.validators().contains(&[1u8; 32]));
+        assert!(ledger.validators().contains(&committed(1)));
 
         // The header is the commitment: a block that claims another set is
         // refused, and nothing moves.
         let mut lying = ledger
-            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add([2u8; 32])])
+            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(2))])
             .expect("draft");
         lying.header.validators_root = [9u8; 32];
         assert!(matches!(
             ledger.apply(&lying),
             Err(LedgerError::ValidatorsRoot { .. })
         ));
-        assert!(!ledger.validators().contains(&[2u8; 32]));
+        assert!(!ledger.validators().contains(&committed(2)));
 
         // A change stripped from the body no longer reproduces the header.
         let mut stripped = ledger
-            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add([3u8; 32])])
+            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(3))])
             .expect("draft");
         stripped.validator_changes.clear();
         assert!(matches!(
@@ -1221,9 +1315,9 @@ mod tests {
         // Ambiguous changes are refused when the block is built.
         assert_eq!(
             ledger
-                .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add([1u8; 32])])
+                .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(1))])
                 .expect_err("already a member"),
-            LedgerError::ValidatorExists([1u8; 32])
+            LedgerError::ValidatorExists(committed(1))
         );
         assert_eq!(
             ledger
@@ -1236,11 +1330,44 @@ mod tests {
         // be removed: an empty set disables the producer check entirely.
         assert_eq!(
             ledger
-                .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Remove([1u8; 32])])
+                .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Remove(committed(1))])
                 .expect_err("the last validator stays"),
             LedgerError::ValidatorSetEmpty
         );
-        assert!(ledger.validators().contains(&[1u8; 32]));
+        assert!(ledger.validators().contains(&committed(1)));
+    }
+
+    #[test]
+    fn a_removed_then_readded_validator_keeps_its_key() {
+        let mut ledger = Ledger::new(TestHasher);
+        let genesis = ledger
+            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(1))])
+            .expect("draft");
+        ledger.apply(&genesis).expect("apply");
+        assert_eq!(ledger.validator_key(&committed(1)), Some(key(1).as_slice()));
+
+        // One block may remove a member and add it back: the set ends where
+        // it started, so the key the re-add declared must not be forgotten.
+        let block = ledger
+            .draft_with(
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+                vec![
+                    ValidatorChange::Remove(committed(1)),
+                    ValidatorChange::Add(key(1)),
+                ],
+            )
+            .expect("draft");
+        ledger.apply(&block).expect("apply");
+        assert!(ledger.validators().contains(&committed(1)));
+        assert_eq!(
+            ledger.validator_key(&committed(1)),
+            Some(key(1).as_slice()),
+            "the re-add restores the key"
+        );
+        assert!(ledger.active_validator_keys().is_some());
     }
 
     #[test]
@@ -1248,18 +1375,18 @@ mod tests {
         let mut ledger = Ledger::new(TestHasher);
         // The genesis block establishes the base set immediately.
         let block = ledger
-            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add([1u8; 32])])
+            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(1))])
             .expect("draft");
         ledger.apply(&block).expect("apply");
-        assert!(ledger.active_validators().contains(&[1u8; 32]));
+        assert!(ledger.active_validators().contains(&committed(1)));
         // A later change is committed at once (the header sees it) and
         // effective only after the delay.
         let block = ledger
-            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add([2u8; 32])])
+            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(2))])
             .expect("draft");
         ledger.apply(&block).expect("apply");
-        assert!(ledger.validators().contains(&[2u8; 32]));
-        assert!(!ledger.active_validators().contains(&[2u8; 32]), "not yet effective");
+        assert!(ledger.validators().contains(&committed(2)));
+        assert!(!ledger.active_validators().contains(&committed(2)), "not yet effective");
         for _ in 1..VALIDATOR_DELAY {
             let block = ledger.draft(vec![], vec![], vec![], vec![]).expect("draft");
             ledger.apply(&block).expect("apply");
@@ -1286,11 +1413,11 @@ mod tests {
     fn a_stripped_validator_change_is_refused() {
         let mut ledger = Ledger::new(TestHasher);
         let genesis = ledger
-            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add([1u8; 32])])
+            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(1))])
             .expect("draft");
         ledger.apply(&genesis).expect("apply");
         let mut block = ledger
-            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add([2u8; 32])])
+            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(2))])
             .expect("draft");
         // The header commits to the set this block produced, so a body that
         // lost its declared change no longer matches its own header.
@@ -1299,14 +1426,14 @@ mod tests {
             ledger.apply(&block),
             Err(LedgerError::ValidatorsRoot { .. })
         ));
-        assert!(!ledger.validators().contains(&[2u8; 32]));
+        assert!(!ledger.validators().contains(&committed(2)));
     }
 
     #[test]
     fn replay_reproduces_the_effective_set() {
         let mut ledger = Ledger::new(TestHasher);
         let mut blocks = vec![ledger
-            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add([1u8; 32])])
+            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(1))])
             .expect("draft")];
         ledger.apply(&blocks[0]).expect("apply");
         for _ in 0..VALIDATOR_DELAY + 2 {

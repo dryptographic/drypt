@@ -229,7 +229,7 @@ impl Sequencer {
         self.validators
             .keys()
             .iter()
-            .map(|key| ValidatorChange::Add(validator_commitment(key)))
+            .map(|key| ValidatorChange::Add(key.clone()))
             .collect()
     }
 
@@ -546,6 +546,37 @@ mod tests {
             sequencer.import(rival),
             Err(ChainError::Finalized { .. })
         ));
+    }
+
+    #[test]
+    fn the_genesis_block_declares_the_set_and_later_blocks_do_not() {
+        let seeds = [[1u8; 32], [2u8; 32], [3u8; 32]];
+        let mut sequencer = Sequencer::new();
+        sequencer.set_validators(ValidatorSet::new(
+            seeds.iter().map(drypt_crypto::dsa_verifying_key),
+        ));
+        sequencer.submit(note(1)).unwrap();
+        let genesis = sequencer.produce().expect("round").block.expect("block");
+        assert_eq!(genesis.header.height, 1, "the first block extends height 0");
+        assert_eq!(
+            genesis.validator_changes.len(),
+            seeds.len(),
+            "the first block declares the configured set"
+        );
+        assert_eq!(genesis.header.validators_root, sequencer.validators().root());
+        // The genesis block establishes the base authority immediately.
+        assert_eq!(sequencer.ledger().active_validators().len(), seeds.len());
+
+        // Once the chain has a set, no later block re-declares it: the
+        // committed set is consensus state, not configuration.
+        sequencer.submit(note(2)).unwrap();
+        let second = sequencer.produce().expect("round").block.expect("block");
+        assert_eq!(second.header.height, 2);
+        assert!(second.validator_changes.is_empty());
+        assert_eq!(
+            second.header.validators_root,
+            genesis.header.validators_root
+        );
     }
 
     #[test]

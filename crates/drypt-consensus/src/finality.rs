@@ -31,12 +31,6 @@ use crate::BlockId;
 
 /// Domain for the bytes a validator signs.
 pub const DOMAIN_ATTESTATION: &[u8] = b"drypt/consensus/attestation/v0";
-/// Domain for the validator commitment.
-///
-/// It is the producer commitment (`drypt_node::producer_commitment`): finality
-/// and block production name validators the same way. A test pins the two.
-pub const DOMAIN_VALIDATOR: &[u8] = b"drypt/consensus/producer/v0";
-
 /// Number of distinct validators that form a quorum: strictly more than two
 /// thirds of the set.
 ///
@@ -47,8 +41,11 @@ pub fn quorum(size: usize) -> usize {
 }
 
 /// The commitment of a validator's ML-DSA-65 verifying key.
+///
+/// One definition, in the ledger, because a replayed chain must derive the
+/// same commitment a producer signed under (ADR 0021).
 pub fn validator_commitment(verifying_key: &[u8]) -> Node {
-    hash_parts(DOMAIN_VALIDATOR, &[verifying_key])
+    drypt_ledger::validator_commitment(&drypt_crypto::Blake3Hasher, verifying_key)
 }
 
 /// A validator set and its commitment: the same root a block header names

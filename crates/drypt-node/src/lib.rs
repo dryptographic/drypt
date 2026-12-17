@@ -10,7 +10,7 @@ use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
 use drypt_asset::{Asset, AssetError, AssetId, Mint, Registry, Renounce};
 use drypt_consensus::{Attestation, Finality, ValidatorSet, genesis_digest};
-use drypt_crypto::{Blake3Hasher, dsa_sign, dsa_verify, dsa_verifying_key, hash_parts};
+use drypt_crypto::{Blake3Hasher, dsa_sign, dsa_verify, dsa_verifying_key};
 use drypt_ledger::{Block, Ledger, NodeHasher, ValidatorChange, network_id, validators_root};
 use drypt_rpc::{
     AssetSeries, AssetView, BlockHead, BlockView, BlockWindow, MAX_BLOCK_WINDOW, NoteView,
@@ -23,11 +23,14 @@ use store::{BlockLog, FinalizedHead};
 pub use store::{BLOCKS_FILE, StoreError};
 
 /// Domain for a producer's key commitment, which the header carries.
-pub const DOMAIN_PRODUCER: &[u8] = b"drypt/consensus/producer/v0";
+pub const DOMAIN_PRODUCER: &[u8] = drypt_ledger::DOMAIN_VALIDATOR;
 
 /// The commitment a header carries for a producer's verifying key.
+///
+/// One definition, in the ledger, because a replayed chain must derive the
+/// same commitment the producer signed under (ADR 0021).
 pub fn producer_commitment(verifying_key: &[u8]) -> [u8; 32] {
-    hash_parts(DOMAIN_PRODUCER, &[verifying_key])
+    drypt_ledger::validator_commitment(&Blake3Hasher, verifying_key)
 }
 
 /// One applied block as the contract's client view.
@@ -828,13 +831,9 @@ impl Node {
         if active.is_empty() {
             return Some(self.validators.clone());
         }
-        let keys: Vec<Vec<u8>> = self
-            .validators
-            .keys()
-            .iter()
-            .filter(|key| active.contains(&producer_commitment(key)))
-            .cloned()
-            .collect();
+        // The chain carries every key: a node that has the blocks needs no
+        // configuration to verify a rotation (ADR 0021).
+        let keys = self.ledger.active_validator_keys()?;
         let set = ValidatorSet::new(keys);
         (set.root() == validators_root(&Blake3Hasher, active)).then_some(set)
     }
@@ -846,7 +845,11 @@ impl Node {
         if self.ledger.header().height != 0 || !self.ledger.validators().is_empty() {
             return Vec::new();
         }
-        self.producers.iter().copied().map(ValidatorChange::Add).collect()
+        self.validators
+            .keys()
+            .iter()
+            .map(|key| ValidatorChange::Add(key.clone()))
+            .collect()
     }
 
     /// Signs a drafted block when this node holds a producing key, and
@@ -1008,7 +1011,18 @@ impl Node {
     /// The genesis this node was configured for: its chain id and validator
     /// set. Two networks sharing a chain id but not an authority differ here.
     pub fn genesis_digest(&self) -> [u8; 32] {
-        genesis_digest(self.ledger.chain_id(), &self.validators)
+        // Once the chain exists its genesis set is the identity, so two nodes
+        // with different key files agree on the network (ADR 0021). Before
+        // any block, the configured set is the prospective genesis.
+        let from_chain = self
+            .ledger
+            .genesis_keys()
+            .filter(|keys| !keys.is_empty())
+            .map(ValidatorSet::new);
+        genesis_digest(
+            self.ledger.chain_id(),
+            &from_chain.unwrap_or_else(|| self.validators.clone()),
+        )
     }
 
     /// Fails unless the configured genesis matches the published digest.
@@ -1111,7 +1125,8 @@ mod tests {
     fn the_attestation_set_follows_the_chain_and_pauses_without_keys() {
         let seed = [3u8; 32];
         let key = dsa_verifying_key(&seed);
-        let other = producer_commitment(&dsa_verifying_key(&[4u8; 32]));
+        let other_key = dsa_verifying_key(&[4u8; 32]);
+        let other = producer_commitment(&other_key);
         let mut node = Node::new();
         node.set_producers(vec![key.clone()]);
         node.set_producer_seed(Some(seed));
@@ -1127,20 +1142,110 @@ mod tests {
         // decides, and this node holds its keys.
         let block = node
             .ledger
-            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(other)])
+            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(other_key.clone())])
             .expect("draft");
         node.ledger.apply(&block).expect("apply");
         assert!(!node.active_validators().contains(&other));
         assert!(node.active_validator_set().is_some());
 
-        // Once the delay passes, the set names a validator whose key this
-        // node does not hold: finality pauses instead of guessing.
+        // Once the delay passes the new member decides authority, and the
+        // key it declared on chain is what this node verifies with: the
+        // rotation needed no out-of-band configuration (ADR 0021).
         for _ in 0..drypt_ledger::VALIDATOR_DELAY {
             let block = node.ledger.draft(vec![], vec![], vec![], vec![]).expect("draft");
             node.ledger.apply(&block).expect("apply");
         }
         assert!(node.active_validators().contains(&other));
-        assert!(node.active_validator_set().is_none(), "a missing key pauses finality");
+        let set = node.active_validator_set().expect("the chain carries every key");
+        assert!(set.keys().contains(&other_key));
+    }
+
+    #[test]
+    fn finality_pauses_when_a_validator_on_chain_has_no_key() {
+        let key = dsa_verifying_key(&[3u8; 32]);
+        let mut node = Node::new();
+        // A genesis ceremony names a validator in the header, but no block
+        // ever declared its key (a chain from before ADR 0021): the node must
+        // pause rather than verify against a set it cannot rebuild.
+        let chain = node.ledger.chain_id();
+        node.ledger = Ledger::with_genesis(
+            Blake3Hasher,
+            chain,
+            BTreeSet::from([producer_commitment(&key)]),
+        );
+        node.set_producers(vec![key]);
+        node.set_producer_seed(Some([3u8; 32]));
+        assert!(
+            node.active_validator_set().is_none(),
+            "a missing key pauses finality"
+        );
+    }
+
+    #[test]
+    fn a_reopen_rebuilds_validator_keys_from_the_chain() {
+        let dir = data_dir("reopen-keys");
+        let seed = [5u8; 32];
+        let key = dsa_verifying_key(&seed);
+        let commitment = producer_commitment(&key);
+        {
+            let mut node = Node::open(&dir).expect("open");
+            node.set_producers(vec![key.clone()]);
+            node.set_producer_seed(Some(seed));
+            let genesis = draft_raw(&mut node);
+            assert!(matches!(
+                node.handle(Request::Submit { block: genesis }),
+                Response::Submitted { .. }
+            ));
+            assert_eq!(node.ledger().validator_key(&commitment), Some(key.as_slice()));
+        }
+        // Keys are not stored beside the chain: replay derives them again.
+        let node = Node::open(&dir).expect("reopen");
+        assert_eq!(
+            node.ledger().validator_key(&commitment),
+            Some(key.as_slice()),
+            "a replay reproduces the key the genesis block declared"
+        );
+        assert_eq!(node.ledger().active_validator_keys(), Some(vec![key]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_genesis_digest_comes_from_the_chain_not_the_key_file() {
+        let dir = data_dir("genesis-digest");
+        let first = dsa_verifying_key(&[1u8; 32]);
+        let second = dsa_verifying_key(&[2u8; 32]);
+        // Turns follow commitment order and height 1 is the larger one's.
+        let seed = if producer_commitment(&first) > producer_commitment(&second) {
+            [1u8; 32]
+        } else {
+            [2u8; 32]
+        };
+        let from_chain = {
+            let mut node = Node::open(&dir).expect("open");
+            node.set_producers(vec![first.clone(), second.clone()]);
+            node.set_producer_seed(Some(seed));
+            let genesis = draft_raw(&mut node);
+            assert!(matches!(
+                node.handle(Request::Submit { block: genesis }),
+                Response::Submitted { .. }
+            ));
+            node.genesis_digest()
+        };
+
+        // The same chain opened with a different key file: its identity is
+        // the genesis set on chain, so the digest does not move (ADR 0021).
+        let mut narrow = Node::open(&dir).expect("reopen");
+        narrow.set_producers(vec![first.clone()]);
+        assert_eq!(narrow.genesis_digest(), from_chain);
+
+        // Before any block the configured set is only the prospective
+        // genesis, so two key files disagree until the chain settles it.
+        let mut one = Node::new();
+        one.set_producers(vec![first.clone()]);
+        let mut two = Node::new();
+        two.set_producers(vec![first, second]);
+        assert_ne!(one.genesis_digest(), two.genesis_digest());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1203,10 +1308,11 @@ mod tests {
         let second = dsa_verifying_key(&[2u8; 32]);
         let set = vec![first.clone(), second.clone()];
         // Turns follow the sorted commitments: the smaller one produces even
-        // heights (height % 2 == 0), the larger one odd heights.
+        // heights (height % 2 == 0), the larger one odd heights. Sort by
+        // commitment, not by key bytes, since that is the order the turn uses.
         let mut sorted = set.clone();
-        sorted.sort();
-        let (low_seed, high_seed) = if producer_commitment(&first).to_vec() == sorted[0] {
+        sorted.sort_by_key(|key| producer_commitment(key));
+        let (low_seed, high_seed) = if first == sorted[0] {
             ([1u8; 32], [2u8; 32])
         } else {
             ([2u8; 32], [1u8; 32])
@@ -1220,15 +1326,13 @@ mod tests {
         high.set_producer_seed(Some(high_seed));
 
         // Height 1 is the larger commitment's turn.
-        assert!(matches!(
-            low.handle(Request::Draft {
-                notes: Vec::new(),
-                nullifiers: Vec::new(),
-                mints: Vec::new(),
-                renounces: Vec::new(),
-            }),
-            Response::Error(_)
-        ));
+        let short = low.handle(Request::Draft {
+            notes: Vec::new(),
+            nullifiers: Vec::new(),
+            mints: Vec::new(),
+            renounces: Vec::new(),
+        });
+        assert!(matches!(short, Response::Error(_)), "got {short:?}");
         let first_block = draft_raw(&mut high);
         for node in [&mut high, &mut low] {
             assert!(matches!(
@@ -1240,15 +1344,13 @@ mod tests {
         }
 
         // Height 2 is the smaller one's, and the larger one now refuses.
-        assert!(matches!(
-            high.handle(Request::Draft {
-                notes: Vec::new(),
-                nullifiers: Vec::new(),
-                mints: Vec::new(),
-                renounces: Vec::new(),
-            }),
-            Response::Error(_)
-        ));
+        let short = high.handle(Request::Draft {
+            notes: Vec::new(),
+            nullifiers: Vec::new(),
+            mints: Vec::new(),
+            renounces: Vec::new(),
+        });
+        assert!(matches!(short, Response::Error(_)), "got {short:?}");
         let _ = draft_raw(&mut low);
     }
 
