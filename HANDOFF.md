@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 11/286 tasks open · updated 2026-12-17T20:58:35.187Z
+> dabba perpetual ledger — 11/286 tasks open · updated 2026-12-17T23:03:03.169Z
 
 ## Goal
 
@@ -669,6 +669,42 @@ audit and a push (no remote in this sandbox).
 
 ## Log
 
+### 2026-12-17T23:03:03.169Z — session close (write)
+- closed by: prose · tasks 275/286 done
+- - **State found** — `47ec341` is the handoff commit, but the tree carries uncommitted option-B work (validator verifying keys on chain) in ledger/node/consensus, written 17:09–17:19 after ADR 0021 was
+
+### 2026-12-17T22:46:46.693Z — session close (write)
+- closed by: pause · tasks 275/286 done
+- paused after 3 iterations
+
+### 2026-12-17T22:19:25.925Z — session close (write)
+- closed by: prose · tasks 275/286 done
+- - **Ledger** (`crates/drypt-ledger/src/lib.rs`) — `ValidatorChange::Add` now carries the verifying key (length-prefixed in the block codec), the commitment is derived from it, and the ledger tracks th
+
+### 2026-12-17T21:54:20.035Z — session close (write)
+- closed by: prose · tasks 275/286 done
+- - **RPC ↔ portal** — consistent: API levels both 7, all 13 request methods and every response variant mirrored (`crates/drypt-rpc/src/lib.rs:104`; `portal/src/rpc.ts:243`; `portal/src/wire.ts:127-160`
+
+### 2026-12-17T21:32:26.237Z — session close (write)
+- closed by: prose · tasks 275/286 done
+- - **ADR 0020 corrected** (`fbe184d`) — an earlier draft had the header commit to the *active* set; that is unsound, because the header is what the block id covers, so a stripped change would still ver
+
+### 2026-12-17T21:17:58.796Z — session close (write)
+- closed by: done · tasks 275/286 done
+- Complete cinematic launch pack for drypt in `assets designed by savant/launch/`: a 20-second, 480-frame canvas film rendered at 4K where the drypt drop is a water vessel across eight shots, with all o
+
+### 2026-12-17T21:15:46.562Z — session close (write)
+- closed by: done · tasks 275/286 done
+- Delivered the full cinematic visual set for drypt inside `assets designed by savant/launch/`, all rendered and verified this session. - The piece: a 20-second, 480-frame launch film where the drypt dr
+
+### 2026-12-17T20:59:19.142Z — session close (write)
+- closed by: pause · tasks 275/286 done
+- paused after 1 iterations
+
+### 2026-12-17T20:59:06.889Z — loop session 7 (write)
+- closed by: pause · tasks 275/286 done
+- paused after 5 iterations
+
 ### 2026-12-17T20:58:35.187Z — loop session 6 (write)
 - closed by: pause · tasks 275/286 done
 - paused after 32 iterations
@@ -807,39 +843,3 @@ audit and a push (no remote in this sandbox).
 ### 2026-12-16T15:04:39.497Z — session close (write)
 - closed by: prose · tasks 227/239 done
 - - **Node** — `handle_directory` now journals only `register`, and the replay-only `reset` wipe is gone, so neither a new nor a pre-existing journal can erase the directory; `a_refused_directory_reset_
-
-### 2026-12-16T12:26:39.129Z — session close (think)
-- closed by: prose · tasks 213/222 done
-- - Fix the directory journal: in `crates/drypt-cli/src/lib.rs`, move `record_if_mutating` to after a successful action in `handle_directory` (currently `:1731-1735`), and replace the replayed `"reset"`
-
-### 2026-12-16T11:13:05.171Z — session close (think)
-- closed by: done · tasks 213/222 done
-- Latest work is committed on main (ahead 7 of origin/main) but could not be pushed from this sandbox. - **Git** — committed the pending ledger update as fb8eb4a ("docs: session-close ledger update"); m
-
-### 2026-12-16T11:09:17.827Z — session close (write)
-- closed by: prose · tasks 213/222 done
-- git push origin main
-
-### 2026-12-16T11:00:58.476Z — session close (write)
-- closed by: done · tasks 207/222 done
-- The three product commits are finished and verified locally, but they could not be pushed from this sandbox. lowercase branding, @handle-only accounts, and the faster droplet animation are committed o
-
-### 2026-12-16T10:54:06.096Z — session close (think)
-- closed by: prose · tasks 207/222 done
-- - Push is not possible from this sandbox (no GitHub credential), and drypt is local-only by policy, so the three commits sit on local `main`: `89bba61`, `7b4abf2`, `cd90e2f`. Push from your own shell 
-
-### 2026-12-15T23:58:57.248Z — session close (write)
-- closed by: done · tasks 200/215 done
-- The drypt animation now opens with the drop falling in from the sky instead of fading in, keeps descending like rain through the whole cycle while the water inside still rises, freezes, melts and drai
-
-### 2026-12-15T23:21:57.348Z — session close (write)
-- closed by: done · tasks 200/215 done
-- The drypt animation rework is complete and verified. - The title-card infographics are removed; the wordmark is now the climax (0.775–0.992, 15% larger, with a landing shock ring); the bezier crest sw
-
-### 2026-12-15T21:58:52.872Z — session close (write)
-- closed by: done · tasks 200/215 done
-- All five notes on the drypt animation are delivered and re-rendered end to end (assets/assets designed by savant/animation/). - Every text draw now uses STALPH, inlined from assets/STALPH.ttf as base6
-
-### 2026-12-15T21:43:30.144Z — session close (write)
-- closed by: pause · tasks 200/215 done
-- paused after 3 iterations
