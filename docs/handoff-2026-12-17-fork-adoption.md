@@ -30,14 +30,14 @@ Read `docs/plan-state.md` for the loop state; nothing here is pushed.
 
 ## Next, in dependency order
 
-1. **Certificate and finalized-head propagation to peers.** A `Message`
-   variant carrying the finalized `(id, height)` (and the certificate), sent
-   on links after adoption, so a validator behind a seed learns the result
-   instead of finalizing alone. Extend `crates/drypt-consensus/src/wire.rs`,
-   `peer.rs`, `sync.rs`, then the link in `crates/drypt-cli/src/p2p.rs`.
+1. ~~Certificate propagation.~~ Done in `4b8f267`: the node keeps the
+   certificate behind its finalized head, `Request::Certificate` exposes it
+   (API level 7), and a link relays its attestations once, so the peer
+   re-verifies and forms the quorum itself.
 2. **Onward attestation gossip.** Today a received attestation goes to the
    node and is not re-broadcast to other links. A bounded relay (dedupe by
-   encoded bytes, cap the cache) closes it.
+   encoded bytes, cap the cache) closes it; it needs a shared relay across
+   links, which means touching the 12 `ServeState` literals.
 3. **G0: I3 non-inclusion for light clients** on top of
    `crates/drypt-research/src/noninclusion.rs`, against the 1 MiB per-block
    budget (ADR 0002). This is the gate that decides testnet grade.
