@@ -633,7 +633,9 @@
 
 .wl-notes {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  /* A 300px floor is wider than a phone's content column: clamp the track to
+     the container so the card never hangs off the page it sits on. */
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   gap: 16px;
   align-items: start;
 }
@@ -697,8 +699,13 @@
   color: var(--accent-bright);
 }
 
+/* A runbook line is read, not scrolled: wrap at spaces, keep every token
+   intact, and never hide the tail of a command off the box. The box can be
+   narrow on a wide viewport (the two-card notes grid is half width), so this
+   is the box's rule, not a viewport media query. */
 .wl-code code {
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .wl-note {
@@ -819,13 +826,6 @@
   .wl-hero {
     grid-template-columns: 1fr;
     gap: 10px;
-  }
-
-  /* A runbook line is read, not scrolled: wrap at spaces, keep every token
-     intact, and never hide the tail of a command off the box. */
-  .wl-code code {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
   }
 
   .wl-hero-visual {

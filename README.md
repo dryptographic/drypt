@@ -142,8 +142,9 @@ Or point Vite at an already running node:
 pnpm -C portal dev    # :5173, proxying /rpc /vault /amm /asset /directory /health
 ```
 
-Eight screens: **Welcome, Home, Wallet, Create, Market, Stable, Network,
-Settings**. Welcome is the landing: the water cycle of the product in six
+Eight screens: **Home, Wallet, Create, Market, Stable, Network, Settings,
+Learn**, plus a coin's own page at `#/asset/<id>`. Home is the landing. Learn
+is the reference beside Settings: the water cycle of the product in six
 stops, each linking to the screen that does the thing, plus the first-mint
 walkthrough, the laptop-node steps and moving custody between machines.
 The Wallet unlocks from a recovery phrase, keeps sealed notes in custody and

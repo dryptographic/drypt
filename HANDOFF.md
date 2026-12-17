@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 14/273 tasks open · updated 2026-12-17T19:49:59.371Z
+> dabba perpetual ledger — 24/286 tasks open · updated 2026-12-17T20:38:59.639Z
 
 ## Goal
 
@@ -193,8 +193,8 @@ the protocol underneath it.
 - [x] Screenshots: capture all 8 screens + node panel with seeded demo data, commit PNGs
 - [~] Verify: cargo test, clippy, portal test/typecheck/build, then commit and push (loop 2: exec is confined to `assets/`, so cargo and pnpm cannot see the repo, and the sandbox holds no push credential; run from the user's shell)
 - [x] Map the repo: conventions, handoff state, test/build commands (loop 2: AGENT.md conventions and gate commands, docs/launch-readiness.md:39-48 the full gate list, HANDOFF state reconciled against the tree).
-- [ ] Item 1: scan for floating " - " dash prose and replace with : ; , (loop 2: a repo-wide scan needs file search outside assets/, which this sandbox denies, so it stays open)
-- [ ] Item 2: welcome page "the well" text fits inside its boxes (loop 2: needs a rendered page; no portal can run from here)
+- [x] Item 1: scan for floating " - " dash prose and replace with : ; , (loop 3: every markdown prose file read end to end: 62 files (root 9, docs 32, docs/adr 19, deploy 2); zero in-prose occurrences, every " - " match is a code span, table, list marker or rule, so no edit was needed)
+- [x] Item 2: welcome page "the well" text fits inside its boxes (loop 3: "the well" is the node card on the Learn page, learn.ts:452-525, eyebrow "the well", mounted beside the move card at learn.ts:652. Measured in an isolated render of the real card (real markup, learn.css, STALPH, served locally and measured in headless Chrome): at a 900px content width the command boxes needed 62px and 20px of horizontal scroll, and at a 284px width the card hung 16px off the page. Fixed in learn.css: .wl-code code wraps at the box instead of only under a 760px media query, and the notes grid track is min(300px, 100%). Re-measured 260-1040px: zero scroll, zero overflow.)
 - [x] Item 3: staking & rewards design for minted coin holders
 - [x] Item 4: pool fees/slippage distributed to holders instead of company
 - [x] Item 5: mint decimals explained in app for new users
@@ -254,7 +254,7 @@ the protocol underneath it.
 - [x] Fix ADR 0009 numbering collision + inbound references
 - [x] Write ADRs 0011-0015 (issuance, pools, prices, governance, commons invariants) (loop 2: docs/adr/0011-collective-issuance.md, 0012-plural-pools.md, 0013-quorum-prices.md, 0014-parameter-governance.md, 0015-the-commons-invariants.md all exist; 0016-0019 followed).
 - [x] drypt-asset: Policy quorum, Descriptor cap/rule, mint signature vector, apply_mint/apply_renounce
-- [~] drypt-cli / drypt-wasm / drypt-rpc / drypt-node: mint policy plumbing (loop 2: the wire contract carries policy, threshold, cap, remaining and per-mint limit per AGENT.md:88-90; the per-crate plumbing is unverified from this sandbox)
+- [x] drypt-cli / drypt-wasm / drypt-rpc / drypt-node: mint policy plumbing (loop 3: verified at source, no stub in any of the four: the wire carries AssetView.policy/threshold/cap/remaining/mint_limit and Draft.mints/renounces (crates/drypt-rpc/src/lib.rs:132-137,268-288); the node builds AssetView from the registry and applies mints on draft, submit and replay (crates/drypt-node/src/lib.rs:90-116,145,683-696,796-802); /asset registers a policy/threshold/cap/mint_limit and submits signed mints (crates/drypt-cli/src/lib.rs:2164-2210,2282-2419); sign_mint seals the record in the page (crates/drypt-wasm/src/lib.rs:576-604)).
 - [x] Portal: assets/coin screens show policy, cap, signers; wire.ts mirror (loop 2: wire.ts:334-364 mirrors policy/threshold/cap/remaining/mint_limit with strict decoders; the coin screen renders them at portal/src/screens/coin.ts:96-105; the Create wizard reads the same fields to sign with policy members and shows the cap line at portal/src/screens/assets.ts:107-132)
 - [x] drypt-amm: PoolKey { pair, venue } + program derives venue + virtual reserves (loop 2: crates/drypt-amm/src/lib.rs:91 PoolKey, :262 open_with_virtual, :285 virtual_reserves, :398 payout capped at the real reserve; venue-keyed program custody documented AGENT.md:113-116).
 - [x] Portal sandbox/trade: venue decode + fixtures (loop 2: portal/src/sandbox.ts:32-41 AmmPoolView carries venue and virtual, both enforced by the strict field list at :145; the fixture is rendered from Rust and decoded in portal tests per docs/plan-state.md:22)
@@ -266,7 +266,7 @@ the protocol underneath it.
 - [x] Sequencer gets Finality; node refuses finalized-branch reorg (loop 2: crates/drypt-consensus/src/finality.rs:1-22 Attestation/Certificate/Finality, :50 validators_root; docs/network.md:70-74: the node attests what it applies, persists finalized.log and refuses a block at or below it).
 - [~] Governance record type + settings view (loop 2: crates/drypt-governance/src/lib.rs:64 Value, :71 Proposal, :122 Governance, :181 propose, :204 activate; no governance section in portal/src/screens/settings.ts)
 - [~] Verification pass: cargo test, clippy, portal test/typecheck/build (loop 2: same sandbox limit; nothing was verified by running this session)
-- [~] Audit snapshot + README + manifest update (loop 2: the pin needs shasum over the tree, out of reach here; README and manifest were last updated 2026-12-17T19:39)
+- [~] Audit snapshot + README + manifest update (loop 2: the pin needs shasum over the tree, out of reach here; README and manifest were last updated 2026-12-17T19:39. Loop 3: README's screen inventory corrected against portal/src/main.ts:41-52,241-247: Home is the landing, Learn sits beside Settings, and a coin has its own page at #/asset/<id>; the pin still needs shasum.)
 - [x] Read AGENT.md conventions and current plan state
 - [x] Typography: STALPH as the default app voice
 - [x] Responsive system: width hook, container queries, breakpoints, Tauri min size
@@ -285,9 +285,23 @@ the protocol underneath it.
 - [x] Verify: render shot posters + frames over CDP, inspect, fix; geometry gate on the mark
 - [x] Encode the launch film to mp4 and re-check
 - [x] Update HANDOFF.md ledger + commit if the sandbox permits; otherwise report exactly what remains
+- [~] Re-read plan-state, handoff, RPC contract, node status, TODO, testnet README
+- [ ] Add RPC `attest` method (or verify it exists) and `peers` on status
+- [ ] Add crates/drypt-node/tests/finality.rs integration test
+- [ ] Close O0: --genesis-digest check in node + publish digest in deploy/testnet/README.md
+- [ ] Update TODO.md / handoff docs for the finished state
+- [ ] Run full gates: cargo test --workspace, clippy, portal, desktop, repro-check, audit snapshot
+- [ ] Commit the session's slices locally and hand off the push
+- [~] Mint policy plumbing across drypt-asset/rpc/node/cli/wasm: read sources, confirm or fix, check off with file:line eviden
+- [ ] Governance record type + portal settings view: assess what exists and what is implementable
+- [ ] Ledger validators_root / validator_changes: establish exact remaining scope from source
+- [ ] Item 1: repo-wide floating-dash prose cleanup (scan via read, edit via write)
+- [ ] Item 2: welcome 'the well' text fit (render check if file:// works in browse)
+- [ ] Update HANDOFF.md (tasks, State, Resume, Log) and report
 
 ## State
 
+- Session 30 (2026-12-17, loop 3/25): the sandbox is again confined to `assets/` (exec cannot reach the repo), so no cargo/pnpm gate ran and nothing was committed. In-reach work, each verified at source: checked off the mint-policy plumbing after a four-crate audit (rpc contract, node AssetView/apply_mints at draft/submit/replay, CLI /asset register and signing, wasm sign_mint; no stub); swept every markdown prose file for a floating " - " (62 files read end to end, zero in prose); and fixed the well card on the Learn page, verified by an isolated render measured in headless Chrome (real markup, learn.css and STALPH served locally): `.wl-code code` now wraps at the box instead of only under a 760px media query, and the notes grid track is `min(300px, 100%)`, so at 260-1040px nothing scrolls or overflows (before: a 62px hidden command tail at a 900px content width, a card 16px off the page at 284px). README's screen inventory was corrected against main.ts. Remaining: every task that needs a gate run, a push, or an outside auditor; the render probe was scratch and removed.
 - Session 29 (2026-12-17, loop 2/25): the sandbox is confined to `assets/` again (exec cannot read the repo), so no cargo/pnpm gate ran and nothing was committed. Reconciled the stale task list against HEAD by reading the tree: 12 items were already shipped (Creator Coin Page, the plan-loop prompt, ADRs 0011-0015, AMM PoolKey+venue+virtual reserves, drypt-oracle, the prices surface, finality in sequencer+node) and are checked off with file:line evidence; the PriceProof item is superseded by ADR 0013 Decision 3 (the engine stays price-agnostic, /vault verifies). Kept open with notes: validator_changes, attestation exchange over the peer wire, the governance settings view, and every task that needs a gate run or a push.
 - Session 28 (2026-12-17): this session's sandbox is confined to `assets/` (exec cannot read outside it), so the repo-root gates and any commit are out of reach. Took the launch film the last think sessions specced: `assets designed by savant/launch/` now holds `drypt-launch.html`, `verify-launch.mjs` and the README. Along the way `animation/render.mjs` was fixed twice over: a CDP result above ~4.17 MB never arrives (now pulled in 1 MiB slices) and render+capture had to become atomic (the page's live loop was repainting the canvas between round trips). Verified: 8/8 shots distinct and inked, mark geometry IoU 0.9959, full 480-frame encode. Remaining: commit from the user's shell; the root verify tasks stay open.
 - Session 27 (2026-12-11, loop 25/25: final iteration): both remaining
@@ -650,9 +664,21 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 14/273 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
+/daloop continue the HANDOFF.md ledger in this repo — 24/286 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
 
 ## Log
+
+### 2026-12-17T20:38:59.639Z — loop session 3 (write)
+- closed by: done · tasks 262/286 done
+- Loop session 3 closed what this sandbox could actually verify. exec is confined to assets/, so no cargo/pnpm gate or commit ran; work went through the read/write tools on the repo at source level. - T
+
+### 2026-12-17T20:35:21.262Z — session close (write)
+- closed by: prose · tasks 261/280 done
+- Want me to start on Loop 1, or write this sequencing into `docs/plan-state.md` first?
+
+### 2026-12-17T20:16:51.670Z — session close (write)
+- closed by: done · tasks 259/280 done
+- Implemented the full post-questionnaire plan for drypt and committed it locally on feat/molecular-network (4 commits, tree clean). - Code: the attest RPC method (API level 5) wired through the node wi
 
 ### 2026-12-17T19:49:59.371Z — loop session 2 (write)
 - closed by: done · tasks 259/273 done
