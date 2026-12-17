@@ -1,6 +1,7 @@
 # ADR 0020: Who may change the validator set (delayed activation)
 
-- Status: decided; not implemented
+- Status: decided; ledger half implemented (window, genesis base, node
+  authority source). The attestation set still reads configured keys.
 - Gate: none claimed
 - Related: ADR 0004 (consensus), ADR 0014 (parameter governance),
   ADR 0015 (the commons invariants, O3), `crates/drypt-ledger/src/lib.rs`
@@ -46,11 +47,21 @@ verify. Committing to the produced set and delaying only its *effect* keeps
 the existing commitment intact and has no stripping hole.
 
 The delay is chosen so a declaring block is finalized well inside it; an
-attested, finalized change is what becomes effective. One consequence to
-handle at genesis: for the first `VALIDATOR_DELAY` blocks the effective set
-is the genesis set, so the genesis ceremony must publish the initial set
-(the ledger needs a constructor that seeds it) rather than relying on a
-block to declare it.
+attested, finalized change is what becomes effective. Genesis is the one
+exception: the genesis block establishes the base set **immediately** (its
+set is the initial condition, not a change to a running network, so there
+is no earlier authority to protect), and the delay starts after it. Without
+that rule a node-produced chain would have no authority for its first
+`VALIDATOR_DELAY` blocks.
+
+**Rejected while implementing:** seeding the ledger's set before block 0
+(`with_genesis`, or a `seed_genesis` setter) instead of letting block 0
+declare it. A node learns its validators after opening its directory, and a
+seeded set leaves no trace in the block log: `open_with_chain` replays from
+an empty ledger and would fail `ValidatorsRoot` on block 0, so the data
+directory could never be reopened. `with_genesis` remains for a ceremony
+that fixes the set before any block, but a node-produced chain must carry
+its set in the log.
 
 ## Why delay and not "activate when finalized"
 
@@ -73,21 +84,26 @@ not a branch in the code.
 
 - The ledger gains a pending queue (rebuilt by replay) and `draft`/`apply`
   share one `next_validators` function.
-- `drypt-node` must derive its `ValidatorSet` from the ledger's active set
-  instead of configured keys; until it does, the attestation layer still
-  trusts configuration.
+- `drypt-node` production authority (`turn`, the tip producer check and
+  `verify_producers`) reads the ledger's active set; the configured set is
+  only the fallback for an open devnet. The attestation quorum still reads
+  configured keys (`record_attestation`), because the ledger holds key
+  commitments and `Finality` needs the keys themselves: closing that needs
+  a chain-side key registry, not just a set switch.
 - The testnet genesis ceremony publishes the initial set and the delay.
 
 ## Implementation plan
 
-1. `Ledger`: a bounded `VecDeque<BTreeSet<Node>>` window of committed sets;
-   `active_validators()` returning the oldest entry (the set after block
-   `h - VALIDATOR_DELAY`) or the genesis set while the window fills;
-   `with_genesis(hasher, chain_id, validators)` for the ceremony.
-2. Switch the authority consumers to `active_validators()`:
-   `crates/drypt-node/src/lib.rs` (producer checks and the set it reports)
-   and `crates/drypt-consensus` sequencing.
-3. Tests: a change is not effective before the delay; it is exactly at it;
-   the header still commits to the produced set (a stripped change is
-   refused); replay after restart reproduces the same effective set; the
-   set can never be emptied; a genesis-seeded set is effective from block 1.
+1. Done: `Ledger`: a bounded `VecDeque<BTreeSet<Node>>` window of committed
+   sets; `active_validators()` returning the oldest entry (the set after
+   block `h - VALIDATOR_DELAY`) or the genesis set while the window fills;
+   the genesis block establishes that base set; `with_genesis(hasher,
+   chain_id, validators)` for a ceremony that fixes it before block 0.
+2. Partly done: `crates/drypt-node/src/lib.rs` (producer checks, turn and
+   `verify_producers`) reads `active_validators()`. Remaining: the
+   attestation set, and `crates/drypt-consensus` sequencing where it reads
+   the committed set for genesis changes.
+3. Tests: done for a change committed after genesis (not effective before
+   the delay, effective exactly at it) and for the genesis base. Remaining:
+   a stripped change is refused; replay after restart reproduces the same
+   effective set; the attestation quorum follows a rotation.

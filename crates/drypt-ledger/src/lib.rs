@@ -1008,6 +1008,11 @@ impl<H: NodeHasher> Ledger<H> {
         self.mmr = mmr;
         self.spent = spent;
         self.validators = validators;
+        // The genesis block establishes the base authority immediately:
+        // there is no earlier set to protect, so the delay starts after it.
+        if self.window.is_empty() {
+            self.genesis = self.validators.clone();
+        }
         // The authority window slides one block: what was committed
         // VALIDATOR_DELAY blocks ago decides at the next block.
         self.window.push_back(self.validators.clone());
@@ -1241,13 +1246,20 @@ mod tests {
     #[test]
     fn a_validator_change_is_effective_only_after_the_delay() {
         let mut ledger = Ledger::new(TestHasher);
+        // The genesis block establishes the base set immediately.
         let block = ledger
             .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add([1u8; 32])])
             .expect("draft");
         ledger.apply(&block).expect("apply");
-        // Committed at once (the header sees it), effective only later.
-        assert!(ledger.validators().contains(&[1u8; 32]));
-        assert!(ledger.active_validators().is_empty(), "no authority yet");
+        assert!(ledger.active_validators().contains(&[1u8; 32]));
+        // A later change is committed at once (the header sees it) and
+        // effective only after the delay.
+        let block = ledger
+            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add([2u8; 32])])
+            .expect("draft");
+        ledger.apply(&block).expect("apply");
+        assert!(ledger.validators().contains(&[2u8; 32]));
+        assert!(!ledger.active_validators().contains(&[2u8; 32]), "not yet effective");
         for _ in 1..VALIDATOR_DELAY {
             let block = ledger.draft(vec![], vec![], vec![], vec![]).expect("draft");
             ledger.apply(&block).expect("apply");
@@ -1268,6 +1280,46 @@ mod tests {
         let block = ledger.draft(vec![], vec![], vec![], vec![]).expect("draft");
         ledger.apply(&block).expect("apply");
         assert!(ledger.active_validators().contains(&[9u8; 32]));
+    }
+
+    #[test]
+    fn a_stripped_validator_change_is_refused() {
+        let mut ledger = Ledger::new(TestHasher);
+        let genesis = ledger
+            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add([1u8; 32])])
+            .expect("draft");
+        ledger.apply(&genesis).expect("apply");
+        let mut block = ledger
+            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add([2u8; 32])])
+            .expect("draft");
+        // The header commits to the set this block produced, so a body that
+        // lost its declared change no longer matches its own header.
+        block.validator_changes.clear();
+        assert!(matches!(
+            ledger.apply(&block),
+            Err(LedgerError::ValidatorsRoot { .. })
+        ));
+        assert!(!ledger.validators().contains(&[2u8; 32]));
+    }
+
+    #[test]
+    fn replay_reproduces_the_effective_set() {
+        let mut ledger = Ledger::new(TestHasher);
+        let mut blocks = vec![ledger
+            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add([1u8; 32])])
+            .expect("draft")];
+        ledger.apply(&blocks[0]).expect("apply");
+        for _ in 0..VALIDATOR_DELAY + 2 {
+            let block = ledger.draft(vec![], vec![], vec![], vec![]).expect("draft");
+            ledger.apply(&block).expect("apply");
+            blocks.push(block);
+        }
+        let mut replayed = Ledger::new(TestHasher);
+        for block in &blocks {
+            replayed.apply(block).expect("replay");
+        }
+        assert_eq!(replayed.validators(), ledger.validators());
+        assert_eq!(replayed.active_validators(), ledger.active_validators());
     }
 
     #[test]

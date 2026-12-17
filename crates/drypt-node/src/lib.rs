@@ -348,7 +348,7 @@ impl Node {
     /// it, and the seal must be that key's signature over the header's seal
     /// message; which names the chain id, so a seal never crosses networks.
     fn check_producer(&self, block: &Block) -> Result<(), String> {
-        self.check_producer_against(block, self.ledger.validators())
+        self.check_producer_against(block, self.active_validators())
     }
 
     /// [`Self::check_producer`] against an explicit validator set: the tip's
@@ -434,7 +434,7 @@ impl Node {
     pub fn verify_producers(&self) -> Result<(), String> {
         let mut ledger = Ledger::with_chain(Blake3Hasher, self.ledger.chain_id());
         for block in &self.blocks {
-            self.check_producer_against(block, ledger.validators())?;
+            self.check_producer_against(block, ledger.active_validators())?;
             ledger.apply(block).map_err(|error| error.to_string())?;
         }
         Ok(())
@@ -809,13 +809,14 @@ impl Node {
         validators.iter().nth(index).copied()
     }
 
-    /// The set that governs production: the chain's own once a block has
-    /// declared one, else this node's configured policy.
+    /// The set that governs production: the chain's own effective set, else
+    /// this node's configured policy while the chain has none (open devnet).
     fn active_validators(&self) -> &BTreeSet<[u8; 32]> {
-        if self.ledger.validators().is_empty() {
+        let active = self.ledger.active_validators();
+        if active.is_empty() {
             &self.producers
         } else {
-            self.ledger.validators()
+            active
         }
     }
 
