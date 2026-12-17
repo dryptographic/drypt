@@ -447,6 +447,79 @@ impl Node {
         self.blocks.iter().skip(start).take(count).cloned().collect()
     }
 
+    /// Replaces this chain's tip with `branch`, a longer chain that shares a
+    /// prefix with it, refusing any branch that would orphan a finalized
+    /// block.
+    ///
+    /// `branch` is a whole chain from genesis (what [`Self::blocks_from`]
+    /// returns). The shared prefix is kept byte for byte; everything above the
+    /// fork point replays through the same checks a submitted block takes. On
+    /// success the block log is rewritten atomically and the in-memory state
+    /// swapped; on any error nothing changes. Returns the new height.
+    ///
+    /// A reorg is a follower operation: it does not attest the new tip, and a
+    /// witness collected on the old branch is dropped, never relayed.
+    pub fn reorg(&mut self, branch: &[Block]) -> Result<u64, String> {
+        let fork = self
+            .blocks
+            .iter()
+            .zip(branch)
+            .take_while(|(held, incoming)| {
+                held.header.id(&Blake3Hasher) == incoming.header.id(&Blake3Hasher)
+            })
+            .count();
+        // Finality outranks fork choice: the finalized block may never be
+        // dropped, so a branch forking below it is refused outright.
+        if let Some((_, height)) = self.finality.finalized() {
+            if (fork as u64) < height {
+                return Err(format!(
+                    "the branch forks at height {fork}, below the finalized height {height}"
+                ));
+            }
+        }
+        if branch.len() <= self.blocks.len() {
+            return Err("the branch is not longer than this chain".to_owned());
+        }
+        // Rebuild on a scratch node: the shared prefix replays as stored blocks
+        // do, and the branch above it takes the full submission checks.
+        let mut rebuilt = Self::new_with_chain(self.ledger.chain_id());
+        rebuilt.producers = self.producers.clone();
+        rebuilt.validators = self.validators.clone();
+        rebuilt.producer_seed = self.producer_seed;
+        rebuilt.finality = self.finality.clone();
+        for (index, block) in self.blocks[..fork].iter().enumerate() {
+            rebuilt
+                .apply(block, self.seen_at[index])
+                .map_err(|error| format!("replaying the shared prefix: {error}"))?;
+        }
+        for block in &branch[fork..] {
+            rebuilt.check_producer(block)?;
+            rebuilt.check_finality(block)?;
+            rebuilt
+                .apply(block, Some(now_ms()))
+                .map_err(|error| format!("applying the branch: {error}"))?;
+        }
+        rebuilt.verify_producers()?;
+        // Persist before committing to memory: a restart can never see a log
+        // that disagrees with what this node reported.
+        if let Some(log) = &self.store {
+            let entries: Vec<(Block, Option<u64>)> = rebuilt
+                .blocks
+                .iter()
+                .cloned()
+                .zip(rebuilt.seen_at.iter().cloned())
+                .collect();
+            log.rewrite(&entries).map_err(|error| error.to_string())?;
+        }
+        self.ledger = rebuilt.ledger;
+        self.commitments = rebuilt.commitments;
+        self.assets = rebuilt.assets;
+        self.blocks = rebuilt.blocks;
+        self.seen_at = rebuilt.seen_at;
+        self.last_attestation = None;
+        Ok(self.height())
+    }
+
     /// The chain state.
     pub fn ledger(&self) -> &Ledger<Blake3Hasher> {
         &self.ledger
@@ -1785,5 +1858,91 @@ mod tests {
         let mut reopened = Node::open(&dir).expect("reopen");
         assert_eq!(status(&mut reopened).finalized_height, Some(1));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Drafts one block carrying `note`, the test's way to make branches differ.
+    fn draft_note(node: &mut Node, note: u8) -> String {
+        match node.handle(Request::Draft {
+            notes: vec![hex::encode([note; 32])],
+            nullifiers: Vec::new(),
+            mints: Vec::new(),
+            renounces: Vec::new(),
+        }) {
+            Response::Drafted { block, .. } => block,
+            other => panic!("expected draft, got {other:?}"),
+        }
+    }
+
+    fn submit_ok(node: &mut Node, block: &str) {
+        assert!(matches!(
+            node.handle(Request::Submit {
+                block: block.to_owned()
+            }),
+            Response::Submitted { .. }
+        ));
+    }
+
+    fn ids(blocks: &[Block]) -> Vec<[u8; 32]> {
+        blocks
+            .iter()
+            .map(|block| block.header.id(&Blake3Hasher))
+            .collect()
+    }
+
+    #[test]
+    fn a_longer_branch_reorgs_and_the_log_is_rewritten() {
+        let dir = data_dir("reorg");
+        let mut held = Node::open(&dir).expect("open");
+        for note in [1u8, 2] {
+            let block = draft_note(&mut held, note);
+            submit_ok(&mut held, &block);
+        }
+
+        // A competing branch from genesis, one block longer.
+        let mut branch = Node::new();
+        for note in [11u8, 12, 13] {
+            let block = draft_note(&mut branch, note);
+            submit_ok(&mut branch, &block);
+        }
+        let longer = branch.blocks_from(1, 10);
+        assert_eq!(held.reorg(&longer).expect("reorg"), 3);
+        assert_eq!(held.height(), 3);
+        assert_eq!(ids(&held.blocks_from(1, 10)), ids(&longer));
+
+        // The durable log was rewritten: a restart sees the branch, not the
+        // old chain.
+        drop(held);
+        let reopened = Node::open(&dir).expect("reopen");
+        assert_eq!(reopened.height(), 3);
+        assert_eq!(ids(&reopened.blocks_from(1, 10)), ids(&longer));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reorg_never_orphans_the_finalized_head() {
+        let seed = [3u8; 32];
+        let key = dsa_verifying_key(&seed);
+        let mut node = Node::new();
+        node.set_producers(vec![key]);
+        node.set_producer_seed(Some(seed));
+        let block = draft_raw(&mut node);
+        submit_ok(&mut node, &block);
+        assert_eq!(status(&mut node).finalized_height, Some(1));
+
+        // A branch that disagrees at height 1 forks below the finalized head.
+        let mut branch = Node::new();
+        for note in [21u8, 22] {
+            let block = draft_note(&mut branch, note);
+            submit_ok(&mut branch, &block);
+        }
+        let error = node.reorg(&branch.blocks_from(1, 10)).unwrap_err();
+        assert!(error.contains("below the finalized height"), "{error}");
+
+        // A branch that is not longer is refused too, even one that is this
+        // very chain: reorg only ever replaces a tip, never truncates.
+        let same = node.blocks_from(1, 10);
+        assert!(node.reorg(&same).unwrap_err().contains("not longer"));
+        // And an empty branch forks at height 0, which finality refuses first.
+        assert!(node.reorg(&[]).unwrap_err().contains("finalized"));
     }
 }

@@ -152,6 +152,32 @@ impl BlockLog {
         Ok(())
     }
 
+    /// Replaces the whole log atomically: the new content is written to a
+    /// temporary file, synced, and renamed over the log, so a crash leaves
+    /// either the old log or the new one, never a mix of the two.
+    ///
+    /// Used by a reorg, where the acknowledged tail is intentionally dropped
+    /// in favour of a longer branch. Entries keep their arrival times; a
+    /// legacy entry with none is written back as a bare hex line.
+    pub fn rewrite(&self, entries: &[(Block, Option<u64>)]) -> Result<(), StoreError> {
+        let tmp = self.path.with_extension("log.tmp");
+        let write = || -> std::io::Result<()> {
+            let mut file = std::fs::File::create(&tmp)?;
+            for (block, observed_at) in entries {
+                match observed_at {
+                    Some(at) => writeln!(file, "{at} {}", hex::encode(block.encode()))?,
+                    None => writeln!(file, "{}", hex::encode(block.encode()))?,
+                }
+            }
+            file.sync_data()?;
+            std::fs::rename(&tmp, &self.path)
+        };
+        write().map_err(|source| StoreError::Io {
+            path: self.path.clone(),
+            source,
+        })
+    }
+
     /// The log file's path.
     pub fn path(&self) -> &Path {
         &self.path

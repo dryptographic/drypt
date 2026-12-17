@@ -34,6 +34,7 @@ doing, with evidence).
 | 26 | O0: genesis identity | done | `cargo test -p drypt-cli` · `genesis_digest` commits to the chain id and the validator set (in commitment order); `drypt serve --genesis-digest HEX` (or `DRYPT_GENESIS_DIGEST`) refuses a mismatch, and the serve banner prints the digest a ceremony publishes |
 | 27 | The `attest` contract method | done | `cargo test -p drypt-node --test finality` · `Request::Attest` relays one encoded attestation: a quorum advances the finalized head, an unknown block is ignored, malformed input is -32602. API level 5 |
 | 28 | `peers` on status | dropped | the peer book lives in `drypt-cli/src/p2p.rs` and the node has no peer knowledge; carrying it would thread a p2p handle through a dozen `ServeState` literals for a cosmetic count. The chip keeps height + finalized |
+| 29 | Governance portal view | blocked | `pnpm -C portal typecheck` unavailable here · no served surface: `drypt-rpc` has no governance method, `drypt-node` does not depend on `drypt-governance` and holds no registry, and ADR 0014 records no chain section, no activation at a consensus height, no portal view. The record type (`Governance`, `Proposal`, `Value`) and the stable-engine bridge are shipped and tested |
 
 ## Product decisions (2026-12-17)
 
