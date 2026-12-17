@@ -11,7 +11,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 
 /// A 32-byte hash output.
@@ -772,6 +772,13 @@ fn apply_changes(
     Ok(next)
 }
 
+/// Blocks a validator change waits before it decides authority.
+///
+/// Long enough that the declaring block is normally finalized first. The
+/// effective set is a function of the block log alone, so replay never
+/// depends on finality state (ADR 0020).
+pub const VALIDATOR_DELAY: u64 = 64;
+
 /// The chain state machine.
 #[derive(Clone, Debug)]
 pub struct Ledger<H: NodeHasher> {
@@ -779,9 +786,15 @@ pub struct Ledger<H: NodeHasher> {
     mmr: Mmr,
     spent: BTreeSet<Node>,
     header: Header,
-    /// The active validator set, as key commitments. Rebuilt from the block
-    /// log: the header commits to it and every change is in a block.
+    /// The committed validator set, as key commitments. Rebuilt from the
+    /// block log: the header commits to it and every change is in a block.
     validators: BTreeSet<Node>,
+    /// The committed set after each of the last [`VALIDATOR_DELAY`] blocks,
+    /// oldest first: its front decides authority at the next block.
+    window: VecDeque<BTreeSet<Node>>,
+    /// The set at height 0, from the genesis ceremony: what authority is
+    /// while the window fills.
+    genesis: BTreeSet<Node>,
 }
 
 impl<H: NodeHasher> Ledger<H> {
@@ -793,7 +806,12 @@ impl<H: NodeHasher> Ledger<H> {
 
     /// Fresh chain at height 0 on the network `chain_id` names.
     pub fn with_chain(hasher: H, chain_id: Node) -> Self {
-        let validators = BTreeSet::new();
+        Self::with_genesis(hasher, chain_id, BTreeSet::new())
+    }
+
+    /// Fresh chain at height 0 on `chain_id` whose genesis set is
+    /// `validators`: the ceremony publishes who may produce from block 1.
+    pub fn with_genesis(hasher: H, chain_id: Node, validators: BTreeSet<Node>) -> Self {
         let header = Header {
             height: 0,
             prev: hasher.empty(),
@@ -809,7 +827,20 @@ impl<H: NodeHasher> Ledger<H> {
             mmr: Mmr::new(),
             spent: BTreeSet::new(),
             header,
-            validators,
+            validators: validators.clone(),
+            window: VecDeque::new(),
+            genesis: validators,
+        }
+    }
+
+    /// The set that decides authority at the next block: the committed set
+    /// [`VALIDATOR_DELAY`] blocks back, or the genesis set while the window
+    /// fills. A change is committed at once and effective only here.
+    pub fn active_validators(&self) -> &BTreeSet<Node> {
+        if self.window.len() < VALIDATOR_DELAY as usize {
+            &self.genesis
+        } else {
+            self.window.front().expect("a full window")
         }
     }
 
@@ -977,6 +1008,12 @@ impl<H: NodeHasher> Ledger<H> {
         self.mmr = mmr;
         self.spent = spent;
         self.validators = validators;
+        // The authority window slides one block: what was committed
+        // VALIDATOR_DELAY blocks ago decides at the next block.
+        self.window.push_back(self.validators.clone());
+        if self.window.len() > VALIDATOR_DELAY as usize {
+            self.window.pop_front();
+        }
         self.header = block.header.clone();
         Ok(())
     }
@@ -1199,6 +1236,38 @@ mod tests {
             LedgerError::ValidatorSetEmpty
         );
         assert!(ledger.validators().contains(&[1u8; 32]));
+    }
+
+    #[test]
+    fn a_validator_change_is_effective_only_after_the_delay() {
+        let mut ledger = Ledger::new(TestHasher);
+        let block = ledger
+            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add([1u8; 32])])
+            .expect("draft");
+        ledger.apply(&block).expect("apply");
+        // Committed at once (the header sees it), effective only later.
+        assert!(ledger.validators().contains(&[1u8; 32]));
+        assert!(ledger.active_validators().is_empty(), "no authority yet");
+        for _ in 1..VALIDATOR_DELAY {
+            let block = ledger.draft(vec![], vec![], vec![], vec![]).expect("draft");
+            ledger.apply(&block).expect("apply");
+        }
+        assert_eq!(
+            ledger.active_validators(),
+            ledger.validators(),
+            "after the delay the change decides authority"
+        );
+    }
+
+    #[test]
+    fn a_genesis_set_decides_authority_from_the_first_block() {
+        let genesis: BTreeSet<Node> = [[9u8; 32]].into_iter().collect();
+        let mut ledger =
+            Ledger::with_genesis(TestHasher, network_id(&TestHasher, "devnet"), genesis.clone());
+        assert_eq!(ledger.active_validators(), &genesis);
+        let block = ledger.draft(vec![], vec![], vec![], vec![]).expect("draft");
+        ledger.apply(&block).expect("apply");
+        assert!(ledger.active_validators().contains(&[9u8; 32]));
     }
 
     #[test]

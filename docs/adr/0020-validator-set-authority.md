@@ -27,21 +27,30 @@ two views agree, which is why this is a decision, not a patch.
 
 ## Decision
 
-A declared change is **pending** for a fixed delay and then activates:
+A declared change is **committed** at once but becomes **effective**
+`VALIDATOR_DELAY` blocks later:
 
-- `VALIDATOR_DELAY` blocks after the block that declared it (constant,
-  documented in the ledger), the change enters the active set.
-- The header's `validators_root` always commits to the **active** set at
-  that height, never to the pending one, so every block states the authority
-  that produced it.
-- Producer rotation, the attestation set and the quorum rule all read the
-  active set from the same source (the ledger's per-height set), so a
-  change cannot be in force for one check and not another.
-- Pending changes are part of the replayed state, so a restart recomputes
-  them from the block log: no extra persistence.
+- The header's `validators_root` keeps committing to the set the block
+  produces, exactly as today. The *effective* set for block `h` is the
+  committed set after block `h - VALIDATOR_DELAY`.
+- The ledger keeps a window of the last `VALIDATOR_DELAY` committed sets
+  (a bounded queue, rebuilt by replay) and exposes `active_validators()`.
+  Every authority read (the node's producer check, the attestation set)
+  switches to it, so one source decides who may act.
+- Nothing extra is persisted: the window is a function of the block log.
+
+**Correction made while implementing:** an earlier draft of this ADR had the
+header commit to the *active* set. That is unsound: the header is what the
+block id covers, so a body whose declared changes were stripped would still
+verify. Committing to the produced set and delaying only its *effect* keeps
+the existing commitment intact and has no stripping hole.
 
 The delay is chosen so a declaring block is finalized well inside it; an
-attested, finalized change is what activates.
+attested, finalized change is what becomes effective. One consequence to
+handle at genesis: for the first `VALIDATOR_DELAY` blocks the effective set
+is the genesis set, so the genesis ceremony must publish the initial set
+(the ledger needs a constructor that seeds it) rather than relying on a
+block to declare it.
 
 ## Why delay and not "activate when finalized"
 
@@ -71,11 +80,14 @@ not a branch in the code.
 
 ## Implementation plan
 
-1. `Ledger`: `pending: Vec<(u64 activation, Vec<ValidatorChange>)>`;
-   `next_validators(active, pending, height, changes)`; `draft_with` and
-   `apply` both use it; `validators_root` commits to the active set.
-2. Tests: a change is not active before the delay; it activates exactly at
-   it; the header must commit to the active set; replay after restart
-   reproduces the same set; the set can never be emptied.
-3. `drypt-node`: build `ValidatorSet` from the ledger's active set at each
-   height, so attestation quorum follows the same authority.
+1. `Ledger`: a bounded `VecDeque<BTreeSet<Node>>` window of committed sets;
+   `active_validators()` returning the oldest entry (the set after block
+   `h - VALIDATOR_DELAY`) or the genesis set while the window fills;
+   `with_genesis(hasher, chain_id, validators)` for the ceremony.
+2. Switch the authority consumers to `active_validators()`:
+   `crates/drypt-node/src/lib.rs` (producer checks and the set it reports)
+   and `crates/drypt-consensus` sequencing.
+3. Tests: a change is not effective before the delay; it is exactly at it;
+   the header still commits to the produced set (a stripped change is
+   refused); replay after restart reproduces the same effective set; the
+   set can never be emptied; a genesis-seeded set is effective from block 1.
