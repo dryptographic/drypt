@@ -34,10 +34,9 @@ Read `docs/plan-state.md` for the loop state; nothing here is pushed.
    certificate behind its finalized head, `Request::Certificate` exposes it
    (API level 7), and a link relays its attestations once, so the peer
    re-verifies and forms the quorum itself.
-2. **Onward attestation gossip.** Today a received attestation goes to the
-   node and is not re-broadcast to other links. A bounded relay (dedupe by
-   encoded bytes, cap the cache) closes it; it needs a shared relay across
-   links, which means touching the 12 `ServeState` literals.
+2. ~~Onward attestation gossip.~~ Done: one bounded, deduplicated relay is
+   shared by every link (`Relay` in `crates/drypt-cli/src/p2p.rs`), each link
+   forwards what it has not sent, and the receiver verifies every attestation.
 3. **G0: I3 non-inclusion for light clients** on top of
    `crates/drypt-research/src/noninclusion.rs`, against the 1 MiB per-block
    budget (ADR 0002). This is the gate that decides testnet grade.

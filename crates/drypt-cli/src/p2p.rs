@@ -33,6 +33,38 @@ use crate::ServeState;
 /// The peer book file inside a node data directory.
 pub const PEERS_FILE: &str = "peers.txt";
 
+/// Most attestations the relay remembers.
+const MAX_RELAY: usize = 256;
+
+/// Attestations heard on any link of this node, shared so each link can
+/// forward them onward.
+///
+/// Bounded and duplicate-free: the relay keeps the most recent distinct
+/// attestations, and every link forwards only what it has not sent yet.
+#[derive(Clone, Default)]
+struct Relay(Arc<Mutex<Vec<String>>>);
+
+impl Relay {
+    /// Records an attestation heard on a link; a duplicate is ignored.
+    fn record(&self, raw: &str) {
+        let Ok(mut heard) = self.0.lock() else {
+            return;
+        };
+        if heard.iter().any(|held| held == raw) {
+            return;
+        }
+        heard.push(raw.to_owned());
+        if heard.len() > MAX_RELAY {
+            heard.remove(0);
+        }
+    }
+
+    /// Every attestation heard so far, oldest first.
+    fn heard(&self) -> Vec<String> {
+        self.0.lock().map(|heard| heard.clone()).unwrap_or_default()
+    }
+}
+
 /// Most addresses one node keeps. A peer can suggest addresses freely, so the
 /// book and the dialers it feeds are bounded: past this, suggestions are
 /// ignored. It is generous for a testnet and small enough to dial.
@@ -237,6 +269,8 @@ struct Net {
     book: Arc<Mutex<PeerBook>>,
     /// Addresses a link learned, drained by the supervisor.
     dials: mpsc::Sender<SocketAddr>,
+    /// Attestations heard on any link, spread onward by the rest.
+    relay: Relay,
 }
 
 /// Runs one link to completion: a handshake, then sync until it closes.
@@ -247,6 +281,9 @@ fn link(mut conn: Connection, net: Net) -> Result<(), String> {
     // The finalized head already announced on this link, so a certificate is
     // sent once, not on every exchange.
     let mut announced = None;
+    // Attestations already forwarded on this link: the relay is shared, so
+    // each link filters it by what it has sent.
+    let mut forwarded: BTreeSet<String> = BTreeSet::new();
     conn.send(&sync.hello(local_head(&net.state)))
         .map_err(|error| error.to_string())?;
     // Share what we know once per link; the receiver persists it for the next
@@ -331,13 +368,28 @@ fn link(mut conn: Connection, net: Net) -> Result<(), String> {
                     let _ = net
                         .state
                         .lock()
-                        .map(|mut state| state.node.handle(Request::Attest { attestation: raw }));
+                        .map(|mut state| state.node.handle(Request::Attest { attestation: raw.clone() }));
+                    // Heard here, spread by every link: never trusted, only carried.
+                    net.relay.record(&raw);
                 }
             }
         }
         // Finality spreads after the exchange: if our finalized head moved,
         // the peer gets the attestations that justify it.
         announce_finality(&net.state, &mut conn, &mut announced)?;
+        // Onward gossip: whatever any link heard is spread to this peer too,
+        // once. The peer verifies each attestation like any other.
+        for raw in net.relay.heard() {
+            if forwarded.insert(raw.clone()) {
+                conn.send(&Message::Attestation(raw))
+                    .map_err(|error| error.to_string())?;
+            }
+            if forwarded.len() > MAX_RELAY {
+                if let Some(oldest) = forwarded.iter().next().cloned() {
+                    forwarded.remove(&oldest);
+                }
+            }
+        }
         // The book is the supervisor's: a link only reports what it heard, so
         // persistence and dialing happen in one place.
         for address in sync.take_learned() {
@@ -396,11 +448,14 @@ fn supervise(
 /// what links learn while running.
 pub fn spawn(p2p: Option<TcpListener>, state: Shared, book: Arc<Mutex<PeerBook>>) {
     let (dials, queue) = mpsc::channel();
+    // One relay for every link: an attestation heard anywhere goes everywhere.
+    let relay = Relay::default();
     {
         let net = Net {
             state: Arc::clone(&state),
             book: Arc::clone(&book),
             dials: dials.clone(),
+            relay: relay.clone(),
         };
         let supervised = Arc::clone(&book);
         thread::spawn(move || {
@@ -414,6 +469,7 @@ pub fn spawn(p2p: Option<TcpListener>, state: Shared, book: Arc<Mutex<PeerBook>>
         state,
         book,
         dials: dials.clone(),
+        relay,
     };
     if let Some(listener) = p2p {
         let net = net.clone();
@@ -543,6 +599,7 @@ mod tests {
                     state: serving,
                     book: Arc::new(Mutex::new(PeerBook::default())),
                     dials,
+                    relay: Relay::default(),
                 },
             )
         });
@@ -586,6 +643,24 @@ mod tests {
     }
 
     #[test]
+    fn the_relay_is_bounded_and_deduplicated() {
+        let relay = Relay::default();
+        relay.record("aa");
+        relay.record("aa");
+        assert_eq!(relay.heard(), vec!["aa".to_owned()], "a duplicate is kept once");
+        for i in 0..MAX_RELAY + 10 {
+            relay.record(&format!("{i:04}"));
+        }
+        let heard = relay.heard();
+        assert_eq!(heard.len(), MAX_RELAY, "the relay never grows past its cap");
+        assert_eq!(heard.last(), Some(&format!("{:04}", MAX_RELAY + 9)));
+        assert!(
+            !heard.iter().any(|raw| raw == "aa"),
+            "the oldest attestations were evicted"
+        );
+    }
+
+    #[test]
     fn a_follower_adopts_a_longer_branch() {
         let mut source = crate::serve_state(None, None).expect("source");
         draft_and_submit(&mut source, 1);
@@ -609,6 +684,7 @@ mod tests {
                     state: receiving,
                     book: Arc::new(Mutex::new(PeerBook::default())),
                     dials,
+                    relay: Relay::default(),
                 },
             )
         });
