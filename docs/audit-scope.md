@@ -38,6 +38,13 @@ Audit findings should be filed against the invariants by ID.
   its previous hash, which `shasum -a 256 -c docs/audit-snapshot.sha256` shows
   directly. An auditor should verify that diff rather than take this note for
   it.
+- The same day, the pin was refreshed once more after the commons wave. The
+  previous pin is at `992560e`, so the whole delta is reproducible with
+  `git diff 992560e -- Cargo.lock Cargo.toml crates/drypt-stable`: the
+  `drypt-governance` crate joined the workspace and the stable engine gained
+  governed risk parameters (`RISK_PARAMETERS`, `Margin`), with two doc
+  comments reworded and no existing function removed. An auditor should
+  verify that diff rather than take this note for it.
 - Gates, all run offline: `cargo test -p drypt-crypto -p drypt-stable` (43
   passed: crypto 14 + 4 known-answer vectors + 2 mutation-fuzz, stable 23), and
   `cargo clippy -p drypt-crypto -p drypt-stable --all-targets --no-deps --

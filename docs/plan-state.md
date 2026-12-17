@@ -31,6 +31,9 @@ doing, with evidence).
 | 23 | Navigation: top on tab, back/forward with scroll | done | `pnpm -C portal test` (navigation, swipe-nav) · `portal/src/navigation.ts`, `swipe-nav.ts`, `swipe-indicator.ts`; ⌘[ / ⌘] parity |
 | 24 | Liquid details in the dead space | done | `pnpm -C portal build` · backgrounds only in `portal/src/styles.css`: waterline, card beads and meniscus, rail capillary, footer tide; no motion to gate |
 | 25 | Protocol-level staking | open | needs spend-authorisation and conservation proofs, a ledger stake section with replay and finality, and wasm stake builders (ADR 0010) |
+| 26 | O0: genesis identity | done | `cargo test -p drypt-cli` · `genesis_digest` commits to the chain id and the validator set (in commitment order); `drypt serve --genesis-digest HEX` (or `DRYPT_GENESIS_DIGEST`) refuses a mismatch, and the serve banner prints the digest a ceremony publishes |
+| 27 | The `attest` contract method | done | `cargo test -p drypt-node --test finality` · `Request::Attest` relays one encoded attestation: a quorum advances the finalized head, an unknown block is ignored, malformed input is -32602. API level 5 |
+| 28 | `peers` on status | dropped | the peer book lives in `drypt-cli/src/p2p.rs` and the node has no peer knowledge; carrying it would thread a p2p handle through a dozen `ServeState` literals for a cosmetic count. The chip keeps height + finalized |
 
 ## Product decisions (2026-12-17)
 

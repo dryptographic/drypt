@@ -1,8 +1,14 @@
 # drypt · work list
 
-_Updated 2026-12-13._
+_Updated 2026-12-17._
 
 ## Done and verified
+
+- **Finality in the node, the attest contract and genesis identity (2026-12-17)**
+  - `drypt-consensus` gained a canonical attestation codec, `Finality::restore` and `genesis_digest` (chain id + validator set, in commitment order); `drypt-node` owns a validator set and a finality tracker, persists the finalized head in `finalized.log`, attests what it applies, refuses a block at or below it, and replay no longer enforces the producer policy before it is configured.
+  - The contract is API level 5: `Request::Attest` relays one encoded attestation (a quorum finalizes, an unknown block is ignored, malformed input is -32602) and `status` carries `finalized_height` / `finalized_block`. `drypt serve --genesis-digest` (or `DRYPT_GENESIS_DIGEST`) refuses a genesis mismatch, and the serve banner prints the digest a ceremony publishes.
+  - Docs: `positioning.md`, `claims.md`, `node-roles.md`, `premortem-2026-12-17.md`, ADR 0019, and the 25 product decisions in `plan-state.md`.
+  - Verified: `cargo test --workspace` exit 0 (0 failures); workspace `clippy -D warnings` exit 0; desktop 27 tests; portal typecheck + 161 tests; `scripts/repro-check.sh` reproducible; the audit snapshot re-pinned at HEAD (11/11) with the drift recorded in `audit-scope.md`.
 
 - **Dryp waves, observed time and the web kit (2026-12-14)**
   - `BlockHead.observed_at` (node metadata, never in a header): `blocks.log` lines are `<unix_ms> <hex>` and a legacy bare-hex line still replays; `/health` reports `height` and `last_block_at`; the `series` RPC re-derives each asset's minted history from the block log (API level 3).

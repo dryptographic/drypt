@@ -1,9 +1,10 @@
 # drypt public testnet
 
 One network, one chain id, a fixed set of validators, and seed nodes that
-anyone can follow. This is a **testnet**: it has no finality and no reorg, so a
-branch once followed is kept. Read [`docs/network.md`](../../docs/network.md)
-before trusting it with anything.
+anyone can follow. This is a **testnet**: the node tracks attested finality and
+persists the finalized head, but it has no reorg support, so a branch once
+followed is kept. Read [`docs/network.md`](../../docs/network.md) before
+trusting it with anything.
 
 ## 1. Build
 
@@ -34,9 +35,18 @@ cat >/etc/drypt/node.env <<'ENV'
 # DRYPT_SERVE_TOKEN=
 DRYPT_PRODUCER_SEED=<this validator's seed>
 DRYPT_PRODUCER_KEY=<this validator's verifying key>
+# The published genesis digest (the ceremony below prints it):
+DRYPT_GENESIS_DIGEST=<the published digest>
 ENV
 chmod 0600 /etc/drypt/node.env
 ```
+
+The first validator start prints `genesis <hex>` in its banner. That digest
+commits to the chain id and the whole validator set, so it is the network's
+identity: publish it once the set is final, and every node pins it with
+`--genesis-digest` (or `DRYPT_GENESIS_DIGEST`). A node whose chain id and
+validator set do not hash to it refuses to serve, which catches a node joined
+to the wrong network or a validator list that drifted.
 
 A **seed node** runs the same unit without a producer seed or key, and with
 only `--p2p` published: seeds serve blocks, they never produce them. A seed
@@ -73,7 +83,7 @@ they know, so the list does not have to be complete.
 
 ```sh
 curl -s https://node.drypt.network/health
-# {"status":"ok","protocol":"drypt/1","api":1,"chain_id":"…"}
+# {"status":"ok","protocol":"drypt/1","api":5,"chain_id":"…","height":N,…}
 
 curl -s https://node.drypt.network/rpc \
   -d '{"method":"status"}'
@@ -89,9 +99,9 @@ drops the link) instead of merging two chains.
 
 ## 8. Backups and monitoring
 
-The chain is the data directory: `blocks.jsonl` (append-only, every block) and
-`sandbox.jsonl` (the asset, pool and directory sandboxes), plus `peers.txt`
-(disposable). Back up `/var/lib/drypt`; on open every block is re-validated, so
+The chain is the data directory: `blocks.log` (append-only, every block),
+`finalized.log` (the finalized head), and `sandbox.jsonl` (the asset, pool and
+directory sandboxes), plus `peers.txt` (disposable). Back up `/var/lib/drypt`; on open every block is re-validated, so
 a torn tail is dropped and a bad block is reported, never skipped.
 
 Monitor `/health` and the `status` height with any uptime checker; the unit
@@ -107,4 +117,5 @@ restarts on failure.
 - **The P2P port is unauthenticated.** Any peer may connect, announce and serve
   blocks; the chain id, the producer seal and the node's own validation decide
   what is applied. A peer can still withhold blocks or serve a competing
-  branch: fork choice has no finality yet.
+  branch: attested finality keeps a node on its finalized history, but the node
+  has no reorg support yet, so a branch once followed is kept.
