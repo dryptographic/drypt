@@ -9,6 +9,7 @@
 use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
 use drypt_asset::{Asset, AssetError, AssetId, Mint, Registry, Renounce};
+use drypt_consensus::{Attestation, Finality, ValidatorSet};
 use drypt_crypto::{Blake3Hasher, dsa_sign, dsa_verify, dsa_verifying_key, hash_parts};
 use drypt_ledger::{Block, Ledger, NodeHasher, ValidatorChange, network_id};
 use drypt_rpc::{
@@ -18,7 +19,7 @@ use drypt_rpc::{
 };
 
 mod store;
-use store::BlockLog;
+use store::{BlockLog, FinalizedHead};
 pub use store::{BLOCKS_FILE, StoreError};
 
 /// Domain for a producer's key commitment, which the header carries.
@@ -182,6 +183,14 @@ pub struct Node {
     producers: BTreeSet<[u8; 32]>,
     /// This node's producing key, when it is one of them.
     producer_seed: Option<[u8; 32]>,
+    /// The validator set as verifying keys, when this node was configured
+    /// with one: the same members `producers` names by commitment. Empty on
+    /// an open network.
+    validators: ValidatorSet,
+    /// Attestations collected and the highest block a quorum signed off.
+    finality: Finality,
+    /// The durable finalized-head checkpoint, on a data directory.
+    finalized_head: Option<FinalizedHead>,
 }
 
 impl Default for Node {
@@ -207,6 +216,9 @@ impl Node {
             seen_at: Vec::new(),
             producers: BTreeSet::new(),
             producer_seed: None,
+            validators: ValidatorSet::new(Vec::new()),
+            finality: Finality::default(),
+            finalized_head: None,
         }
     }
 
@@ -228,6 +240,7 @@ impl Node {
     ) -> Result<Self, StoreError> {
         let (blocks, log) = BlockLog::open(dir.as_ref())?;
         let path = log.path().to_path_buf();
+        let (head, finalized_head) = FinalizedHead::open(dir.as_ref())?;
         let mut node = Self {
             ledger: Ledger::with_chain(Blake3Hasher, chain_id),
             commitments: BTreeMap::new(),
@@ -237,6 +250,9 @@ impl Node {
             seen_at: Vec::new(),
             producers: BTreeSet::new(),
             producer_seed: None,
+            validators: ValidatorSet::new(Vec::new()),
+            finality: Finality::default(),
+            finalized_head: Some(finalized_head),
         };
         for (index, (block, observed_at)) in blocks.iter().enumerate() {
             if let Err(error) = node.apply(block, *observed_at) {
@@ -247,6 +263,29 @@ impl Node {
                 });
             }
         }
+        // A stored head is a checkpoint this node wrote after verifying a
+        // certificate. It is only usable if it still names a block on the
+        // replayed chain; anything else is corruption, reported not ignored.
+        if let Some((block, height)) = head {
+            let on_chain = height
+                .checked_sub(1)
+                .and_then(|index| usize::try_from(index).ok())
+                .and_then(|index| blocks.get(index))
+                .map(|(stored, _)| stored.header.id(&Blake3Hasher));
+            if on_chain != Some(block) {
+                return Err(StoreError::Corrupt {
+                    path: node
+                        .finalized_head
+                        .as_ref()
+                        .expect("just set")
+                        .path()
+                        .to_path_buf(),
+                    line: 1,
+                    reason: "the finalized head is not a block on this chain".to_owned(),
+                });
+            }
+            node.finality.restore(block, height);
+        }
         Ok(node)
     }
 
@@ -255,7 +294,10 @@ impl Node {
     /// The issuance rule runs first on a registry copy, so a block that the
     /// ledger accepts can never leave an unverified mint behind.
     fn apply(&mut self, block: &Block, observed_at: Option<u64>) -> Result<(), String> {
-        self.check_producer(block)?;
+        // Replay happens before the network's policy is known: the seal must
+        // still be self-consistent, but membership is checked later by
+        // [`Self::verify_producers`] once the set is configured.
+        self.check_seal(block)?;
         let first = self.ledger.note_count();
         let mut assets = self.assets.clone();
         apply_mints(&mut assets, &block.notes, &block.mints).map_err(|error| error.to_string())?;
@@ -280,7 +322,9 @@ impl Node {
     /// Restricts block production to `keys` (verifying keys). Empty reopens
     /// the devnet, where any peer may extend the chain.
     pub fn set_producers(&mut self, keys: impl IntoIterator<Item = Vec<u8>>) {
-        self.producers = keys.into_iter().map(|key| producer_commitment(&key)).collect();
+        let keys: Vec<Vec<u8>> = keys.into_iter().collect();
+        self.producers = keys.iter().map(|key| producer_commitment(key)).collect();
+        self.validators = ValidatorSet::new(keys);
     }
 
     /// This node's producing key, or None when it only follows.
@@ -331,6 +375,33 @@ impl Node {
         // gate: local policy and consensus state must both name the producer.
         if !validators.is_empty() && !validators.contains(&commitment) {
             return Err("the block's producer is not in the chain's validator set".to_owned());
+        }
+        if !dsa_verify(
+            &block.producer_key,
+            &block.header.seal_message(&Blake3Hasher),
+            &block.seal,
+        ) {
+            return Err("the block seal is not signed by its producer".to_owned());
+        }
+        Ok(())
+    }
+
+    /// The set-independent half of the producer check: a block either carries
+    /// no producer fields at all, or a key that hashes to its header
+    /// commitment and a seal that key signed. Which keys are allowed is
+    /// policy, checked once the network's set is known.
+    fn check_seal(&self, block: &Block) -> Result<(), String> {
+        if block.producer_key.is_empty() && block.seal.is_empty() {
+            if block.header.producer != Blake3Hasher.empty() {
+                return Err("the block names a producer but carries no key".to_owned());
+            }
+            return Ok(());
+        }
+        if block.producer_key.is_empty() || block.seal.is_empty() {
+            return Err("the block carries half a producer seal".to_owned());
+        }
+        if block.header.producer != producer_commitment(&block.producer_key) {
+            return Err("the block's producer key does not match its header".to_owned());
         }
         if !dsa_verify(
             &block.producer_key,
@@ -452,6 +523,7 @@ impl Node {
     }
 
     fn status(&self) -> Status {
+        let finalized = self.finality.finalized();
         Status {
             protocol: PROTOCOL_VERSION.into(),
             version: env!("CARGO_PKG_VERSION").into(),
@@ -461,6 +533,8 @@ impl Node {
             nullifier_root: hex::encode(self.ledger.nullifier_root()),
             tip: hex::encode(self.ledger.tip()),
             chain_id: hex::encode(self.ledger.chain_id()),
+            finalized_height: finalized.map(|(_, height)| height),
+            finalized_block: finalized.map(|(block, _)| hex::encode(block)),
         }
     }
 
@@ -709,7 +783,12 @@ impl Node {
         if let Err(error) = self.check_producer(&block) {
             return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error));
         }
-        let block_id = hex::encode(block.header.id(&Blake3Hasher));
+        if let Err(error) = self.check_finality(&block) {
+            return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error));
+        }
+        let id = block.header.id(&Blake3Hasher);
+        let block_id = hex::encode(id);
+        let height = block.header.height;
         // Validate on copies and persist before committing: memory can never
         // run ahead of the log, so a restart cannot lose an acknowledged block.
         let first = self.ledger.note_count();
@@ -738,7 +817,83 @@ impl Node {
         self.index_notes(&block, first);
         self.blocks.push(block);
         self.seen_at.push(Some(observed_at));
+        if let Err(error) = self.attest(id, height) {
+            return Response::Error(RpcError::new(
+                RpcError::INTERNAL,
+                format!("the block was applied, but the finalized head was not persisted: {error}"),
+            ));
+        }
         Response::Submitted { block_id }
+    }
+
+    /// Whether a block may extend this chain without contradicting finality.
+    ///
+    /// Finality outranks fork choice: a block at or below the finalized
+    /// height is refused, and so is any block when the chain no longer holds
+    /// the finalized one (which a linear node can only reach by corruption).
+    fn check_finality(&self, block: &Block) -> Result<(), String> {
+        let Some((finalized, height)) = self.finality.finalized() else {
+            return Ok(());
+        };
+        if block.header.height <= height {
+            return Err(format!(
+                "block {} is at or below the finalized height {height}",
+                block.header.height
+            ));
+        }
+        let stored = height
+            .checked_sub(1)
+            .and_then(|index| usize::try_from(index).ok())
+            .and_then(|index| self.blocks.get(index))
+            .map(|block| block.header.id(&Blake3Hasher));
+        if stored != Some(finalized) {
+            return Err("this chain does not hold the finalized block".to_owned());
+        }
+        Ok(())
+    }
+
+    /// Attests a block this node just applied, when it holds a validator key.
+    fn attest(&mut self, block: [u8; 32], height: u64) -> Result<(), String> {
+        let Some(seed) = self.producer_seed else {
+            return Ok(());
+        };
+        if self.validators.is_empty() {
+            return Ok(());
+        }
+        let attestation = Attestation::sign(self.ledger.chain_id(), block, height, &seed);
+        self.record_attestation(attestation)
+    }
+
+    /// Observes one attestation and persists the finalized head when it
+    /// advanced. An attestation for a block this node does not hold at that
+    /// height is dropped: finality may only name the chain this node has.
+    fn record_attestation(&mut self, attestation: Attestation) -> Result<(), String> {
+        if self.validators.is_empty() {
+            return Ok(());
+        }
+        let known = attestation
+            .height
+            .checked_sub(1)
+            .and_then(|index| usize::try_from(index).ok())
+            .and_then(|index| self.blocks.get(index))
+            .is_some_and(|block| block.header.id(&Blake3Hasher) == attestation.block);
+        if !known {
+            return Ok(());
+        }
+        if self
+            .finality
+            .observe(attestation, &self.validators, &self.ledger.chain_id())
+            .is_none()
+        {
+            return Ok(());
+        }
+        let Some((block, height)) = self.finality.finalized() else {
+            return Ok(());
+        };
+        match &mut self.finalized_head {
+            Some(head) => head.store(block, height).map_err(|error| error.to_string()),
+            None => Ok(()),
+        }
     }
 }
 
@@ -1539,5 +1694,40 @@ mod tests {
         }
         assert_eq!(node.assets().get(&mint.descriptor.id()).expect("asset").minted, 5);
         assert_eq!(node.ledger().header().height, 1);
+    }
+
+    #[test]
+    fn a_validator_attests_what_it_applies_and_finality_survives_a_restart() {
+        let dir = data_dir("finality");
+        let seed = [3u8; 32];
+        let key = dsa_verifying_key(&seed);
+
+        let mut node = Node::open(&dir).expect("open");
+        node.set_producers(vec![key.clone()]);
+        node.set_producer_seed(Some(seed));
+        let sealed = draft_raw(&mut node);
+        assert!(matches!(
+            node.handle(Request::Submit { block: sealed.clone() }),
+            Response::Submitted { .. }
+        ));
+        let head = status(&mut node);
+        assert_eq!(head.finalized_height, Some(1));
+        let id = hex::encode(node.blocks[0].header.id(&Blake3Hasher));
+        assert_eq!(head.finalized_block.as_deref(), Some(id.as_str()));
+
+        // The same block again is refused by finality, before the ledger sees it.
+        match node.handle(Request::Submit { block: sealed }) {
+            Response::Error(error) => {
+                assert_eq!(error.code, RpcError::BLOCK_REJECTED);
+                assert!(error.message.contains("finalized height"), "{error:?}");
+            }
+            other => panic!("expected a finality rejection, got {other:?}"),
+        }
+
+        // The head is durable: a restart restores it before any key is set.
+        drop(node);
+        let mut reopened = Node::open(&dir).expect("reopen");
+        assert_eq!(status(&mut reopened).finalized_height, Some(1));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

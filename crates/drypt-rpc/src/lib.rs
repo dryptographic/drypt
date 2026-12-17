@@ -98,7 +98,8 @@ pub fn receive_card_message(
 /// 1: status/note/block/blocks/nullifier/assets/asset/draft/submit, /vault, /amm, /asset
 /// 2: /directory and the asset mark action
 /// 3: the series method and observed-at on block heads
-pub const API_LEVEL: u32 = 3;
+/// 4: the finalized head on status
+pub const API_LEVEL: u32 = 4;
 
 /// A request from a client to a drypt node.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,6 +168,11 @@ pub struct Status {
     pub tip: String,
     /// Which network answered: nodes on different networks never merge.
     pub chain_id: String,
+    /// The height of the highest block a validator quorum signed off, when
+    /// this node has tracked one. Null until finality is wired and quorate.
+    pub finalized_height: Option<u64>,
+    /// The id of that block, so a client can check one node against another.
+    pub finalized_block: Option<String>,
 }
 
 /// One note commitment as seen by a client.
@@ -384,6 +390,8 @@ mod tests {
                 nullifier_root: "bb".into(),
                 tip: "cc".into(),
                 chain_id: "dd".into(),
+                finalized_height: Some(6),
+                finalized_block: Some("ee".into()),
             }),
             Response::Note(None),
             Response::Note(Some(NoteView {

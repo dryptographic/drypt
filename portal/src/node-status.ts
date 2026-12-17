@@ -22,6 +22,8 @@ type Phase = "connecting" | "online" | "degraded" | "offline";
 type View = {
   phase: Phase;
   height: number | null;
+  /** The height a quorum finalized, when the node reports one. */
+  finalized: number | null;
   endpoint: string;
   protocol: string;
   /** The node's network, short-hex; empty when it does not say. */
@@ -86,6 +88,7 @@ export function mountNodeStatus(host: HTMLElement): () => void {
   let view: View = {
     phase: "connecting",
     height: null,
+    finalized: null,
     endpoint: "",
     protocol: "",
     chain: "",
@@ -113,7 +116,9 @@ export function mountNodeStatus(host: HTMLElement): () => void {
     view = next;
     if (phaseText.textContent !== next.phase) phaseText.textContent = next.phase;
     const height =
-      next.phase === "online" && next.height !== null ? ` · height ${next.height}` : "";
+      next.phase === "online" && next.height !== null
+        ? ` · height ${next.height}${next.finalized !== null ? ` · finalized ${next.finalized}` : ""}`
+        : "";
     if (heightText.textContent !== height) heightText.textContent = height;
     if (chip.dataset.phase !== next.phase) {
       chip.dataset.phase = next.phase;
@@ -158,9 +163,12 @@ export function mountNodeStatus(host: HTMLElement): () => void {
         );
       }
       let height: number | null = null;
+      let finalized: number | null = null;
       let degraded: string | null = null;
       try {
-        height = (await fetchStatus()).height;
+        const status = await fetchStatus();
+        height = status.height;
+        finalized = status.finalized_height;
       } catch (error) {
         // /health answered but the contract did not: a stale bearer token or a
         // half-started node. The chip must not say "online" while every screen
@@ -170,6 +178,7 @@ export function mountNodeStatus(host: HTMLElement): () => void {
       paint({
         phase: degraded === null ? "online" : "degraded",
         height,
+        finalized,
         endpoint: shell?.endpoint ?? nodeEndpoint(),
         protocol: health.protocol,
         chain: health.chain_id,
@@ -181,6 +190,7 @@ export function mountNodeStatus(host: HTMLElement): () => void {
       paint({
         phase: shell?.starting ? "connecting" : "offline",
         height: null,
+        finalized: null,
         endpoint: shell?.endpoint ?? (error instanceof NodeError ? error.endpoint : nodeEndpoint()),
         protocol: "",
         chain: "",

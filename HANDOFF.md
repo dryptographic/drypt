@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 26/264 tasks open · updated 2026-12-17T18:55:56.637Z
+> dabba perpetual ledger — 26/273 tasks open · updated 2026-12-17T19:39:11.816Z
 
 ## Goal
 
@@ -276,9 +276,19 @@ the protocol underneath it.
 - [x] Dreamlike material refresh across every screen
 - [x] Verify: typecheck, portal tests, vite build; fix failures
 - [x] Local commits per workstream + push handoff
+- [x] Launch film: `assets designed by savant/launch/` (`drypt-launch.html`: one canvas, no libraries, STALPH inlined, both icon paths verbatim; 8 shots / 480 frames / 20 s over the manifest's precipitation cycle, one waterline as the through-line and the cut), `verify-launch.mjs` (shot-list gate) and `README.md` (shot list, colour script, feature map). Verified: 8/8 shots distinct and inked, mark geometry IoU 0.9959 (aspect error 0.32%), 480 frames encoded h264 1920x1080 24 fps 20 s. Uncommitted: this sandbox is confined to `assets/`, so `.git` is unreachable.
+- [x] `animation/render.mjs`: pull a full-frame PNG over CDP in 1 MiB slices (a single `Runtime.evaluate` result above ~4.17 MB never arrives) and render+capture atomically so the page's live loop cannot repaint between round trips; verified by rendering all 480 launch frames.
+- [x] Read loop helpers (measureMark/applyMark) + palette conventions
+- [x] Write launch/drypt-launch.html: canvas launch film, verbatim icon paths, shot list, waterline through-line
+- [x] Inline STALPH font into the launch page (self-contained)
+- [x] Write launch/README.md: shot list, color script, precipitation feature map
+- [x] Verify: render shot posters + frames over CDP, inspect, fix; geometry gate on the mark
+- [x] Encode the launch film to mp4 and re-check
+- [x] Update HANDOFF.md ledger + commit if the sandbox permits; otherwise report exactly what remains
 
 ## State
 
+- Session 28 (2026-12-17): this session's sandbox is confined to `assets/` (exec cannot read outside it), so the repo-root gates and any commit are out of reach. Took the launch film the last think sessions specced: `assets designed by savant/launch/` now holds `drypt-launch.html`, `verify-launch.mjs` and the README. Along the way `animation/render.mjs` was fixed twice over: a CDP result above ~4.17 MB never arrives (now pulled in 1 MiB slices) and render+capture had to become atomic (the page's live loop was repainting the canvas between round trips). Verified: 8/8 shots distinct and inked, mark geometry IoU 0.9959, full 480-frame encode. Remaining: commit from the user's shell; the root verify tasks stay open.
 - Session 27 (2026-12-11, loop 25/25: final iteration): both remaining
   tasks re-verified externally blocked at HEAD c1b08f6: no git remote, no
   token in the environment, `~/.ssh` and the gh config are unreadable, and
@@ -639,9 +649,25 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 26/264 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
+/daloop continue the HANDOFF.md ledger in this repo — 26/273 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
 
 ## Log
+
+### 2026-12-17T19:39:11.816Z — loop session 1 (write)
+- closed by: done · tasks 247/273 done
+- Shipped the launch film that recent think sessions specced, in `assets designed by savant/launch/`, and fixed two latent bugs in the shared renderer. Verified by the launch's own gate, the mark-geomet
+
+### 2026-12-17T19:13:16.955Z — session close (think)
+- closed by: prose · tasks 238/264 done
+- - Record the questionnaire answers (defaults: `1c 2b 3a 4b 5b 6b 7a 8b 9b 10b 11b 12a 13a 14d 15a 16c 17a 18a 19b 20a 21a 22a 23c 24c 25a 26b`) at the top of `docs/plan-state.md`, then execute the res
+
+### 2026-12-17T19:00:45.353Z — session close (think)
+- closed by: prose · tasks 238/264 done
+- - Create `assets designed by savant/launch/` and write `drypt-launch.html`: one canvas file, no libraries, embedding both path strings from `icons/drypt_transparent_background_icon.svg` verbatim. - Im
+
+### 2026-12-17T18:59:24.881Z — session close (write)
+- closed by: done · tasks 238/264 done
+- Committed the final ledger update; push is the one item this sandbox cannot do. - Typecheck verified green (pnpm -C portal typecheck → tsc --noEmit, exit 0) and the working tree is clean at HEAD e3310
 
 ### 2026-12-17T18:55:56.637Z — session close (write)
 - closed by: prose · tasks 238/264 done
@@ -795,19 +821,3 @@ audit and a push (no remote in this sandbox).
 - **Audit.** The pin was stale (4/11 files had drifted since `8d498c7`): the staking crate joining the workspace, a comment-only punctuation fix and a new `mul_div_rem` helper in the stable engine. Re-pinned with the exact delta recorded in `docs/audit-scope.md`; verifies 11/11.
 - **Gates.** `cargo test --workspace` EXIT=0 (40 targets, 326 passed, 0 failed); workspace and desktop clippy `-D warnings` clean; desktop 25 tests; portal 128 tests + typecheck + build; `scripts/repro-check.sh` reproducible; audit snapshot 11/11.
 - **Ledger.** Stale open items (staking, directory, node supervisor, screenshots, the landing) are marked done after checking them at HEAD. Still open: the proof system (G0), attestation finality (node half), the open validator set, the external audit, and two UI polish items.
-
-### 2026-12-15T17:14:18.143Z — session close (write)
-- closed by: pause · tasks 167/199 done
-- paused after 17 iterations
-
-### 2026-12-15T16:13:27.132Z — session close (write)
-- closed by: done · tasks 167/192 done
-- The staking plan is implemented end to end across 7 commits, and nothing more can be done without a circuit. - **Fee split** (4500030) — `lp_fee`/`reward_fee` on the quote and swap receipt, mirrored i
-
-### 2026-12-15T16:11:42.263Z — session close (write)
-- closed by: done · tasks 167/192 done
-- Rebuilt the drypt widescreen loop to the latest brief and re-verified the delivered file: the wordmark now appears only at the end and dissolves before the seam (WORD_IN 0.888-0.916, WORD_OUT 0.962-0.
-
-### 2026-12-15T15:41:53.501Z — session close (write)
-- closed by: done · tasks 167/192 done
-- Committed this pass's work in three commits and continued the loop through Phase 2 and the ADR. Push is blocked: this sandbox has no GitHub credential (`could not read Username for 'https://github.com

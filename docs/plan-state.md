@@ -31,3 +31,31 @@ doing, with evidence).
 | 23 | Navigation: top on tab, back/forward with scroll | done | `pnpm -C portal test` (navigation, swipe-nav) · `portal/src/navigation.ts`, `swipe-nav.ts`, `swipe-indicator.ts`; ⌘[ / ⌘] parity |
 | 24 | Liquid details in the dead space | done | `pnpm -C portal build` · backgrounds only in `portal/src/styles.css`: waterline, card beads and meniscus, rail capillary, footer tide; no motion to gate |
 | 25 | Protocol-level staking | open | needs spend-authorisation and conservation proofs, a ledger stake section with replay and finality, and wasm stake builders (ADR 0010) |
+
+## Product decisions (2026-12-17)
+
+Twenty-five open questions were answered; these are the defaults every later
+doc cites.
+
+- Identity: sovereign money for the personal web, money first and a
+  decentralized web later; the technical descriptor is a post-quantum
+  settlement substrate. Not web3.
+- Citizen: the privacy-holding self-custodian. Desktop runs a node, web is a
+  light client. The molecule language sits beside product terms, never in
+  place of them.
+- Language: "post-quantum" only. Never "quantum-native" or "thinks like
+  quantum".
+- Consensus end state: stake-weighted PoS after a PQ VRF; today PoA with
+  attested finality. Validator set from chain state. 5% slashing on
+  equivocation after stake.
+- Proofs: 1 MiB per block. Light-client I3 is required for v1.
+- Transport: pluggable, Tor first.
+- Economics: one chain, many communities. Node operators get grants and
+  sponsorship now, protocol fee share once stake exists. The stable unit stays
+  sandboxed until G4. No tradable token ever; the native fee unit is drypto.
+- Stewardship: no entity today; the idea is owned by no one and everyone.
+- Product: desktop first, mobile light client later. Freeze new visual layers
+  until G0/G1 close. The public wedge is "run your own node"; the technical
+  claim is post-quantum money.
+- Repo stays private until testnet; genesis ceremony at testnet.
+- Audit: two engagements, crypto now, the money path after G1.

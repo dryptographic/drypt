@@ -88,6 +88,7 @@ test("the decoder rejects anything off-contract", () => {
     ["an unknown variant", { teleport: null }],
     ["a missing field", { status: { ...status, tip: undefined } }],
     ["an extra field", { status: { ...status, surprise: 1 } }],
+    ["a finalized height as a string", { status: { ...status, finalized_height: "6" } }],
     ["a counter as a string", { status: { ...status, height: "7" } }],
     ["a fractional counter", { status: { ...status, height: 7.5 } }],
     ["a negative counter", { status: { ...status, notes: -1 } }],

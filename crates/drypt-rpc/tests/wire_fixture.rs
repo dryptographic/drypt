@@ -57,6 +57,8 @@ fn render() -> String {
         nullifier_root: "bb".repeat(32),
         tip: "cc".repeat(32),
         chain_id: "dd".repeat(32),
+        finalized_height: Some(6),
+        finalized_block: Some("ee".repeat(32)),
     };
     let responses = json!({
         "status": serde_json::to_value(Response::Status(status)).expect("response"),

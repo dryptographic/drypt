@@ -190,6 +190,8 @@
     "status": {
       "status": {
         "chain_id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "finalized_block": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "finalized_height": 6,
         "height": 7,
         "notes": 12,
         "notes_root": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

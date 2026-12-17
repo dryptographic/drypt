@@ -147,6 +147,67 @@ impl Attestation {
                 &self.signature,
             )
     }
+
+    /// The canonical encoding: chain id, block id, height, validator
+    /// commitment, then the length-prefixed signature. Every field is
+    /// fixed-width or length-prefixed, so no two attestations share an
+    /// encoding.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(FIXED + self.signature.len());
+        out.extend_from_slice(&self.chain_id);
+        out.extend_from_slice(&self.block);
+        out.extend_from_slice(&self.height.to_le_bytes());
+        out.extend_from_slice(&self.validator);
+        out.extend_from_slice(&(self.signature.len() as u32).to_le_bytes());
+        out.extend_from_slice(&self.signature);
+        out
+    }
+
+    /// Decodes [`Self::encode`]. A truncated or over-long encoding is
+    /// refused, never half-read: one attestation has exactly one encoding.
+    pub fn decode(raw: &[u8]) -> Result<Self, AttestationError> {
+        if raw.len() < FIXED {
+            return Err(AttestationError::Truncated);
+        }
+        let chain_id: Node = raw[0..32]
+            .try_into()
+            .expect("slice of 32");
+        let block: Node = raw[32..64]
+            .try_into()
+            .expect("slice of 32");
+        let height = u64::from_le_bytes(raw[64..72].try_into().expect("slice of 8"));
+        let validator: Node = raw[72..104]
+            .try_into()
+            .expect("slice of 32");
+        let len = u32::from_le_bytes(raw[104..108].try_into().expect("slice of 4"));
+        let len = usize::try_from(len).map_err(|_| AttestationError::Truncated)?;
+        let end = FIXED.checked_add(len).ok_or(AttestationError::Truncated)?;
+        if raw.len() < end {
+            return Err(AttestationError::Truncated);
+        }
+        if raw.len() > end {
+            return Err(AttestationError::Trailing);
+        }
+        Ok(Self {
+            chain_id,
+            block,
+            height,
+            validator,
+            signature: raw[FIXED..end].to_vec(),
+        })
+    }
+}
+
+/// Bytes every attestation encoding carries before its signature.
+const FIXED: usize = 32 + 32 + 8 + 32 + 4;
+
+/// Why an attestation's bytes do not decode.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum AttestationError {
+    #[error("an attestation is truncated")]
+    Truncated,
+    #[error("an attestation has trailing bytes")]
+    Trailing,
 }
 
 /// Why a certificate is not valid.
@@ -387,6 +448,20 @@ impl Finality {
             }
         }
         self.advance(certificate.block, certificate.height);
+        true
+    }
+
+    /// Restores a finalized head this node persisted after verifying a
+    /// certificate. It only moves forward, and it trusts the caller to have
+    /// checked the head against the chain it belongs to: local state written
+    /// after verification has the same trust tier as the block log.
+    pub fn restore(&mut self, block: BlockId, height: u64) -> bool {
+        if let Some((_, current)) = self.finalized {
+            if height <= current {
+                return false;
+            }
+        }
+        self.advance(block, height);
         true
     }
 
@@ -664,5 +739,38 @@ mod tests {
             None
         );
         assert_eq!(finality.equivocations().len(), 1);
+    }
+
+    #[test]
+    fn an_attestation_encoding_round_trips_and_is_canonical() {
+        let attestation = Attestation::sign(CHAIN, block(7), 7, &[1u8; 32]);
+        let raw = attestation.encode();
+        assert_eq!(Attestation::decode(&raw), Ok(attestation.clone()));
+        // Every truncation is refused, never half-read.
+        for len in 0..raw.len() {
+            assert!(Attestation::decode(&raw[..len]).is_err(), "prefix {len}");
+        }
+        // A trailing byte is not ignored.
+        let mut longer = raw.clone();
+        longer.push(0);
+        assert_eq!(Attestation::decode(&longer), Err(AttestationError::Trailing));
+        // A length field that runs past the buffer is truncated, not trusted.
+        let mut lying = raw;
+        let len_at = lying.len() - attestation.signature.len() - 4;
+        lying[len_at..len_at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(Attestation::decode(&lying), Err(AttestationError::Truncated));
+    }
+
+    #[test]
+    fn a_restored_head_only_moves_forward() {
+        let mut finality = Finality::default();
+        assert!(finality.restore(block(5), 5));
+        assert_eq!(finality.finalized(), Some((block(5), 5)));
+        // A stale or equal head is refused; a higher one advances.
+        assert!(!finality.restore(block(4), 4));
+        assert!(!finality.restore(block(5), 5));
+        assert_eq!(finality.finalized(), Some((block(5), 5)));
+        assert!(finality.restore(block(6), 6));
+        assert_eq!(finality.finalized(), Some((block(6), 6)));
     }
 }

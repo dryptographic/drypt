@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 drypt-asset.workspace = true
+drypt-consensus = { path = "../drypt-consensus" }
 drypt-crypto.workspace = true
 drypt-ledger.workspace = true
 drypt-rpc.workspace = true

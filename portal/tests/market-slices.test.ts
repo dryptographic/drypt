@@ -29,6 +29,8 @@ const STATUS = {
   nullifier_root: "00".repeat(32),
   tip: "00".repeat(32),
   chain_id: "drypt",
+  finalized_height: null,
+  finalized_block: null,
 };
 
 /** The node as the Market screen sees it, with one sandbox overridable. */

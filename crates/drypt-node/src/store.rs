@@ -18,7 +18,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use drypt_ledger::Block;
+use drypt_ledger::{Block, Node};
 use thiserror::Error;
 
 /// The block log's file name inside a node data directory.
@@ -27,13 +27,13 @@ pub const BLOCKS_FILE: &str = "blocks.log";
 /// Why the block log could not be opened, replayed or appended to.
 #[derive(Debug, Error)]
 pub enum StoreError {
-    #[error("block log {path}: {source}")]
+    #[error("node store {path}: {source}")]
     Io {
         path: PathBuf,
         #[source]
         source: std::io::Error,
     },
-    #[error("block log {path} is corrupt at line {line}: {reason}")]
+    #[error("node store {path} is corrupt at line {line}: {reason}")]
     Corrupt {
         path: PathBuf,
         line: u64,
@@ -156,6 +156,78 @@ impl BlockLog {
     pub fn path(&self) -> &Path {
         &self.path
     }
+}
+
+/// The finalized-head checkpoint's file name inside a node data directory.
+pub const FINALIZED_FILE: &str = "finalized.log";
+
+/// The durable finalized head: one line, `<height> <hex block id>`.
+///
+/// Rewritten atomically (temp file, sync, rename) whenever a certificate
+/// advances finality. It is a checkpoint, not a proof: the node wrote it only
+/// after verifying a certificate, and a restart trusts its own state the way
+/// it trusts its block log. The node checks the head against the replayed
+/// chain on open, so a stale or foreign head is corruption, not a rollback.
+#[derive(Clone, Debug)]
+pub struct FinalizedHead {
+    path: PathBuf,
+}
+
+impl FinalizedHead {
+    /// Reads the stored head in `dir`, if there is one.
+    pub fn open(dir: &Path) -> Result<(Option<(Node, u64)>, Self), StoreError> {
+        let path = dir.join(FINALIZED_FILE);
+        let head = match std::fs::read_to_string(&path) {
+            Ok(raw) => Some(decode_head(&raw, &path)?),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(source) => return Err(StoreError::Io { path, source }),
+        };
+        Ok((head, Self { path }))
+    }
+
+    /// Makes `(block, height)` durable: the new head lands before the old one
+    /// is gone, so a crash leaves one whole head, never half of one.
+    pub fn store(&mut self, block: Node, height: u64) -> Result<(), StoreError> {
+        let line = format!("{height} {}\n", hex::encode(block));
+        let tmp = self.path.with_extension("log.tmp");
+        let write = || -> std::io::Result<()> {
+            let mut file = std::fs::File::create(&tmp)?;
+            file.write_all(line.as_bytes())?;
+            file.sync_data()?;
+            std::fs::rename(&tmp, &self.path)
+        };
+        write().map_err(|source| StoreError::Io {
+            path: self.path.clone(),
+            source,
+        })
+    }
+
+    /// The checkpoint file's path.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// One stored head: `<height> <hex block id>`, the whole file.
+fn decode_head(raw: &str, path: &Path) -> Result<(Node, u64), StoreError> {
+    let corrupt = |reason: String| StoreError::Corrupt {
+        path: path.to_path_buf(),
+        line: 1,
+        reason,
+    };
+    let line = raw.trim_end_matches(['\r', '\n']);
+    let (height, id) = line
+        .split_once(' ')
+        .ok_or_else(|| corrupt(String::from("expected `<height> <hex block id>`")))?;
+    let height: u64 = height
+        .parse()
+        .map_err(|error| corrupt(format!("bad height: {error}")))?;
+    let bytes = hex::decode(id).map_err(|error| corrupt(format!("not hex: {error}")))?;
+    let block: Node = bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| corrupt(String::from("a block id is 32 bytes")))?;
+    Ok((block, height))
 }
 
 /// One line of the log: an optional arrival time, then hex of the canonical

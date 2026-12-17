@@ -23,6 +23,10 @@ export type Status = {
   tip: string;
   /** Which network answered; blocks never cross it. */
   chain_id: string;
+  /** The height of the highest block a quorum signed off, when tracked. */
+  finalized_height: number | null;
+  /** The id of that block, so one node can be checked against another. */
+  finalized_block: string | null;
 };
 
 export type NoteView = { commitment: string; index: number };
@@ -207,6 +211,8 @@ const STATUS_FIELDS = [
   "nullifier_root",
   "tip",
   "chain_id",
+  "finalized_height",
+  "finalized_block",
 ] as const;
 
 export function decodeStatus(value: unknown): Status {
@@ -221,6 +227,12 @@ export function decodeStatus(value: unknown): Status {
     nullifier_root: text(status.nullifier_root, "status.nullifier_root"),
     tip: text(status.tip, "status.tip"),
     chain_id: text(status.chain_id, "status.chain_id"),
+    finalized_height: nullable(status.finalized_height, (raw) =>
+      count(raw, "status.finalized_height"),
+    ),
+    finalized_block: nullable(status.finalized_block, (raw) =>
+      text(raw, "status.finalized_block"),
+    ),
   };
 }
 
