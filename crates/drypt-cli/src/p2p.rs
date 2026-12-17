@@ -10,9 +10,10 @@
 //! address is persisted in the book beside the chain and handed to a dial
 //! queue, so a peer discovered while running is dialed now, not on the next
 //! start; the book bounds how many peers one node keeps. A node follows the
-//! first branch it catches up with; fork choice has no finality in the node
-//! yet, and a reorg is not implemented, which is why a public network is
-//! documented as a testnet.
+//! first branch it catches up with, and adopts a peer's longer branch through
+//! the node's own `reorg`: finality outranks fork choice, so a branch that
+//! would orphan a finalized block is refused. That is still why a public
+//! network is documented as a testnet.
 
 use std::{
     collections::BTreeSet,
@@ -151,6 +152,42 @@ fn chain_id(state: &Shared) -> [u8; 32] {
         .unwrap_or([0u8; 32])
 }
 
+/// Adopts a peer's chain after it served a block this node cannot extend.
+///
+/// The peer's whole branch is fetched by height (the first block is height 1)
+/// and handed to the node's `reorg`, which re-checks every block and refuses
+/// to orphan the finalized head: a peer is heard, never trusted. Returns the
+/// new height, or the reason the branch was refused.
+fn adopt_longer_branch(state: &Shared, conn: &mut Connection) -> Result<u64, String> {
+    let mut branch = Vec::new();
+    loop {
+        conn.send(&Message::GetBlocks {
+            from: branch.len() as u64 + 1,
+        })
+        .map_err(|error| error.to_string())?;
+        let served = loop {
+            match conn.recv().map_err(|error| error.to_string())? {
+                Some(Message::Blocks(blocks)) => {
+                    let served = blocks.len();
+                    branch.extend(blocks);
+                    break served;
+                }
+                Some(_) => continue,
+                None => return Err("the peer closed while serving its branch".to_owned()),
+            }
+        };
+        // An empty batch is the peer's tip: the branch is complete.
+        if served == 0 {
+            break;
+        }
+    }
+    state
+        .lock()
+        .map_err(|_| "state lock poisoned".to_owned())?
+        .node
+        .reorg(&branch)
+}
+
 /// Everything a link or a dialer shares.
 #[derive(Clone)]
 struct Net {
@@ -214,27 +251,33 @@ fn link(mut conn: Connection, net: Net) -> Result<(), String> {
                         .lock()
                         .map(|mut state| state.node.handle(Request::Submit { block: raw }));
                     match answer {
-                        Ok(Response::Submitted { .. }) => {
-                            for next in sync.on_local_head(local_head(&net.state)) {
-                                if let SyncAction::Send(message) = next {
-                                    conn.send(&message).map_err(|error| error.to_string())?;
-                                }
-                            }
-                            // Share the attestation this node just made, if any:
-                            // finality spreads peer to peer, never by trust.
-                            if let Some(raw) = local_witness(&net.state) {
-                                conn.send(&Message::Attestation(raw))
-                                    .map_err(|error| error.to_string())?;
-                            }
-                        }
+                        Ok(Response::Submitted { .. }) => {}
+                        // A refused block is often a competing branch rather
+                        // than a forgery: adopt the peer's chain if it is
+                        // longer. The node's reorg re-checks every block and
+                        // refuses to orphan the finalized head.
                         Ok(Response::Error(error)) => {
-                            return Err(format!(
-                                "the peer served a block this node refused: {}",
-                                error.message
-                            ));
+                            adopt_longer_branch(&net.state, &mut conn).map_err(|adoption| {
+                                format!(
+                                    "the peer served a block this node refused: {}; \
+                                     adopting its branch: {adoption}",
+                                    error.message
+                                )
+                            })?;
                         }
                         Ok(other) => return Err(format!("unexpected submit answer: {other:?}")),
                         Err(_) => return Err("state lock poisoned".to_owned()),
+                    }
+                    for next in sync.on_local_head(local_head(&net.state)) {
+                        if let SyncAction::Send(message) = next {
+                            conn.send(&message).map_err(|error| error.to_string())?;
+                        }
+                    }
+                    // Share the attestation this node just made, if any:
+                    // finality spreads peer to peer, never by trust.
+                    if let Some(raw) = local_witness(&net.state) {
+                        conn.send(&Message::Attestation(raw))
+                            .map_err(|error| error.to_string())?;
                     }
                 }
                 // A peer's attestation goes to the node, which verifies it
@@ -490,6 +533,71 @@ mod tests {
             }
         }
         assert_eq!(height(&follower), 2);
+        drop(conn);
+        let _ = server.join();
+    }
+
+    #[test]
+    fn a_follower_adopts_a_longer_branch() {
+        let mut source = crate::serve_state(None, None).expect("source");
+        draft_and_submit(&mut source, 1);
+        draft_and_submit(&mut source, 2);
+        let source = Arc::new(Mutex::new(source));
+        // The follower holds a different block at height 1: same chain, other branch.
+        let mut follower = crate::serve_state(None, None).expect("follower");
+        draft_and_submit(&mut follower, 9);
+        let follower = Arc::new(Mutex::new(follower));
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = listener.local_addr().expect("address");
+        let receiving = Arc::clone(&follower);
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("accept");
+            let conn = Connection::new(stream).expect("connection");
+            let (dials, _) = mpsc::channel();
+            link(
+                conn,
+                Net {
+                    state: receiving,
+                    book: Arc::new(Mutex::new(PeerBook::default())),
+                    dials,
+                },
+            )
+        });
+
+        let mut conn = Connection::connect(address).expect("connect");
+        // A short read timeout turns the wait into a poll: adoption completes
+        // on the link side, so the only way to observe it is to check again.
+        conn.set_timeout(Some(Duration::from_millis(200))).expect("timeout");
+        let chain = follower
+            .lock()
+            .map(|state| state.node.ledger().chain_id())
+            .expect("chain");
+        let sync = Sync::new(chain);
+        conn.send(&sync.hello(local_head(&source))).expect("hello");
+        // Announce our tip, as an idle peer does, so the link asks for blocks.
+        conn.send(&Message::Head(local_head(&source))).expect("head");
+        // Serve whatever the link asks for until it has adopted our chain.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while height(&follower) != 2 {
+            assert!(std::time::Instant::now() < deadline, "the link never adopted the branch");
+            match conn.recv() {
+                Ok(Some(Message::GetBlocks { from })) => {
+                    let blocks = source
+                        .lock()
+                        .map(|state| state.node.blocks_from(from, MAX_SYNC_BATCH))
+                        .expect("source");
+                    conn.send(&Message::Blocks(blocks)).expect("blocks");
+                }
+                Ok(Some(_)) => {}
+                Ok(None) => panic!("the link closed before adopting"),
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        || error.kind() == std::io::ErrorKind::TimedOut => {}
+                Err(error) => panic!("recv: {error}"),
+            }
+        }
+        assert_eq!(height(&follower), 2, "the longer branch replaced the shorter one");
         drop(conn);
         let _ = server.join();
     }

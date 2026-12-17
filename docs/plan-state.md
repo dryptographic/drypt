@@ -37,6 +37,7 @@ doing, with evidence).
 | 29 | Governance portal view | blocked | `pnpm -C portal typecheck` unavailable here · no served surface: `drypt-rpc` has no governance method, `drypt-node` does not depend on `drypt-governance` and holds no registry, and ADR 0014 records no chain section, no activation at a consensus height, no portal view. The record type (`Governance`, `Proposal`, `Value`) and the stable-engine bridge are shipped and tested |
 
 | 30 | Reorg support | done | `cargo test -p drypt-node` (`a_longer_branch_reorgs_and_the_log_is_rewritten`, `a_reorg_never_orphans_the_finalized_head`) · `BlockLog::rewrite` is an atomic temp+rename; `Node::reorg` keeps the shared prefix, replays the branch through the submission checks, refuses a fork below the finalized head, and drops any witness. The peer-sync side has no caller yet |
+| 31 | Fork adoption in the link | done | `cargo test -p drypt-cli` (`a_follower_adopts_a_longer_branch`) · on a refused block the link fetches the peer's whole chain by height and calls `Node::reorg`; finality outranks fork choice. Outward certificate/finalized-head propagation to peers is still not wired |
 
 ## Product decisions (2026-12-17)
 

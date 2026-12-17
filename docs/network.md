@@ -64,8 +64,13 @@ fixed-set PoA whose header has no time in it.
 ## Fork choice and what it does not do
 
 Fork choice is longest chain with a smaller-id tie-break
-(`crates/drypt-consensus/src/chain.rs`). The node does **not reorg**: it applies
-blocks linearly and keeps the branch it caught up with.
+(`crates/drypt-consensus/src/chain.rs`). A node adopts a peer's branch when it
+is longer: on a refused block the link fetches the peer's whole chain and hands
+it to `Node::reorg` (`crates/drypt-node/src/lib.rs`), which keeps the shared
+prefix, re-checks every branch block and rewrites the block log atomically
+(`crates/drypt-cli/src/p2p.rs`). Finality outranks fork choice: a branch that
+would orphan the finalized head is refused, so a reorg can never undo an
+attested block.
 
 Attestation finality exists in `drypt-consensus` (`finality.rs`, `chain.rs`) and
 the node tracks it locally: a validator attests the block it applies, the
@@ -88,8 +93,8 @@ is why a public deployment is a testnet.
   artifacts.
 - **Next**: attestation gossip with certificate and finalized-head propagation,
   an authorisation rule for validator-set changes (the ledger applies a
-  change a producer's block declares), reorg support, and peer discovery
-  refresh while running.
+  change a producer's block declares), and peer discovery refresh while
+  running.
 - **Later**: an open validator set (joining, leaving, stake accounting) and the
   shielded AMM that lets minted supply be traded as notes rather than
   accounting entries.
