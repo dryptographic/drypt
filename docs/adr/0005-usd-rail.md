@@ -1,6 +1,8 @@
 # ADR 0005: The USD rail
 
-- Status: proposed
+- Status: decided (2026-12-17): USD is a unit of account only; any
+  registered asset can back a vault at the quorum price in force; no
+  imported fiat. See ADR 0017 for the record.
 - Gate: G4 in `docs/dryptographi-manifest.md`
 
 ## Context

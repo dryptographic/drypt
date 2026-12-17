@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 26/255 tasks open · updated 2026-12-17T09:33:31.096Z
+> dabba perpetual ledger — 26/255 tasks open · updated 2026-12-17T14:46:23.186Z
 
 ## Goal
 
@@ -634,6 +634,14 @@ audit and a push (no remote in this sandbox).
 
 ## Log
 
+### 2026-12-17T14:46:23.186Z — session close (write)
+- closed by: prose · tasks 229/255 done
+- - **Margin (your question 1)** — the two ratios are now named initial (150%) and maintenance (120%) margin, and the engine exposes a read-only `margin_ratio(owner, price) -> (ratio, Margin)` with `Hea
+
+### 2026-12-17T09:53:29.503Z — session close (write)
+- closed by: prose · tasks 229/255 done
+- The shortest honest path: G0 and O0 can run in parallel (they touch different subsystems); O3 must precede O4; O5 is independent. Typecheck gate re-run for this message: `tsc --noEmit`, exit 0.
+
 ### 2026-12-17T09:33:31.096Z — session close (write)
 - closed by: prose · tasks 229/255 done
 - What remains of the plan cannot be honestly completed without you: **G0** (binding the public mint amount to the hidden note amount) needs the range/conservation proof system, which the tree does not 
@@ -794,15 +802,3 @@ audit and a push (no remote in this sandbox).
 ### 2026-12-15T12:47:30.915Z — session close (write)
 - closed by: done · tasks 167/180 done
 - Shipped "drypt · Hydrologic": an 18-second seamless loop of the drypt mark as a water vessel, with the ground morphing from deep-water darkness to the brand pink #F595BE (sampled from icons/drypt-logo
-
-### 2026-12-15T12:23:50.066Z — session close (write)
-- closed by: pause · tasks 167/180 done
-- paused after 35 iterations
-
-### 2026-12-15T12:21:53.493Z — session close (write)
-- closed by: done · tasks 167/180 done
-- Header profile switcher shipped and verified in the live app., **Built**, `portal/src/profile-chip.ts`: header chip showing the active profile, popover listing every profile with switch buttons and 
-
-### 2026-12-15T12:12:28.026Z — session close (write)
-- closed by: pause · tasks 167/180 done
-- paused after 15 iterations

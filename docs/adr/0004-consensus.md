@@ -1,6 +1,7 @@
 # ADR 0004: Consensus
 
-- Status: proposed
+- Status: accepted (2026-12-17): the committed PoA validator set now;
+  stake-weighted only after a post-quantum VRF decision
 - Gate: G1 in `docs/dryptographi-manifest.md`
 
 ## Context

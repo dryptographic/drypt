@@ -1,6 +1,7 @@
 # ADR 0002: The proof system
 
-- Status: proposed (not accepted; no circuit code depends on it yet)
+- Status: accepted (2026-12-17): Plonky3 with post-quantum FRI; the
+  `drypt-research` prototype stays the executable spec
 - Gate: G0 in `docs/dryptographi-manifest.md`
 
 ## Context

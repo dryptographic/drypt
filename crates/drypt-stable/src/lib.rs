@@ -102,9 +102,9 @@ fn div_rem_256(hi: u128, lo: u128, d: u128) -> Option<(u128, u128)> {
 /// Risk parameters for the engine, all in WAD.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Params {
-    /// Ratio a vault must keep after minting or withdrawing.
+    /// Initial margin: ratio a vault must keep after minting or withdrawing.
     pub min_collateral_ratio: u128,
-    /// Ratio below which a vault may be liquidated.
+    /// Maintenance margin: ratio below which a vault may be liquidated.
     pub liquidation_ratio: u128,
     /// Discount the pool earns when absorbing a liquidation.
     pub liquidation_penalty: u128,
@@ -207,6 +207,18 @@ impl Vault {
         }
         div_wad(mul_wad(self.collateral, price)?, self.debt)
     }
+}
+
+/// Where a vault stands against the engine's two margin thresholds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Margin {
+    /// At or above initial margin: may mint and withdraw.
+    Healthy,
+    /// Below initial but at or above maintenance: no new risk, not yet
+    /// liquidatable.
+    Warning,
+    /// Below maintenance margin: may be liquidated.
+    Liquidatable,
 }
 
 /// Outcome of absorbing one vault into the stability pool.
@@ -324,6 +336,26 @@ impl StableEngine {
 
     pub fn vault(&self, owner: u64) -> Option<Vault> {
         self.vaults.get(&owner).copied()
+    }
+
+    /// One vault's collateral ratio at `price` and where it stands against
+    /// the two margin thresholds.
+    ///
+    /// Read-only: it reports, it never changes a vault. The ratio is the same
+    /// `collateral * price / debt` the engine enforces, so a caller showing it
+    /// cannot display a healthier number than the engine acts on.
+    pub fn margin_ratio(&self, owner: u64, price: u128) -> Result<(u128, Margin), Error> {
+        self.check_price(price)?;
+        let vault = *self.vaults.get(&owner).ok_or(Error::UnknownVault)?;
+        let ratio = vault.collateral_ratio(price).ok_or(Error::Overflow)?;
+        let margin = if ratio >= self.params.min_collateral_ratio {
+            Margin::Healthy
+        } else if ratio >= self.params.liquidation_ratio {
+            Margin::Warning
+        } else {
+            Margin::Liquidatable
+        };
+        Ok((ratio, margin))
     }
 
     pub fn pool(&self) -> Pool {
@@ -807,6 +839,38 @@ mod tests {
             Err(Error::InsufficientCollateral)
         );
         assert_accounting(&e);
+    }
+
+    #[test]
+    fn margin_ratio_reports_the_two_thresholds() {
+        let mut e = engine();
+        e.open(1).unwrap();
+        e.deposit(1, 100 * WAD).unwrap();
+        e.mint(1, 50 * WAD, P).unwrap();
+
+        // 200%: comfortably above initial margin.
+        assert_eq!(e.margin_ratio(1, P), Ok((2 * WAD, Margin::Healthy)));
+        // 150% exactly is still healthy: initial margin is inclusive.
+        assert_eq!(
+            e.margin_ratio(1, 3 * P / 4),
+            Ok((1_500_000_000_000_000_000, Margin::Healthy))
+        );
+        // 120% exactly is a warning, not liquidatable: maintenance is inclusive.
+        assert_eq!(
+            e.margin_ratio(1, 3 * P / 5),
+            Ok((1_200_000_000_000_000_000, Margin::Warning))
+        );
+        // Below maintenance.
+        assert_eq!(e.margin_ratio(1, P / 2), Ok((WAD, Margin::Liquidatable)));
+        // The view is consistent with the engine: at this price liquidate agrees.
+        assert!(e.margin_ratio(1, P / 2).unwrap().1 == Margin::Liquidatable);
+        assert_ne!(e.liquidate(1, P / 2), Err(Error::NotLiquidatable));
+        e.deposit_stability(2, 50 * WAD).unwrap();
+        e.liquidate(1, P / 2).unwrap();
+
+        // Errors are the engine's own.
+        assert_eq!(e.margin_ratio(9, P), Err(Error::UnknownVault));
+        assert_eq!(e.margin_ratio(1, 0), Err(Error::InvalidPrice));
     }
 
     #[test]
