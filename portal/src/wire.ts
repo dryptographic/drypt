@@ -137,7 +137,8 @@ export type Request =
       method: "draft";
       params: { notes: string[]; nullifiers: string[]; mints: string[]; renounces: string[] };
     }
-  | { method: "submit"; params: { block: string } };
+  | { method: "submit"; params: { block: string } }
+  | { method: "attest"; params: { attestation: string } };
 
 /** A node response, tagged by its single variant name. */
 export type Response =
@@ -151,6 +152,7 @@ export type Response =
   | { asset: AssetView | null }
   | { drafted: { block: string; height: number } }
   | { submitted: { block_id: string } }
+  | { attested: { height: number; finalized_height: number | null } }
   | { error: RpcError };
 
 export function statusRequest(): Request {
@@ -383,6 +385,7 @@ const RESPONSE_TAGS = [
   "asset",
   "drafted",
   "submitted",
+  "attested",
   "error",
 ] as const;
 
@@ -433,6 +436,19 @@ export function decodeResponse(value: unknown): Response {
       const submitted = object(envelope.submitted, "submitted");
       exact(submitted, "submitted", ["block_id"]);
       return { submitted: { block_id: text(submitted.block_id, "submitted.block_id") } };
+    }
+    case "attested": {
+      const attested = object(envelope.attested, "attested");
+      exact(attested, "attested", ["height", "finalized_height"]);
+      return {
+        attested: {
+          height: count(attested.height, "attested.height"),
+          finalized_height:
+            attested.finalized_height === null
+              ? null
+              : count(attested.finalized_height, "attested.finalized_height"),
+        },
+      };
     }
     case "error":
       return { error: decodeRpcError(envelope.error) };

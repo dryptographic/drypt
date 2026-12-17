@@ -29,8 +29,8 @@ pub use beacon::{
 };
 pub use chain::{BlockId, Chain, ChainError, Insert};
 pub use finality::{
-    Attestation, Certificate, CertificateError, Equivocation, Finality, ValidatorSet, quorum,
-    validator_commitment,
+    Attestation, Certificate, CertificateError, Equivocation, Finality, ValidatorSet,
+    genesis_digest, quorum, validator_commitment,
 };
 pub use peer::{Action, Consensus, Fault, Head, MAX_SYNC_BATCH, Message, Peer, PeerId, PeerSet};
 pub use sync::{Sync, SyncAction, batch};

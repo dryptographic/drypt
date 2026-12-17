@@ -1,0 +1,117 @@
+//! Attested finality through the node's contract and its data directory.
+//!
+//! The library tests pin the tracker itself; this file pins what a client can
+//! actually do: relay attestations over the JSON contract, watch a quorum
+//! finalize a block, and find that head again after a restart.
+
+use drypt_consensus::Attestation;
+use drypt_crypto::dsa_verifying_key;
+use drypt_node::{Node, producer_commitment};
+use drypt_rpc::{Request, Response, Status, decode_response};
+use std::path::PathBuf;
+
+/// A per-test data directory, cleared first so a rerun starts clean.
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("drypt-finality-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+fn draft(node: &mut Node) -> String {
+    match node.handle(Request::Draft {
+        notes: Vec::new(),
+        nullifiers: Vec::new(),
+        mints: Vec::new(),
+        renounces: Vec::new(),
+    }) {
+        Response::Drafted { block, .. } => block,
+        other => panic!("a draft was expected, got {other:?}"),
+    }
+}
+
+fn status(node: &mut Node) -> Status {
+    match node.handle(Request::Status) {
+        Response::Status(status) => status,
+        other => panic!("a status was expected, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_relayed_attestation_completes_the_quorum_and_the_head_survives_a_restart() {
+    let chain = [3u8; 32];
+    let mut keys = [
+        (dsa_verifying_key(&[1u8; 32]), [1u8; 32]),
+        (dsa_verifying_key(&[2u8; 32]), [2u8; 32]),
+    ];
+    // Turns rotate in the sorted commitment order, so height 1 belongs to the
+    // larger commitment: the other validator's attestation is the relayed one.
+    keys.sort_by_key(|entry| producer_commitment(&entry.0));
+    let (other_key, other_seed) = &keys[0];
+    let (owner_key, owner_seed) = &keys[1];
+
+    let dir = scratch("restart");
+    let mut node = Node::open_with_chain(&dir, chain).expect("open");
+    node.set_producers(vec![owner_key.clone(), other_key.clone()]);
+    node.set_producer_seed(Some(*owner_seed));
+    let block = draft(&mut node);
+    assert!(matches!(
+        node.handle(Request::Submit { block }),
+        Response::Submitted { .. }
+    ));
+    // The producer's own attestation is one of two: no quorum, no head.
+    assert_eq!(status(&mut node).finalized_height, None);
+
+    let height = node.height();
+    let attestation = Attestation::sign(chain, node.ledger().tip(), height, other_seed);
+    match node.handle(Request::Attest {
+        attestation: hex::encode(attestation.encode()),
+    }) {
+        Response::Attested {
+            height: named,
+            finalized_height,
+        } => {
+            assert_eq!(named, height);
+            assert_eq!(finalized_height, Some(height));
+        }
+        other => panic!("an attested answer was expected, got {other:?}"),
+    }
+    drop(node);
+
+    let mut reopened = Node::open_with_chain(&dir, chain).expect("reopen");
+    assert_eq!(status(&mut reopened).finalized_height, Some(height));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_malformed_attestation_is_a_parameter_error_not_a_panic() {
+    let mut node = Node::new();
+    let answer: Response = decode_response(
+        &node.handle_json(r#"{"method":"attest","params":{"attestation":"zz"}}"#),
+    )
+    .expect("a contract response");
+    match answer {
+        Response::Error(error) => assert_eq!(error.code, -32602),
+        other => panic!("an error was expected, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_attestation_for_a_block_the_node_does_not_hold_is_ignored() {
+    let chain = [5u8; 32];
+    let seed = [9u8; 32];
+    let mut node = Node::new_with_chain(chain);
+    node.set_producers(vec![dsa_verifying_key(&seed)]);
+    let attestation = Attestation::sign(chain, [0xAA; 32], 1, &seed);
+    match node.handle(Request::Attest {
+        attestation: hex::encode(attestation.encode()),
+    }) {
+        Response::Attested {
+            height,
+            finalized_height,
+        } => {
+            assert_eq!(height, 1);
+            assert_eq!(finalized_height, None, "an unknown block is never finalized");
+        }
+        other => panic!("an attested answer was expected, got {other:?}"),
+    }
+}

@@ -126,6 +126,8 @@ struct ServeOptions {
     producers: Vec<String>,
     /// This node's producing seed (hex), when it is one of them.
     producer_seed: Option<String>,
+    /// The genesis digest (hex) the network published, when one is pinned.
+    genesis_digest: Option<String>,
     /// The address the peer-to-peer listener binds, when networking is on.
     p2p: Option<String>,
     /// Seed peers (`host:port`), resolved through DNS on every start.
@@ -180,6 +182,9 @@ fn serve_options(
         producer_seed: std::env::var("DRYPT_PRODUCER_SEED")
             .ok()
             .filter(|seed| !seed.is_empty()),
+        genesis_digest: std::env::var("DRYPT_GENESIS_DIGEST")
+            .ok()
+            .filter(|digest| !digest.is_empty()),
         p2p: None,
         seeds: Vec::new(),
         cors_origins: Vec::new(),
@@ -219,6 +224,10 @@ fn serve_options(
             }
             "--producer-seed" => {
                 options.producer_seed = Some(args.next().ok_or("--producer-seed needs a seed")?);
+            }
+            "--genesis-digest" => {
+                options.genesis_digest =
+                    Some(args.next().ok_or("--genesis-digest needs a digest")?);
             }
             "--p2p" => {
                 options.p2p = Some(args.next().ok_or("--p2p needs an address")?);
@@ -302,6 +311,8 @@ fn print_help() {
     println!("                        --chain-id names the network (default devnet);");
     println!("                        --producer restricts block production to the named keys,");
     println!("                        --producer-seed is this node's key (or DRYPT_PRODUCER_SEED)");
+    println!("                        --genesis-digest pins the network's published genesis");
+    println!("                        (or DRYPT_GENESIS_DIGEST)");
     println!("                        --cors-origin lets one more web origin call the API");
     println!("                        (or DRYPT_CORS_ORIGINS, comma-separated; never *)");
     println!("                        --price-policy requires /vault prices to be signed");
@@ -2553,6 +2564,7 @@ fn run_serve(options: ServeOptions) -> Result<(), String> {
         chain,
         producers,
         producer_seed,
+        genesis_digest,
         p2p,
         seeds,
         cors_origins,
@@ -2592,7 +2604,11 @@ fn run_serve(options: ServeOptions) -> Result<(), String> {
         chain_id,
         &producers,
         producer_seed.as_deref(),
+        genesis_digest.as_deref(),
     )?));
+    if let Ok(state) = state.lock() {
+        println!("  genesis       {}", hex::encode(state.node.genesis_digest()));
+    }
     if !cors_origins.is_empty() {
         state
             .lock()
@@ -2659,7 +2675,14 @@ fn run_serve(options: ServeOptions) -> Result<(), String> {
 /// Builds the served state: the node (durable with a data dir) plus the two
 /// sandbox engines, replayed from their journal when one exists.
 fn serve_state(data_dir: Option<&Path>, token: Option<String>) -> Result<ServeState, String> {
-    serve_state_on(data_dir, token, network_id(&Blake3Hasher, "devnet"), &[], None)
+    serve_state_on(
+        data_dir,
+        token,
+        network_id(&Blake3Hasher, "devnet"),
+        &[],
+        None,
+        None,
+    )
 }
 
 /// Opens the node's state on the network `chain_id` names, then applies the
@@ -2670,6 +2693,7 @@ fn serve_state_on(
     chain_id: [u8; 32],
     producers: &[String],
     producer_seed: Option<&str>,
+    genesis_digest: Option<&str>,
 ) -> Result<ServeState, String> {
     let node = match data_dir {
         Some(dir) => RpcNode::open_with_chain(dir, chain_id).map_err(|error| error.to_string())?,
@@ -2690,6 +2714,14 @@ fn serve_state_on(
         node.set_producer_seed(Some(seed));
     }
     node.verify_producers()?;
+    if let Some(raw) = genesis_digest {
+        let expected: [u8; 32] = hex::decode(raw)
+            .map_err(|_| "--genesis-digest is not hex".to_owned())?
+            .as_slice()
+            .try_into()
+            .map_err(|_| "--genesis-digest must be 32 bytes".to_owned())?;
+        node.check_genesis(expected)?;
+    }
     let engine = StableEngine::new(Params::default()).map_err(|error| error.to_string())?;
     let (actions, journal) = match data_dir {
         Some(dir) => {
@@ -3368,6 +3400,8 @@ mod tests {
             "abcd",
             "--producer-seed",
             "00ff",
+            "--genesis-digest",
+            "0011",
             "--cors-origin",
             "https://portal.drypt.network/",
         ]
@@ -3380,6 +3414,7 @@ mod tests {
         assert_eq!(parsed.chain, "testnet");
         assert_eq!(parsed.producers, vec!["abcd".to_owned()]);
         assert_eq!(parsed.producer_seed.as_deref(), Some("00ff"));
+        assert_eq!(parsed.genesis_digest.as_deref(), Some("0011"));
         assert_eq!(
             parsed.cors_origins,
             vec!["https://portal.drypt.network".to_owned()],
@@ -3392,6 +3427,8 @@ mod tests {
         assert!(serve_options(missing_peer, None).is_err());
         let missing_chain = ["--chain-id"].into_iter().map(String::from);
         assert!(serve_options(missing_chain, None).is_err());
+        let missing_genesis = ["--genesis-digest"].into_iter().map(String::from);
+        assert!(serve_options(missing_genesis, None).is_err());
         let missing_origin = ["--cors-origin"].into_iter().map(String::from);
         assert!(serve_options(missing_origin, None).is_err());
 

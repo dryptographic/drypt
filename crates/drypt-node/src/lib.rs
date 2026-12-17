@@ -9,7 +9,7 @@
 use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
 use drypt_asset::{Asset, AssetError, AssetId, Mint, Registry, Renounce};
-use drypt_consensus::{Attestation, Finality, ValidatorSet};
+use drypt_consensus::{Attestation, Finality, ValidatorSet, genesis_digest};
 use drypt_crypto::{Blake3Hasher, dsa_sign, dsa_verify, dsa_verifying_key, hash_parts};
 use drypt_ledger::{Block, Ledger, NodeHasher, ValidatorChange, network_id};
 use drypt_rpc::{
@@ -504,6 +504,7 @@ impl Node {
                 renounces,
             } => self.draft(&notes, &nullifiers, &mints, &renounces),
             Request::Submit { block } => self.submit(&block),
+            Request::Attest { attestation } => self.attestation(&attestation),
         }
     }
 
@@ -893,6 +894,48 @@ impl Node {
         match &mut self.finalized_head {
             Some(head) => head.store(block, height).map_err(|error| error.to_string()),
             None => Ok(()),
+        }
+    }
+
+    /// The genesis this node was configured for: its chain id and validator
+    /// set. Two networks sharing a chain id but not an authority differ here.
+    pub fn genesis_digest(&self) -> [u8; 32] {
+        genesis_digest(self.ledger.chain_id(), &self.validators)
+    }
+
+    /// Fails unless the configured genesis matches the published digest.
+    pub fn check_genesis(&self, expected: [u8; 32]) -> Result<(), String> {
+        let actual = self.genesis_digest();
+        if actual == expected {
+            Ok(())
+        } else {
+            Err(format!(
+                "genesis digest mismatch: this node is {} but the network published {}",
+                hex::encode(actual),
+                hex::encode(expected)
+            ))
+        }
+    }
+
+    /// Relays one attestation from the wire. A malformed one is a parameter
+    /// error and an unknown block is ignored, so relaying can never panic or
+    /// advance finality past the chain this node holds.
+    fn attestation(&mut self, raw: &str) -> Response {
+        let bytes = match hex::decode(raw) {
+            Ok(bytes) => bytes,
+            Err(_) => return Response::Error(RpcError::new(-32602, "attestation is not hex")),
+        };
+        let attestation = match Attestation::decode(&bytes) {
+            Ok(attestation) => attestation,
+            Err(error) => return Response::Error(RpcError::new(-32602, error.to_string())),
+        };
+        let height = attestation.height;
+        if let Err(error) = self.record_attestation(attestation) {
+            return Response::Error(RpcError::new(-32000, error));
+        }
+        Response::Attested {
+            height,
+            finalized_height: self.finality.finalized().map(|(_, height)| height),
         }
     }
 }

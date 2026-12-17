@@ -99,7 +99,8 @@ pub fn receive_card_message(
 /// 2: /directory and the asset mark action
 /// 3: the series method and observed-at on block heads
 /// 4: the finalized head on status
-pub const API_LEVEL: u32 = 4;
+/// 5: the attest method
+pub const API_LEVEL: u32 = 5;
 
 /// A request from a client to a drypt node.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,6 +138,10 @@ pub enum Request {
     },
     /// Submit an encoded block.
     Submit { block: String },
+    /// Relay one encoded attestation (hex) for a block this node holds. A
+    /// validator signs the block it applied; any node forwards it, and only a
+    /// quorum of the configured validators can advance the finalized head.
+    Attest { attestation: String },
 }
 
 /// A response from a drypt node.
@@ -153,6 +158,12 @@ pub enum Response {
     Asset(Option<AssetView>),
     Drafted { block: String, height: u64 },
     Submitted { block_id: String },
+    /// An attestation was relayed. `height` is the block it names, and
+    /// `finalized_height` is the head after quorum, if any.
+    Attested {
+        height: u64,
+        finalized_height: Option<u64>,
+    },
     Error(RpcError),
 }
 

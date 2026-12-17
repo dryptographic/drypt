@@ -240,7 +240,7 @@ export function rpcDetail(error: unknown): string {
 }
 
 /** The HTTP surface this portal needs from a node. */
-export const NODE_API = 3;
+export const NODE_API = 5;
 
 /** Liveness (`GET /health`), plus the wire protocol and API level. */
 export async function fetchHealth(): Promise<{

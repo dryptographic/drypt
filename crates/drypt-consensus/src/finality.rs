@@ -103,6 +103,20 @@ impl ValidatorSet {
     }
 }
 
+/// The identity of a network's genesis: its chain id and the validators that
+/// may produce its first blocks.
+///
+/// A chain id is a name hashed from a string, so two networks can share one
+/// while differing in authority. This digest commits to both, and a node
+/// refuses to serve when the genesis it was configured for differs from the
+/// one the network published. Keys are held in commitment order, so the digest
+/// does not depend on the order they were configured in.
+pub fn genesis_digest(chain_id: Node, validators: &ValidatorSet) -> Node {
+    let mut parts: Vec<&[u8]> = vec![b"drypt-genesis-v1", &chain_id];
+    parts.extend(validators.keys().iter().map(Vec::as_slice));
+    hash_parts(b"drypt/genesis/v1", &parts)
+}
+
 /// One validator's signed statement that it has seen `block` at `height`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attestation {
