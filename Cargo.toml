@@ -53,6 +53,7 @@ drypt-crypto = { path = "crates/drypt-crypto" }
 drypt-ledger = { path = "crates/drypt-ledger" }
 drypt-note = { path = "crates/drypt-note" }
 drypt-wallet = { path = "crates/drypt-wallet" }
+drypt-governance = { path = "crates/drypt-governance" }
 drypt-node = { path = "crates/drypt-node" }
 drypt-oracle = { path = "crates/drypt-oracle" }
 drypt-rpc = { path = "crates/drypt-rpc" }

@@ -1,8 +1,8 @@
 # ADR 0014: Parameter governance (a proposal, a timelock, an activation height)
 
-- Status: accepted for the registry, the quorum and the activation rule;
-  proposed for the chain section, the engine's live parameters and the portal
-  view
+- Status: accepted for the registry, the quorum, the activation rule and the
+  stable engine's risk parameters; proposed for the chain section and the
+  portal view
 - Gate: none claimed; the registry is a tested library, and no running engine
   reads it yet
 - Related: ADR 0011 (the policy quorum), `GOVERNANCE.md`,
@@ -51,7 +51,18 @@ proposal per parameter to reason about.
 changed; each new value's `since` is the activation height, never the height
 the proposal was made at.
 
-## Decision 3: invariants are not ordinary parameters
+## Decision 3: the rule that governs is not itself governed
+
+`drypt-consensus`'s `quorum(size) = 2*size/3 + 1` is a compile-time constant,
+and it stays one. Letting a quorum change the quorum function is circular: the
+threshold that decides the question would be the thing being decided. The same
+holds for the consensus constants and the block format: changing them is a
+protocol version, reviewed as code, not a governed value. What governance
+covers is the parameters *below* that line: the stable engine's risk numbers
+(`drypt-stable::RISK_PARAMETERS`), and later the validator set and the price
+policy.
+
+## Decision 4: invariants are not ordinary parameters
 
 The manifest's invariants (Article 14) are not tuned: a policy for them should
 use `Policy::with_threshold` at unanimity or near it, and the activation
@@ -59,28 +70,46 @@ window should be long. The registry allows this because the threshold is a
 property of the policy, not of the registry; the choice of policy is the
 serious part.
 
+## What the engine does with a registry
+
+`Params::from_governance(&Governance)` reads all five risk parameters by name
+and refuses a registry that governs only some of them
+(`Error::UngovernedParameter`), then validates the set: a governed number is
+still held to the invariants (`liquidation_ratio < min_collateral_ratio`, fees
+below one, a non-zero price bound). `StableEngine::from_governance` builds from
+it, and `StableEngine::govern(&mut self, params)` applies an activated set to a
+live engine without touching a vault.
+
+That last method is the seam, and it is deliberately caller-driven: the
+engine does not consult the registry on every call. Governance decides *when* a
+value is in force (its activation height); the engine decides *whether* it is
+safe, and keeps the old set if it is not. Who calls `govern` at which height is
+a consensus question, not a library one.
+
 ## What is not done, and why
 
 - **No chain section.** A proposal is not in a block: `drypt-ledger` has no
   governance records and no root for them. Issuance records travel as opaque
   bytes with their own root; governance needs the same treatment plus a
   registry the ledger can replay.
-- **No engine reads it.** `drypt-stable::StableEngine` takes `Params` at
-  construction and its accounting state depends on them; changing a parameter
-  under a live vault is a consensus problem (which height, which state, what
-  happens to open positions), not a UI one. The registry is the record, not
-  yet the switch.
+- **No activation at a consensus height.** Nothing calls `govern` from the
+  node: the registry is not replicated state, so a parameter change today is a
+  local act on a local engine.
 - **No portal view.** `portal/src/screens/settings.ts` shows settings; a
   proposals view needs a served surface first.
 
-The registry is deliberately independent of all three: it is the piece that is
-right today, and wiring it is a separate decision with its own risks.
+Each is a separate decision with its own risks; the registry and the engine
+bridge are the pieces that are right today.
 
 ## Consequences
 
 - A parameter change has a canonical, signed, auditable record type with a
   timelock, and the code that accepts one is tested (quorum, duplicates,
   forgery, supersession, activation).
-- Until it is wired, "no single admin" is a property of the design and of the
-  issuance policy, not of the running parameter values. The commons table
+- The stable engine can now be built from, and changed by, the registry, and a
+  governed value that would break an invariant is refused like any other
+  (`crates/drypt-stable/src/lib.rs` tests).
+- Until the chain section exists, "no single admin" is a property of the
+  design, of the issuance policy and of the engine bridge, not of a replicated
+  parameter history. The commons table
   (`docs/adr/0015-the-commons-invariants.md`, O5) says exactly that.

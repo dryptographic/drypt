@@ -761,7 +761,16 @@ export function mountAssets(root: HTMLElement): () => void {
 
       say(`Minting ${draft.supply} ${draft.symbol} (${group(BigInt(units))} base units)…`);
       if (created.policy.length > 0 && seed) {
-        const minted = await mintIssued(session.wallet, created, seed, units);
+        // Every approval this browser can sign, in policy order. The wasm
+        // helper re-checks the threshold; checking it first turns a node
+        // refusal into a sentence naming what is missing.
+        const seeds = seedsFor(created);
+        if (seeds.length < created.threshold) {
+          throw new Error(
+            `This coin needs ${created.threshold} of ${created.policy.length} approvals, and this browser holds ${seeds.length} of its keys. Mint from a browser with more of them.`,
+          );
+        }
+        const minted = await mintIssued(session.wallet, created, seeds, units);
         if (minted.warning) warnings.push(minted.warning);
         if (readPendingMarks()[created.id]) {
           // The key can still publish the mark, so the mint stays open:
@@ -771,7 +780,7 @@ export function mountAssets(root: HTMLElement): () => void {
           );
         } else {
           say(`Fixing ${draft.symbol}'s supply…`);
-          await renounce(created, [seed]);
+          await renounce(created, seeds);
         }
       } else {
         const minted = await asset({
@@ -812,7 +821,7 @@ export function mountAssets(root: HTMLElement): () => void {
   async function mintIssued(
     wallet: WasmWallet,
     entry: AssetView,
-    seed: string,
+    seeds: string[],
     raw: string,
   ): Promise<{ note: MintedNote; warning: string | null }> {
     if (entry.policy.length === 0) throw new Error("This coin has no issuance policy.");
@@ -834,7 +843,7 @@ export function mountAssets(root: HTMLElement): () => void {
       throw new Error("The sealed note does not open to the commitment it was minted at.");
     }
     const signed = await signMint({
-      seed,
+      seeds,
       descriptor: descriptorRequest(entry),
       amount: raw,
       commitment: sealed.commitment,

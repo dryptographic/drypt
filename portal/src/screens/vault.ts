@@ -164,6 +164,13 @@ function shareWad(state: VaultState): string | null {
   return ((BigInt(state.pool_share.stable) * 10n ** 18n) / pool).toString();
 }
 
+/** Where the unit price came from, in words the reader can act on. */
+function priceSource(source: VaultState["price_source"]): string {
+  return source.kind === "caller"
+    ? "caller-supplied, unproven"
+    : `quorum median of ${source.feeders} feeders`;
+}
+
 function stateView(state: VaultState): HTMLElement {
   const share = shareWad(state);
   const fill = share === null ? 0 : Math.min((Number(BigInt(share)) / 1e18) * 100, 100);
@@ -183,6 +190,7 @@ function stateView(state: VaultState): HTMLElement {
     ["your collateral", state.pool_share ? formatWad(state.pool_share.collateral) : "0"],
     ["unit outstanding", formatWad(state.total_debt)],
     ["unit price", `$${formatWad(state.price)}`],
+    ["price source", priceSource(state.price_source)],
   ];
   for (const [name, value] of pairs) {
     stats.append(el("div", { class: "pair" }, el("dt", {}, name), el("dd", {}, value)));

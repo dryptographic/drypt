@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 26/255 tasks open · updated 2026-12-17T09:16:24.013Z
+> dabba perpetual ledger — 26/255 tasks open · updated 2026-12-17T09:33:31.096Z
 
 ## Goal
 
@@ -634,6 +634,14 @@ audit and a push (no remote in this sandbox).
 
 ## Log
 
+### 2026-12-17T09:33:31.096Z — session close (write)
+- closed by: prose · tasks 229/255 done
+- What remains of the plan cannot be honestly completed without you: **G0** (binding the public mint amount to the hidden note amount) needs the range/conservation proof system, which the tree does not 
+
+### 2026-12-17T09:18:48.812Z — session close (write)
+- closed by: prose · tasks 229/255 done
+- - **Commit**: `992560e` on `feat/molecular-network` — 50 files, +4086/−450, including the new `drypt-oracle` and `drypt-governance` crates, ADRs 0010–0015, and the 0009→0010 rename. - **Push**: to `or
+
 ### 2026-12-17T09:16:24.013Z — session close (write)
 - closed by: done · tasks 229/255 done
 - Closed the virtual-reserve item from the handoff, end to end and verified. - Amm now carries virtual depth: open_with_virtual prices against reserve + virtual, every payout is capped at the real reser
@@ -798,15 +806,3 @@ audit and a push (no remote in this sandbox).
 ### 2026-12-15T12:12:28.026Z — session close (write)
 - closed by: pause · tasks 167/180 done
 - paused after 15 iterations
-
-### 2026-12-15T11:55:00.770Z — session close (write)
-- closed by: done · tasks 167/180 done
-- Shipped the node lifecycle, the headless supervisor, the @handle directory and the walkthrough, four commits on main, all checks green. **Node lifecycle**, Opening the desktop app already makes the 
-
-### 2026-12-15T11:48:21.469Z — session close (think)
-- closed by: done · tasks 167/174 done
-- Spec locked for direction 01 (Hydrologic), but nothing is on disk — this session is read-only, so I could not create `assets/animation/`, render frames, or encode the loop.: Delivered instead: the fu
-
-### 2026-12-15T11:40:23.208Z — session close (think)
-- closed by: pause · tasks 167/174 done
-- paused after 5 iterations

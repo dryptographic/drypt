@@ -7,4 +7,9 @@ license.workspace = true
 description = "USD-first stable unit engine for drypt"
 
 [dependencies]
+drypt-governance.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+drypt-asset.workspace = true
+drypt-crypto.workspace = true

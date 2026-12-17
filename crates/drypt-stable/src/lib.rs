@@ -13,6 +13,7 @@
 
 use std::collections::BTreeMap;
 
+use drypt_governance::{Governance, parameter_id};
 use thiserror::Error;
 
 /// Fixed-point scale: one unit is 1e18.
@@ -114,6 +115,16 @@ pub struct Params {
     pub max_price: u128,
 }
 
+/// The governed names of the engine's risk parameters, one per field of
+/// [`Params`], in the order [`Params::entries`] returns them.
+pub const RISK_PARAMETERS: [&str; 5] = [
+    "stable.min_collateral_ratio",
+    "stable.liquidation_ratio",
+    "stable.liquidation_penalty",
+    "stable.redemption_fee",
+    "stable.max_price",
+];
+
 impl Default for Params {
     fn default() -> Self {
         Self {
@@ -127,6 +138,45 @@ impl Default for Params {
 }
 
 impl Params {
+    /// The risk parameters as `(governed name, value)` pairs, in the order of
+    /// [`RISK_PARAMETERS`].
+    ///
+    /// A caller seeding a registry walks this list: register
+    /// `parameter_id(name)` under the engine's policy with `value` as the
+    /// initial setting, and the registry starts from what the engine runs.
+    pub fn entries(&self) -> [(&'static str, u128); 5] {
+        [
+            (RISK_PARAMETERS[0], self.min_collateral_ratio),
+            (RISK_PARAMETERS[1], self.liquidation_ratio),
+            (RISK_PARAMETERS[2], self.liquidation_penalty),
+            (RISK_PARAMETERS[3], self.redemption_fee),
+            (RISK_PARAMETERS[4], self.max_price),
+        ]
+    }
+
+    /// Reads every risk parameter from `governance` and validates the result.
+    ///
+    /// A registry that does not govern all five is refused by name, and the
+    /// set is validated exactly as a hand-built one is: governance may change
+    /// a number, never the invariants that make it safe.
+    pub fn from_governance(governance: &Governance) -> Result<Self, Error> {
+        let mut values = [0u128; RISK_PARAMETERS.len()];
+        for (value, name) in values.iter_mut().zip(RISK_PARAMETERS) {
+            *value = governance
+                .value(&parameter_id(name))
+                .ok_or(Error::UngovernedParameter(name))?;
+        }
+        let params = Self {
+            min_collateral_ratio: values[0],
+            liquidation_ratio: values[1],
+            liquidation_penalty: values[2],
+            redemption_fee: values[3],
+            max_price: values[4],
+        };
+        params.validate()?;
+        Ok(params)
+    }
+
     /// Rejects parameter sets that would make the system unsafe.
     pub fn validate(&self) -> Result<(), Error> {
         if self.liquidation_ratio == 0
@@ -195,6 +245,8 @@ pub struct PoolShare {
 pub enum Error {
     #[error("invalid parameters")]
     InvalidParams,
+    #[error("risk parameter {0} is not governed")]
+    UngovernedParameter(&'static str),
     #[error("vault already exists")]
     VaultExists,
     #[error("vault does not exist")]
@@ -236,6 +288,13 @@ pub struct StableEngine {
 }
 
 impl StableEngine {
+    /// Builds an engine from the parameters in force in `governance`.
+    ///
+    /// See [`Params::from_governance`] for what the registry must contain.
+    pub fn from_governance(governance: &Governance) -> Result<Self, Error> {
+        Self::new(Params::from_governance(governance)?)
+    }
+
     pub fn new(params: Params) -> Result<Self, Error> {
         params.validate()?;
         Ok(Self {
@@ -246,6 +305,17 @@ impl StableEngine {
             total_debt: 0,
             total_collateral: 0,
         })
+    }
+
+    /// Applies an activated parameter set, keeping every vault.
+    ///
+    /// Governance decides *when* a change is in force; the engine still
+    /// decides *whether* it is safe, by the same validation construction
+    /// uses, and leaves the old set in place when it is not.
+    pub fn govern(&mut self, params: Params) -> Result<(), Error> {
+        params.validate()?;
+        self.params = params;
+        Ok(())
     }
 
     pub fn params(&self) -> Params {
@@ -1033,6 +1103,111 @@ mod tests {
         assert_eq!(e.pool().stable, 100 * WAD);
         assert_eq!(e.pool().collateral, u128::MAX - 1);
         assert_accounting(&e);
+    }
+
+    use drypt_asset::{Approval, Policy};
+    use drypt_governance::Proposal;
+
+    const GOVERNING_SEEDS: [[u8; 32]; 4] = [[1u8; 32], [2u8; 32], [3u8; 32], [4u8; 32]];
+
+    fn governing_policy() -> Policy {
+        Policy::new(
+            GOVERNING_SEEDS
+                .map(|seed| drypt_asset::issuer_key(&drypt_crypto::dsa_verifying_key(&seed))),
+        )
+        .expect("policy")
+    }
+
+    /// A registry governing every risk parameter, seeded from the defaults.
+    fn governed() -> Governance {
+        let mut governance = Governance::new();
+        for (name, value) in Params::default().entries() {
+            governance
+                .register(parameter_id(name), governing_policy(), value)
+                .expect("register");
+        }
+        governance
+    }
+
+    /// A proposal to set `name` to `value` at `activate`, signed by a quorum.
+    fn governed_change(name: &str, value: u128, activate: u64) -> Proposal {
+        let parameter = parameter_id(name);
+        let message = Proposal::message(&parameter, value, activate);
+        let mut approvals: Vec<Approval> = GOVERNING_SEEDS[..3]
+            .iter()
+            .map(|seed| Approval::sign(seed, &message))
+            .collect();
+        approvals.sort_by_key(Approval::commitment);
+        Proposal {
+            parameter,
+            value,
+            activate_height: activate,
+            approvals,
+        }
+    }
+
+    #[test]
+    fn a_governed_change_reaches_the_engine_only_when_activated() {
+        let mut governance = governed();
+        let mut engine = StableEngine::from_governance(&governance).expect("engine");
+        assert_eq!(engine.params(), Params::default());
+
+        let value = 10 * WAD;
+        let activate = 20;
+        governance
+            .propose(governed_change("stable.max_price", value, activate), 1)
+            .expect("proposal");
+        // Proposed is not in force: the registry still yields the old bound.
+        assert_eq!(
+            Params::from_governance(&governance).expect("params").max_price,
+            u128::MAX
+        );
+
+        assert_eq!(
+            governance.activate(activate),
+            vec![(parameter_id("stable.max_price"), value)]
+        );
+        engine
+            .govern(Params::from_governance(&governance).expect("params"))
+            .expect("govern");
+        assert_eq!(engine.params().max_price, value);
+    }
+
+    #[test]
+    fn a_registry_that_does_not_govern_every_parameter_is_refused() {
+        let mut governance = Governance::new();
+        governance
+            .register(parameter_id("stable.max_price"), governing_policy(), 1)
+            .expect("register");
+        assert_eq!(
+            Params::from_governance(&governance),
+            Err(Error::UngovernedParameter("stable.min_collateral_ratio"))
+        );
+    }
+
+    #[test]
+    fn governance_cannot_make_the_parameters_unsafe() {
+        let mut governance = governed();
+        let min = Params::default().min_collateral_ratio;
+        governance
+            .propose(governed_change("stable.liquidation_ratio", min, 10), 1)
+            .expect("proposal");
+        governance.activate(10);
+        assert_eq!(
+            Params::from_governance(&governance),
+            Err(Error::InvalidParams)
+        );
+    }
+
+    #[test]
+    fn an_engine_keeps_its_parameters_when_a_governed_set_is_unsafe() {
+        let mut engine = StableEngine::new(Params::default()).expect("engine");
+        let unsafe_params = Params {
+            liquidation_ratio: Params::default().min_collateral_ratio,
+            ..Params::default()
+        };
+        assert_eq!(engine.govern(unsafe_params), Err(Error::InvalidParams));
+        assert_eq!(engine.params(), Params::default());
     }
 
     #[test]
