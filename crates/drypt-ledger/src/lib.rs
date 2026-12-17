@@ -586,6 +586,9 @@ pub enum LedgerError {
     ValidatorExists(Node),
     /// A block removes a validator that is not active.
     ValidatorUnknown(Node),
+    /// A block removed every validator: an empty set disables the producer
+    /// check, so a chain may never be emptied by a block.
+    ValidatorSetEmpty,
 }
 
 impl fmt::Display for LedgerError {
@@ -649,6 +652,7 @@ impl fmt::Display for LedgerError {
             Self::ValidatorUnknown(n) => {
                 write!(f, "validator {} is not active", hex32(n))
             }
+            Self::ValidatorSetEmpty => write!(f, "the block removes the last validator"),
         }
     }
 }
@@ -759,6 +763,11 @@ fn apply_changes(
                 }
             }
         }
+    }
+    // An empty set means "no producer authority" downstream, which the node
+    // reads as an open network: a block may never empty a set that had members.
+    if next.is_empty() && !validators.is_empty() {
+        return Err(LedgerError::ValidatorSetEmpty);
     }
     Ok(next)
 }
@@ -1181,12 +1190,15 @@ mod tests {
             LedgerError::ValidatorUnknown([7u8; 32])
         );
 
-        // Removal is a change like any other.
-        let block = ledger
-            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Remove([1u8; 32])])
-            .expect("draft");
-        ledger.apply(&block).expect("apply");
-        assert!(ledger.validators().is_empty());
+        // Removal is a change like any other, but the last validator cannot
+        // be removed: an empty set disables the producer check entirely.
+        assert_eq!(
+            ledger
+                .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Remove([1u8; 32])])
+                .expect_err("the last validator stays"),
+            LedgerError::ValidatorSetEmpty
+        );
+        assert!(ledger.validators().contains(&[1u8; 32]));
     }
 
     #[test]
