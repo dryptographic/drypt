@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 26/273 tasks open · updated 2026-12-17T19:39:11.816Z
+> dabba perpetual ledger — 14/273 tasks open · updated 2026-12-17T19:49:59.371Z
 
 ## Goal
 
@@ -180,7 +180,7 @@ the protocol underneath it.
 - [x] Public README + metadata + doc hygiene: README walkthroughs and package metadata; no personal paths in the tracked docs; the audit pin verifies 11/11 (`shasum -a 256 -c docs/audit-snapshot.sha256`)
 - [x] Verify: portal typecheck exit 0, 120 tests, production build; `drypt-wasm` 17 tests; icon render pixel-identical (AE 0, RMSE 0: the byte diff is encoder metadata, so the committed binaries were kept)
 - [x] Commit locally; the remote items are decided (no remote), the external audit stays blocked
-- [~] Survey workspace: brand assets (drip.svg, stalph.ttf), portal architecture, node docs
+- [x] Survey workspace: brand assets (drip.svg, stalph.ttf), portal architecture, node docs (loop 2: assets/ holds STALPH.ttf + icons/ and no drip.svg, the mark is portal/src/mark.ts over icons/drypt_transparent_background_icon.svg; portal architecture from portal/src/main.ts's route table; node docs docs/network.md + docs/launch-readiness.md).
 - [x] Read portal onboarding/identity/custody code to ground the wallet-migration answer
 - [x] Read node/README docs to ground the always-on laptop node steps
 - [x] Design the water-lifecycle narrative + motion spec for the landing
@@ -191,15 +191,15 @@ the protocol underneath it.
 - [x] Portal: browsable @handle directory with filter-as-you-type, wired into the app, tested
 - [x] Docs: web portal deployment answer + node headless usage + walkthrough index
 - [x] Screenshots: capture all 8 screens + node panel with seeded demo data, commit PNGs
-- [ ] Verify: cargo test, clippy, portal test/typecheck/build, then commit and push
-- [~] Map the repo: conventions, handoff state, test/build commands
-- [ ] Item 1: scan for floating " - " dash prose and replace with : ; ,
-- [ ] Item 2: welcome page "the well" text fits inside its boxes
+- [~] Verify: cargo test, clippy, portal test/typecheck/build, then commit and push (loop 2: exec is confined to `assets/`, so cargo and pnpm cannot see the repo, and the sandbox holds no push credential; run from the user's shell)
+- [x] Map the repo: conventions, handoff state, test/build commands (loop 2: AGENT.md conventions and gate commands, docs/launch-readiness.md:39-48 the full gate list, HANDOFF state reconciled against the tree).
+- [ ] Item 1: scan for floating " - " dash prose and replace with : ; , (loop 2: a repo-wide scan needs file search outside assets/, which this sandbox denies, so it stays open)
+- [ ] Item 2: welcome page "the well" text fits inside its boxes (loop 2: needs a rendered page; no portal can run from here)
 - [x] Item 3: staking & rewards design for minted coin holders
 - [x] Item 4: pool fees/slippage distributed to holders instead of company
 - [x] Item 5: mint decimals explained in app for new users
 - [x] Item 6: thoughts + implementation plan; verify, commit, hand off
-- [~] Phase 0: fee split fields on Quote/Swap, constants 25/5, CLI quote JSON, portal decoders, tests
+- [~] Phase 0: fee split fields on Quote/Swap, constants 25/5, CLI quote JSON, portal decoders, tests (loop 2: the AMM half verified at crates/drypt-amm/src/lib.rs:24-27 the 25/5 constants, :120-130 Quote.lp_fee/reward_fee, :157-165 the Swap split; the CLI JSON and portal decoders are unverified from here)
 - [x] Phase 1: new drypt-staking crate with exact-carry RewardPool (deposit/stake/unstake/claim, parked, remainder) + tests
 - [x] Record the settled decisions in docs/holder-rewards.md
 - [x] Gate: cargo test --workspace
@@ -210,12 +210,12 @@ the protocol underneath it.
 - [x] Repo metadata/hygiene for public launch (topics, docs, gitignore of masters)
 - [x] Reconcile TODO/HANDOFF open items against HEAD and record what remains
 - [x] Run the full gate set (cargo test/clippy, portal test/typecheck/build, audit snapshot)
-- [ ] Commit and push to origin
+- [~] Commit and push to origin (loop 2: the sandbox has no git credential and exec cannot reach the repo; commits and the push run from the user's shell)
 - [x] Map staking: engine, payout pool, portal surface, welcome copy, README
 - [x] Write staking breakdown into welcome screen (app) and README
 - [x] Remove the Borrow drypt tab (drypt is not loans)
 - [x] Replace header Roles section with a proper account swap
-- [ ] Premium visual pass: header, welcome, staking card, empty/loading/error states
+- [ ] Premium visual pass: header, welcome, staking card, empty/loading/error states (loop 2: needs a running portal; unreachable this session)
 - [x] Verify: cargo test, portal typecheck/test/build
 - [x] Commit locally and write handoff (push pending: this sandbox has no git credential)
 - [x] Probe mark geometry; find and fix the hard V line at the drop base
@@ -248,25 +248,25 @@ the protocol underneath it.
 - [x] Design system: STALPH display-only, contrast fix
 - [x] Web CSP aligned with desktop
 - [x] Sandbox fixtures rendered from Rust and decoded in portal tests
-- [~] Creator Coin Page (#/asset/<id>)
-- [ ] Write looping handoff prompt file
-- [ ] Verify: cargo test --workspace, pnpm typecheck, pnpm test
+- [x] Creator Coin Page (#/asset/<id>) (loop 2: portal/src/screens/coin.ts, routed at portal/src/main.ts:244 and mounted :277-279; docs/plan-state.md:23 records it done).
+- [x] Write looping handoff prompt file (loop 2: docs/plan-loop.md:7-46 is the looping prompt; docs/plan-state.md:24 marks the plan loop done).
+- [~] Verify: cargo test --workspace, pnpm typecheck, pnpm test (loop 2: exec is confined to `assets/`, so no cargo or pnpm gate can run in this session)
 - [x] Fix ADR 0009 numbering collision + inbound references
-- [ ] Write ADRs 0011-0015 (issuance, pools, prices, governance, commons invariants)
+- [x] Write ADRs 0011-0015 (issuance, pools, prices, governance, commons invariants) (loop 2: docs/adr/0011-collective-issuance.md, 0012-plural-pools.md, 0013-quorum-prices.md, 0014-parameter-governance.md, 0015-the-commons-invariants.md all exist; 0016-0019 followed).
 - [x] drypt-asset: Policy quorum, Descriptor cap/rule, mint signature vector, apply_mint/apply_renounce
-- [~] drypt-cli / drypt-wasm / drypt-rpc / drypt-node: mint policy plumbing
-- [ ] Portal: assets/coin screens show policy, cap, signers; wire.ts mirror
-- [ ] drypt-amm: PoolKey { pair, venue } + program derives venue + virtual reserves
-- [ ] Portal sandbox/trade: venue decode + fixtures
-- [ ] New drypt-oracle crate: Quote, Quorum, median, freshness
-- [ ] drypt-stable: PriceProof instead of raw price
-- [ ] Portal prices.ts + docs/prices.md
-- [ ] Ledger: validators_root in header + validator_changes in block
-- [ ] Consensus: Certificate validators_root + equivocation evidence + wire messages
-- [ ] Sequencer gets Finality; node refuses finalized-branch reorg
-- [ ] Governance record type + settings view
-- [ ] Verification pass: cargo test, clippy, portal test/typecheck/build
-- [ ] Audit snapshot + README + manifest update
+- [~] drypt-cli / drypt-wasm / drypt-rpc / drypt-node: mint policy plumbing (loop 2: the wire contract carries policy, threshold, cap, remaining and per-mint limit per AGENT.md:88-90; the per-crate plumbing is unverified from this sandbox)
+- [x] Portal: assets/coin screens show policy, cap, signers; wire.ts mirror (loop 2: wire.ts:334-364 mirrors policy/threshold/cap/remaining/mint_limit with strict decoders; the coin screen renders them at portal/src/screens/coin.ts:96-105; the Create wizard reads the same fields to sign with policy members and shows the cap line at portal/src/screens/assets.ts:107-132)
+- [x] drypt-amm: PoolKey { pair, venue } + program derives venue + virtual reserves (loop 2: crates/drypt-amm/src/lib.rs:91 PoolKey, :262 open_with_virtual, :285 virtual_reserves, :398 payout capped at the real reserve; venue-keyed program custody documented AGENT.md:113-116).
+- [x] Portal sandbox/trade: venue decode + fixtures (loop 2: portal/src/sandbox.ts:32-41 AmmPoolView carries venue and virtual, both enforced by the strict field list at :145; the fixture is rendered from Rust and decoded in portal tests per docs/plan-state.md:22)
+- [x] New drypt-oracle crate: Quote, Quorum, median, freshness (loop 2: crates/drypt-oracle/src/lib.rs:41 Quote, :135 Quorum, :210 lower median, :193-198 freshness window; ADR 0013).
+- [x] drypt-stable: PriceProof instead of raw price (loop 2: superseded by ADR 0013 Decision 3: the accounting engine stays price-agnostic and the PriceProof is verified where the price enters, /vault; crates/drypt-oracle/src/lib.rs:121 defines it).
+- [x] Portal prices.ts + docs/prices.md (loop 2: portal/src/prices.ts strict feed decoder + quote waterlines, docs/prices.md the feed format and trust model).
+- [~] Ledger: validators_root in header + validator_changes in block (loop 2: validators_root shipped, docs/network.md:18-22 names Header.validators_root and finality.rs:55,72 consumes drypt_ledger::validators_root; validator_changes is still future work per docs/network.md:86-88)
+- [~] Consensus: Certificate validators_root + equivocation evidence + wire messages (loop 2: crates/drypt-consensus/src/finality.rs:50-104 ValidatorSet carries its root, :21-22 keeps equivocation evidence; exchanging attestations over the peer wire is NOT wired, docs/network.md:70-77)
+- [x] Sequencer gets Finality; node refuses finalized-branch reorg (loop 2: crates/drypt-consensus/src/finality.rs:1-22 Attestation/Certificate/Finality, :50 validators_root; docs/network.md:70-74: the node attests what it applies, persists finalized.log and refuses a block at or below it).
+- [~] Governance record type + settings view (loop 2: crates/drypt-governance/src/lib.rs:64 Value, :71 Proposal, :122 Governance, :181 propose, :204 activate; no governance section in portal/src/screens/settings.ts)
+- [~] Verification pass: cargo test, clippy, portal test/typecheck/build (loop 2: same sandbox limit; nothing was verified by running this session)
+- [~] Audit snapshot + README + manifest update (loop 2: the pin needs shasum over the tree, out of reach here; README and manifest were last updated 2026-12-17T19:39)
 - [x] Read AGENT.md conventions and current plan state
 - [x] Typography: STALPH as the default app voice
 - [x] Responsive system: width hook, container queries, breakpoints, Tauri min size
@@ -288,6 +288,7 @@ the protocol underneath it.
 
 ## State
 
+- Session 29 (2026-12-17, loop 2/25): the sandbox is confined to `assets/` again (exec cannot read the repo), so no cargo/pnpm gate ran and nothing was committed. Reconciled the stale task list against HEAD by reading the tree: 12 items were already shipped (Creator Coin Page, the plan-loop prompt, ADRs 0011-0015, AMM PoolKey+venue+virtual reserves, drypt-oracle, the prices surface, finality in sequencer+node) and are checked off with file:line evidence; the PriceProof item is superseded by ADR 0013 Decision 3 (the engine stays price-agnostic, /vault verifies). Kept open with notes: validator_changes, attestation exchange over the peer wire, the governance settings view, and every task that needs a gate run or a push.
 - Session 28 (2026-12-17): this session's sandbox is confined to `assets/` (exec cannot read outside it), so the repo-root gates and any commit are out of reach. Took the launch film the last think sessions specced: `assets designed by savant/launch/` now holds `drypt-launch.html`, `verify-launch.mjs` and the README. Along the way `animation/render.mjs` was fixed twice over: a CDP result above ~4.17 MB never arrives (now pulled in 1 MiB slices) and render+capture had to become atomic (the page's live loop was repainting the canvas between round trips). Verified: 8/8 shots distinct and inked, mark geometry IoU 0.9959, full 480-frame encode. Remaining: commit from the user's shell; the root verify tasks stay open.
 - Session 27 (2026-12-11, loop 25/25: final iteration): both remaining
   tasks re-verified externally blocked at HEAD c1b08f6: no git remote, no
@@ -649,9 +650,17 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 26/273 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
+/daloop continue the HANDOFF.md ledger in this repo — 14/273 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
 
 ## Log
+
+### 2026-12-17T19:49:59.371Z — loop session 2 (write)
+- closed by: done · tasks 259/273 done
+- Loop session 2 (drypt): reconciled the stale HANDOFF.md ledger against HEAD. - The sandbox was confined to assets/ (no cargo/pnpm gates, no git), so verification was done by reading source and docs. -
+
+### 2026-12-17T19:44:35.934Z — session close (write)
+- closed by: prose · tasks 247/273 done
+- gh pr create --repo dryptographic/drypt --head feat/molecular-network --fill
 
 ### 2026-12-17T19:39:11.816Z — loop session 1 (write)
 - closed by: done · tasks 247/273 done
@@ -812,12 +821,3 @@ audit and a push (no remote in this sandbox).
 ### 2026-12-15T17:51:36.456Z — session close (write)
 - closed by: prose · tasks 191/199 done
 - **Open** — Push only: `git push origin main` from a machine with a GitHub login (two commits are local: `8e1c365`, `0fa9413`). Full copy/paste handoff in `docs/handoff-2026-12-15-launch-push.md`.
-
-### 2026-12-15T17:49:21Z — launch prep (write)
-- closed by: done · naming, README, audit pin and gates
-- **Naming.** All 42 tracked `dryptographic`/`dryptography` references now read `dryptographi`, and the constitution is `docs/dryptographi-manifest.md` with every link updated. The git remote keeps the URL that resolves today; after an organisation rename on GitHub the old URL redirects.
-- **README.** A real About section (product, organisation, currency, mark), the Hydrologic loop (720p, 353 KB, poster-linked) generated from the masters, and a “Built with Savant” section for the SubQ Context Max entry.
-- **Hygiene.** The masters and design sources are gitignored; `docs/media/` ships only the loop and poster; `docs/launch-readiness.md` records the GitHub About copy, the topics and the org-link note.
-- **Audit.** The pin was stale (4/11 files had drifted since `8d498c7`): the staking crate joining the workspace, a comment-only punctuation fix and a new `mul_div_rem` helper in the stable engine. Re-pinned with the exact delta recorded in `docs/audit-scope.md`; verifies 11/11.
-- **Gates.** `cargo test --workspace` EXIT=0 (40 targets, 326 passed, 0 failed); workspace and desktop clippy `-D warnings` clean; desktop 25 tests; portal 128 tests + typecheck + build; `scripts/repro-check.sh` reproducible; audit snapshot 11/11.
-- **Ledger.** Stale open items (staking, directory, node supervisor, screenshots, the landing) are marked done after checking them at HEAD. Still open: the proof system (G0), attestation finality (node half), the open validator set, the external audit, and two UI polish items.
