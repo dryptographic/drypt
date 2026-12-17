@@ -13,11 +13,17 @@ Read `docs/plan-state.md` for the loop state; nothing here is pushed.
   (two nodes, conflicting height-1 blocks, the longer branch wins).
 - `docs/network.md` fork-choice section and milestones updated; row 31 in
   `docs/plan-state.md`.
+- G0 progress: `SortedSet` in `crates/drypt-research/src/noninclusion.rs`
+  owns the sorted, deduplicated, sentinel-bracketed, power-of-two invariant
+  the prototype previously trusted callers with, plus an across-shapes test
+  (`cargo test -p drypt-research`, 27 passed).
 
 ## Verified
 
 - `cargo test -p drypt-cli` 36 passed, 0 failed.
 - `cargo clippy -p drypt-cli --all-targets -- -D warnings` clean.
+- `cargo test -p drypt-research` 27 passed; `cargo clippy -p drypt-research
+  --all-targets -- -D warnings` clean.
 - Earlier in the same branch: `cargo test --workspace`, workspace clippy,
   desktop 27 passed, portal typecheck + 161 tests, `scripts/repro-check.sh`,
   audit snapshot 11/11.
