@@ -1,7 +1,8 @@
 # ADR 0020: Who may change the validator set (delayed activation)
 
-- Status: decided; ledger half implemented (window, genesis base, node
-  authority source). The attestation set still reads configured keys.
+- Status: decided and implemented in the ledger; the node's production
+  authority and attestation set follow the chain, pausing finality when it
+  lacks a validator's key.
 - Gate: none claimed
 - Related: ADR 0004 (consensus), ADR 0014 (parameter governance),
   ADR 0015 (the commons invariants, O3), `crates/drypt-ledger/src/lib.rs`
@@ -85,11 +86,12 @@ not a branch in the code.
 - The ledger gains a pending queue (rebuilt by replay) and `draft`/`apply`
   share one `next_validators` function.
 - `drypt-node` production authority (`turn`, the tip producer check and
-  `verify_producers`) reads the ledger's active set; the configured set is
-  only the fallback for an open devnet. The attestation quorum still reads
-  configured keys (`record_attestation`), because the ledger holds key
-  commitments and `Finality` needs the keys themselves: closing that needs
-  a chain-side key registry, not just a set switch.
+  `verify_producers`) and the attestation quorum read the ledger's active
+  set. The quorum can only use keys this node holds: when the active set
+  names a validator whose key it does not have, finality pauses
+  (`active_validator_set` returns `None`) instead of trusting a smaller
+  set. Distributing keys across a rotation still needs a chain-side key
+  registry.
 - The testnet genesis ceremony publishes the initial set and the delay.
 
 ## Implementation plan
@@ -104,6 +106,9 @@ not a branch in the code.
    attestation set, and `crates/drypt-consensus` sequencing where it reads
    the committed set for genesis changes.
 3. Tests: done for a change committed after genesis (not effective before
-   the delay, effective exactly at it) and for the genesis base. Remaining:
-   a stripped change is refused; replay after restart reproduces the same
-   effective set; the attestation quorum follows a rotation.
+   the delay, effective exactly at it) and for the genesis base. Also done:
+   a stripped change is refused (`a_stripped_validator_change_is_refused`);
+   replay reproduces the effective set (`replay_reproduces_the_effective_set`);
+   the attestation quorum follows a rotation while its keys are held and
+   pauses when they are not
+   (`the_attestation_set_follows_the_chain_and_pauses_without_keys`).

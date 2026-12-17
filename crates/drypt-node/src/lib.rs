@@ -11,7 +11,7 @@ use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 use drypt_asset::{Asset, AssetError, AssetId, Mint, Registry, Renounce};
 use drypt_consensus::{Attestation, Finality, ValidatorSet, genesis_digest};
 use drypt_crypto::{Blake3Hasher, dsa_sign, dsa_verify, dsa_verifying_key, hash_parts};
-use drypt_ledger::{Block, Ledger, NodeHasher, ValidatorChange, network_id};
+use drypt_ledger::{Block, Ledger, NodeHasher, ValidatorChange, network_id, validators_root};
 use drypt_rpc::{
     AssetSeries, AssetView, BlockHead, BlockView, BlockWindow, MAX_BLOCK_WINDOW, NoteView,
     NullifierView, PROTOCOL_VERSION, Request, Response, RpcError, SeriesPoint, Status,
@@ -820,6 +820,25 @@ impl Node {
         }
     }
 
+    /// The chain's effective set with the keys this node holds, or `None`
+    /// when it cannot verify that set exactly. Finality then pauses rather
+    /// than being decided by a smaller set than the chain's.
+    fn active_validator_set(&self) -> Option<ValidatorSet> {
+        let active = self.active_validators();
+        if active.is_empty() {
+            return Some(self.validators.clone());
+        }
+        let keys: Vec<Vec<u8>> = self
+            .validators
+            .keys()
+            .iter()
+            .filter(|key| active.contains(&producer_commitment(key)))
+            .cloned()
+            .collect();
+        let set = ValidatorSet::new(keys);
+        (set.root() == validators_root(&Blake3Hasher, active)).then_some(set)
+    }
+
     /// The validator changes a block declares: at genesis, the configured set
     /// is written to the chain, so every later block reads consensus state
     /// rather than local configuration.
@@ -967,9 +986,12 @@ impl Node {
         if !known {
             return Ok(());
         }
+        let Some(validators) = self.active_validator_set() else {
+            return Ok(());
+        };
         let Some(certificate) =
             self.finality
-                .observe(attestation, &self.validators, &self.ledger.chain_id())
+                .observe(attestation, &validators, &self.ledger.chain_id())
         else {
             return Ok(());
         };
@@ -1083,6 +1105,42 @@ mod tests {
             Response::Error(error) => error.message,
             other => panic!("expected a rejection, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_attestation_set_follows_the_chain_and_pauses_without_keys() {
+        let seed = [3u8; 32];
+        let key = dsa_verifying_key(&seed);
+        let other = producer_commitment(&dsa_verifying_key(&[4u8; 32]));
+        let mut node = Node::new();
+        node.set_producers(vec![key.clone()]);
+        node.set_producer_seed(Some(seed));
+        // The genesis block declares the configured set: it is the base.
+        let genesis = draft_raw(&mut node);
+        assert!(matches!(
+            node.handle(Request::Submit { block: genesis }),
+            Response::Submitted { .. }
+        ));
+        assert!(node.active_validator_set().is_some());
+
+        // A rotation is committed at once but delayed: the old set still
+        // decides, and this node holds its keys.
+        let block = node
+            .ledger
+            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(other)])
+            .expect("draft");
+        node.ledger.apply(&block).expect("apply");
+        assert!(!node.active_validators().contains(&other));
+        assert!(node.active_validator_set().is_some());
+
+        // Once the delay passes, the set names a validator whose key this
+        // node does not hold: finality pauses instead of guessing.
+        for _ in 0..drypt_ledger::VALIDATOR_DELAY {
+            let block = node.ledger.draft(vec![], vec![], vec![], vec![]).expect("draft");
+            node.ledger.apply(&block).expect("apply");
+        }
+        assert!(node.active_validators().contains(&other));
+        assert!(node.active_validator_set().is_none(), "a missing key pauses finality");
     }
 
     #[test]
