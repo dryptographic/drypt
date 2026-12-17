@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 11/286 tasks open · updated 2026-12-17T20:53:52.508Z
+> dabba perpetual ledger — 11/286 tasks open · updated 2026-12-17T20:58:35.187Z
 
 ## Goal
 
@@ -669,6 +669,14 @@ audit and a push (no remote in this sandbox).
 
 ## Log
 
+### 2026-12-17T20:58:35.187Z — loop session 6 (write)
+- closed by: pause · tasks 275/286 done
+- paused after 32 iterations
+
+### 2026-12-17T20:55:35.240Z — session close (write)
+- closed by: prose · tasks 275/286 done
+- Want me to start the next loop item (G0's I3 prototype is the deciding gate), or write the reorg into `docs/network.md` and the testnet runbook first?
+
 ### 2026-12-17T20:53:52.508Z — loop session 5 (write)
 - closed by: done · tasks 275/286 done
 - Loop session 5 reconciled the HANDOFF ledger at source level; the sandbox was confined to `assets/`, so no cargo/pnpm gate or git commit could run, and nothing was pushed (drypt is local-only by decis
@@ -835,7 +843,3 @@ audit and a push (no remote in this sandbox).
 ### 2026-12-15T21:43:30.144Z — session close (write)
 - closed by: pause · tasks 200/215 done
 - paused after 3 iterations
-
-### 2026-12-15T21:35:41.035Z — session close (write)
-- closed by: pause · tasks 200/215 done
-- paused after 2 iterations
