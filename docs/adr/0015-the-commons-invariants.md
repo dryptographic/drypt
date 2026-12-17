@@ -39,11 +39,13 @@ trust anchor: *ownerless by rule, not yet by proof*.
 certificate needs a strict two-thirds quorum, it names the validator set it
 was made under, a block header commits to that set (`validators_root`) and
 every change to it is a block's `validator_changes`, replayed by the ledger.
-The sequencer finalizes the certified block and fork choice then refuses any
-branch that does not descend from it. What is left: the node's configured
-producer set is a local policy alongside the chain's set, the attestation keys
-are configured rather than resolved from chain state, and slashing an
-equivocating validator needs stake, which is not chain state.
+`drypt-consensus` finalizes a certified block (`Chain::finalize`) and fork
+choice then refuses any branch that does not descend from it; the node tracks
+attestations locally and persists the finalized head. What is left: attestations
+are not exchanged over the peer wire, the node's configured producer set is a
+local policy alongside the chain's set, the attestation keys are configured
+rather than resolved from chain state, and slashing an equivocating validator
+needs stake, which is not chain state.
 
 **O4. No single source sets a price the money path trusts.** *Partly holding.*
 `drypt-oracle` combines signed quotes from a policy quorum: distinct feeders,

@@ -64,19 +64,25 @@ fixed-set PoA whose header has no time in it.
 ## Fork choice and what it does not do
 
 Fork choice is longest chain with a smaller-id tie-break
-(`crates/drypt-consensus/src/chain.rs`). There is **no finality** and the node
-does **not reorg**: a follower keeps the branch it caught up with. A
-well-resourced peer could serve a competing branch of equal length; nothing in
-the protocol would tell the follower which one the network agreed on. That is
-why a public deployment is a testnet.
+(`crates/drypt-consensus/src/chain.rs`). The node does **not reorg**: it applies
+blocks linearly and keeps the branch it caught up with.
+
+Attestation finality exists in `drypt-consensus` (`finality.rs`, `chain.rs`) and
+the node tracks it locally: a validator attests the block it applies, the
+finalized head is persisted beside the block log (`finalized.log`), and a block
+at or below it is refused. What is **not wired** is attestation exchange over
+the peer wire, so a multi-validator network cannot reach quorum on its own yet
+(a single-validator network finalizes on submit). A well-resourced peer could
+still serve a competing branch of equal length; that is why a public deployment
+is a testnet.
 
 ## Milestones
 
 - **Now**: chain id, producer authentication, batched peer sync, peer book,
   DNS seeds, PoA rotation, testnet deployment artifacts.
-- **Next**: attestation-based finality (a validator quorum signs off a block,
-  and a follower refuses to switch away from a finalized branch), reorg support,
-  and peer discovery refresh while running.
+- **Next**: attestation exchange over the peer wire (the tracker, the persisted
+  head and the fork-choice refusal are in), reorg support, and peer discovery
+  refresh while running.
 - **Later**: an open validator set (joining, leaving, stake accounting) and the
   shielded AMM that lets minted supply be traded as notes rather than
   accounting entries.

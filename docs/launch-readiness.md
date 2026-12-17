@@ -16,7 +16,7 @@ devnet launch with a real network behind it.
 | Gate | Requirement | State | Evidence | What closes it |
 | --- | --- | --- | --- | --- |
 | **G0** | Proofs I1-I3: spend authorisation, range + conservation, non-inclusion | **Not met** | `README.md` status table: I1/I2 not implemented, I3 prototype. `docs/dryptographi-manifest.md` Article 14 | A post-quantum-plausible proof system (ADR 0002) in the ledger path |
-| **G1** | Authenticated consensus | **Partial** | Producer seals, PoA rotation, chain id, peer sync (`docs/network.md`); attestation finality exists in `drypt-consensus` but the running node does not use it | The node half of attestation finality, then an open validator set |
+| **G1** | Authenticated consensus | **Partial** | Producer seals, PoA rotation, chain id, peer sync (`docs/network.md`); the node tracks attestation finality (it attests what it applies, persists the finalized head and refuses blocks at or below it), but attestations are not exchanged over the peer wire | Attestation exchange, then an open validator set |
 | **G2** | External audit of the whole money path | **Not met** | `docs/audit-scope.md` is an internal package for `drypt-crypto` + `drypt-stable`; no auditor engaged | An outside auditor, a scope covering the money path, public findings |
 | **G3** | Multi-node testnet | **Ready to deploy** | `deploy/testnet/` runbook + unit, peer sync and peer book, DNS seeds, web deploy kit (`deploy/web/`) | Running the nodes and publishing the seeds |
 | **G4** | USD as an imported asset, never a promise | **Not met** | The stable unit is USD-denominated credit (`crates/drypt-stable`) | A real rail and reserve accounting |

@@ -286,6 +286,10 @@ compares the bytes.
   running it headless with `drypt node`.
 - `docs/walkthrough/`: the eight screens and the node panel, captured.
 - `docs/launch-readiness.md`: what can ship now, what the gates still block.
+- `docs/positioning.md`: what drypt is, in one sentence, and the language rules.
+- `docs/claims.md`: every public claim and the evidence behind it.
+- `docs/node-roles.md`: producer, seed, follower, sidecar, light client: what each verifies.
+- `docs/premortem-2026-12-17.md`: the fourteen ways this fails, with tripwires.
 - `docs/mirroring.md`: GitHub as authority, twigpine as backup when added.
 - `docs/adr/`: the decisions behind the primitives, proofs, consensus and money.
 - `docs/research-spikes.md`: open research questions with exit criteria.
