@@ -14,7 +14,8 @@ was run today.
 | Private transfers: notes and nullifiers, no public link | implemented at the ledger level | the note view deliberately omits spend status (`crates/drypt-rpc/src/lib.rs:172-183`); full unspentness privacy (I3) is research |
 | A rejected block changes nothing | implemented | validate on copies, persist before commit (`crates/drypt-node/src/lib.rs:713-736`) |
 | Networks never merge | implemented | `network_id`; a data directory from another network fails closed (`crates/drypt-node/src/lib.rs:225-251`) |
-| Attestation finality exists | implemented in the library, not wired into the running node | `crates/drypt-consensus/src/finality.rs`; `chain.rs:203-212` |
+| Attestation finality exists | implemented | `crates/drypt-consensus/src/finality.rs`; the node attests what it applies, persists the head and refuses blocks at or below it (`crates/drypt-node/src/lib.rs`); relayed over the contract as `Request::Attest` and pinned by `crates/drypt-node/tests/finality.rs` |
+| A chain id alone does not identify a network | implemented | `genesis_digest` commits to the chain id and the validator set (`crates/drypt-consensus/src/finality.rs`); `drypt serve --genesis-digest` refuses a mismatch (`crates/drypt-cli/src/lib.rs`) |
 | The chain has no reorg | implemented by limitation | the node applies only tip extensions; the block tree in `drypt-consensus` supports reorg |
 | Value conservation (I1) | research | specified in `docs/adr/0003-value-conservation.md`; no circuit verifies it yet (`docs/dryptographi-manifest.md:74-79`) |
 | Notes are spendable without proving a bad nullifier (I2) | research | `docs/dryptographi-manifest.md:74-79` |
