@@ -4,7 +4,7 @@
 //! actually do: relay attestations over the JSON contract, watch a quorum
 //! finalize a block, and find that head again after a restart.
 
-use drypt_consensus::Attestation;
+use drypt_consensus::{Attestation, Certificate, ValidatorSet};
 use drypt_crypto::dsa_verifying_key;
 use drypt_node::{Node, producer_commitment};
 use drypt_rpc::{Request, Response, Status, decode_response};
@@ -75,6 +75,20 @@ fn a_relayed_attestation_completes_the_quorum_and_the_head_survives_a_restart() 
         }
         other => panic!("an attested answer was expected, got {other:?}"),
     }
+    // The certificate behind the head is exposed and re-verifies on its own:
+    // a peer trusts the attestations, never the node that carried them.
+    let raw = match node.handle(Request::Certificate) {
+        Response::Certificate {
+            certificate: Some(raw),
+        } => raw,
+        other => panic!("a certificate was expected, got {other:?}"),
+    };
+    let bytes = hex::decode(&raw).expect("hex");
+    let certificate = Certificate::decode(&bytes).expect("decode");
+    assert_eq!(certificate.height, height);
+    assert_eq!(certificate.block, node.ledger().tip());
+    let validators = ValidatorSet::new(vec![owner_key.clone(), other_key.clone()]);
+    assert!(certificate.verify(&validators, &chain));
     drop(node);
 
     let mut reopened = Node::open_with_chain(&dir, chain).expect("reopen");

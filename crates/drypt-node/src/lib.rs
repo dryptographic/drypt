@@ -193,6 +193,9 @@ pub struct Node {
     finalized_head: Option<FinalizedHead>,
     /// The latest attestation this node made, hex-encoded, for relay.
     last_attestation: Option<String>,
+    /// The certificate that last advanced the finalized head, hex-encoded:
+    /// what a peer re-verifies to reach the same quorum itself.
+    last_certificate: Option<String>,
 }
 
 impl Default for Node {
@@ -222,6 +225,7 @@ impl Node {
             finality: Finality::default(),
             finalized_head: None,
             last_attestation: None,
+            last_certificate: None,
         }
     }
 
@@ -257,6 +261,7 @@ impl Node {
             finality: Finality::default(),
             finalized_head: Some(finalized_head),
             last_attestation: None,
+            last_certificate: None,
         };
         for (index, (block, observed_at)) in blocks.iter().enumerate() {
             if let Err(error) = node.apply(block, *observed_at) {
@@ -583,6 +588,7 @@ impl Node {
             Request::Submit { block } => self.submit(&block),
             Request::Attest { attestation } => self.attestation(&attestation),
             Request::Witness => self.witness(),
+            Request::Certificate => self.certificate(),
         }
     }
 
@@ -960,13 +966,13 @@ impl Node {
         if !known {
             return Ok(());
         }
-        if self
-            .finality
-            .observe(attestation, &self.validators, &self.ledger.chain_id())
-            .is_none()
-        {
+        let Some(certificate) =
+            self.finality
+                .observe(attestation, &self.validators, &self.ledger.chain_id())
+        else {
             return Ok(());
-        }
+        };
+        self.last_certificate = Some(hex::encode(certificate.encode()));
         let Some((block, height)) = self.finality.finalized() else {
             return Ok(());
         };
@@ -1003,6 +1009,13 @@ impl Node {
     fn witness(&self) -> Response {
         Response::Witness {
             attestation: self.last_attestation.clone(),
+        }
+    }
+
+    /// The certificate behind the finalized head, hex-encoded, for peer relay.
+    fn certificate(&self) -> Response {
+        Response::Certificate {
+            certificate: self.last_certificate.clone(),
         }
     }
 

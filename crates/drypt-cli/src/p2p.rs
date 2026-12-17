@@ -25,7 +25,7 @@ use std::{
     time::Duration,
 };
 
-use drypt_consensus::{Connection, MAX_SYNC_BATCH, Message, Sync, SyncAction};
+use drypt_consensus::{Certificate, Connection, MAX_SYNC_BATCH, Message, Sync, SyncAction};
 use drypt_rpc::{Request, Response};
 
 use crate::ServeState;
@@ -145,6 +145,48 @@ fn local_witness(state: &Shared) -> Option<String> {
     }
 }
 
+/// Sends the attestations behind our finalized head once per link.
+///
+/// The certificate is not sent as a unit: each attestation travels as an
+/// ordinary relay, so the peer re-verifies every signature and forms the
+/// quorum itself instead of trusting this node's word.
+fn announce_finality(
+    state: &Shared,
+    conn: &mut Connection,
+    announced: &mut Option<[u8; 32]>,
+) -> Result<(), String> {
+    let finalized = match state.lock().map(|mut state| state.node.handle(Request::Status)) {
+        Ok(Response::Status(status)) => status.finalized_block.and_then(|raw| {
+            let bytes = hex::decode(raw).ok()?;
+            <[u8; 32]>::try_from(bytes.as_slice()).ok()
+        }),
+        _ => None,
+    };
+    let Some(block) = finalized else {
+        return Ok(());
+    };
+    if *announced == Some(block) {
+        return Ok(());
+    }
+    let certificate = match state
+        .lock()
+        .map(|mut state| state.node.handle(Request::Certificate))
+    {
+        Ok(Response::Certificate {
+            certificate: Some(raw),
+        }) => raw,
+        _ => return Ok(()),
+    };
+    let bytes = hex::decode(&certificate).map_err(|error| error.to_string())?;
+    let certificate = Certificate::decode(&bytes).map_err(|error| error.to_string())?;
+    for attestation in certificate.attestations {
+        conn.send(&Message::Attestation(hex::encode(attestation.encode())))
+            .map_err(|error| error.to_string())?;
+    }
+    *announced = Some(block);
+    Ok(())
+}
+
 fn chain_id(state: &Shared) -> [u8; 32] {
     state
         .lock()
@@ -202,6 +244,9 @@ fn link(mut conn: Connection, net: Net) -> Result<(), String> {
     conn.set_timeout(Some(IO_TIMEOUT))
         .map_err(|error| error.to_string())?;
     let mut sync = Sync::new(chain_id(&net.state));
+    // The finalized head already announced on this link, so a certificate is
+    // sent once, not on every exchange.
+    let mut announced = None;
     conn.send(&sync.hello(local_head(&net.state)))
         .map_err(|error| error.to_string())?;
     // Share what we know once per link; the receiver persists it for the next
@@ -290,6 +335,9 @@ fn link(mut conn: Connection, net: Net) -> Result<(), String> {
                 }
             }
         }
+        // Finality spreads after the exchange: if our finalized head moved,
+        // the peer gets the attestations that justify it.
+        announce_finality(&net.state, &mut conn, &mut announced)?;
         // The book is the supervisor's: a link only reports what it heard, so
         // persistence and dialing happen in one place.
         for address in sync.take_learned() {

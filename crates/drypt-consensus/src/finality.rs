@@ -239,6 +239,10 @@ pub enum CertificateError {
     BadSignature,
     #[error("{} of {} attestations is short of the quorum {}", .have, .size, .need)]
     NoQuorum { have: usize, need: usize, size: usize },
+    #[error("a certificate is truncated")]
+    Truncated,
+    #[error("a certificate has trailing bytes")]
+    Trailing,
 }
 
 /// A quorum of attestations for one block.
@@ -325,6 +329,69 @@ impl Certificate {
             }
         }
         self.attestations.len() >= validators.quorum()
+    }
+
+    /// The canonical encoding: block id, height, validators root, count, then
+    /// the attestations, each self-delimiting. No two certificates share one.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(76 + self.attestations.len() * FIXED);
+        out.extend_from_slice(&self.block);
+        out.extend_from_slice(&self.height.to_le_bytes());
+        out.extend_from_slice(&self.validators_root);
+        out.extend_from_slice(&(self.attestations.len() as u32).to_le_bytes());
+        for attestation in &self.attestations {
+            out.extend_from_slice(&attestation.encode());
+        }
+        out
+    }
+
+    /// Decodes [`Self::encode`]. Truncation, trailing bytes and an empty
+    /// certificate are refused. Nothing decoded is trusted: [`Self::verify`]
+    /// is what a node runs before acting on a certificate a peer sent.
+    pub fn decode(raw: &[u8]) -> Result<Self, CertificateError> {
+        if raw.len() < 76 {
+            return Err(CertificateError::Truncated);
+        }
+        let block: BlockId = raw[0..32].try_into().expect("slice of 32");
+        let height = u64::from_le_bytes(raw[32..40].try_into().expect("slice of 8"));
+        let validators_root: Node = raw[40..72].try_into().expect("slice of 32");
+        let count = u32::from_le_bytes(raw[72..76].try_into().expect("slice of 4"));
+        let count = usize::try_from(count).map_err(|_| CertificateError::Truncated)?;
+        if count == 0 {
+            return Err(CertificateError::Empty);
+        }
+        let mut attestations = Vec::with_capacity(count.min(64));
+        let mut cursor = 76;
+        for _ in 0..count {
+            let rest = &raw[cursor..];
+            if rest.len() < FIXED {
+                return Err(CertificateError::Truncated);
+            }
+            let len = u32::from_le_bytes(rest[104..108].try_into().expect("slice of 4"));
+            let len = usize::try_from(len).map_err(|_| CertificateError::Truncated)?;
+            let end = cursor
+                .checked_add(FIXED)
+                .and_then(|fixed| fixed.checked_add(len))
+                .ok_or(CertificateError::Truncated)?;
+            if raw.len() < end {
+                return Err(CertificateError::Truncated);
+            }
+            let attestation = Attestation::decode(&raw[cursor..end]).map_err(|error| match error {
+                AttestationError::Truncated => CertificateError::Truncated,
+                AttestationError::Trailing => CertificateError::Trailing,
+            })?;
+            attestations.push(attestation);
+            cursor = end;
+        }
+        if cursor != raw.len() {
+            return Err(CertificateError::Trailing);
+        }
+        Ok(Self {
+            block,
+            height,
+            validators_root,
+            attestations,
+        })
     }
 }
 
@@ -610,6 +677,38 @@ mod tests {
             Certificate::new(block(5), 5, duplicate, &keys, &CHAIN),
             Err(CertificateError::Duplicate)
         );
+    }
+
+    #[test]
+    fn a_certificate_round_trips_and_tampering_is_refused() {
+        let keys = validator_set(4);
+        let attestations: Vec<Attestation> = (1..=4)
+            .map(|seed| Attestation::sign(CHAIN, block(5), 5, &[seed; 32]))
+            .collect();
+        let certificate =
+            Certificate::new(block(5), 5, attestations, &keys, &CHAIN).expect("certificate");
+        let raw = certificate.encode();
+        assert_eq!(Certificate::decode(&raw), Ok(certificate));
+        assert!(Certificate::decode(&raw).expect("decoded").verify(&keys, &CHAIN));
+
+        // Truncation at each boundary: header, fixed part, last byte.
+        for cut in [0, 31, 75, 80, raw.len() - 1] {
+            assert_eq!(
+                Certificate::decode(&raw[..cut]),
+                Err(CertificateError::Truncated),
+                "cut {cut}"
+            );
+        }
+        // Trailing bytes and an empty or over-long count are refused.
+        let mut longer = raw.clone();
+        longer.push(0);
+        assert_eq!(Certificate::decode(&longer), Err(CertificateError::Trailing));
+        let mut empty = raw.clone();
+        empty[72..76].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(Certificate::decode(&empty), Err(CertificateError::Empty));
+        let mut overcount = raw;
+        overcount[72..76].copy_from_slice(&9u32.to_le_bytes());
+        assert_eq!(Certificate::decode(&overcount), Err(CertificateError::Truncated));
     }
 
     #[test]

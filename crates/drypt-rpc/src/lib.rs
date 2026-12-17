@@ -101,7 +101,7 @@ pub fn receive_card_message(
 /// 4: the finalized head on status
 /// 5: the attest method
 /// 6: the witness method
-pub const API_LEVEL: u32 = 6;
+pub const API_LEVEL: u32 = 7;
 
 /// A request from a client to a drypt node.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,6 +146,10 @@ pub enum Request {
     /// This node's latest attestation (hex), if it made one: peers relay it
     /// to spread finality without trusting whoever carried it.
     Witness,
+    /// The certificate behind this node's finalized head (hex-encoded), if it
+    /// has one. Every attestation in it is re-verified by the peer, so the
+    /// quorum spreads without trusting the node that carried it.
+    Certificate,
 }
 
 /// A response from a drypt node.
@@ -170,6 +174,9 @@ pub enum Response {
     },
     /// The node's latest attestation (hex), or none when it never attested.
     Witness { attestation: Option<String> },
+    /// The certificate behind the finalized head (hex), or none when the head
+    /// was not reached by a certificate this node built.
+    Certificate { certificate: Option<String> },
     Error(RpcError),
 }
 

@@ -78,23 +78,25 @@ finalized head is persisted beside the block log (`finalized.log`), and a block
 at or below it is refused. Attestations do cross the peer wire
 (`Message::Attestation`, `crates/drypt-consensus/src/wire.rs`): a node sends
 its own on the link that served it a block, and a received one is handed to the
-node, which verifies it like any other (`crates/drypt-cli/src/p2p.rs`). What is
-**not wired** is onward gossip: a node does not re-broadcast an attestation to
-its other links, and neither a certificate nor the finalized head is ever sent
-to a peer, so a quorum forms only where the attestations meet (a seed that
-collects them finalizes; a validator behind it never learns the result). A
-well-resourced peer could still serve a competing branch of equal length; that
-is why a public deployment is a testnet.
+node, which verifies it like any other (`crates/drypt-cli/src/p2p.rs`). A
+node that reaches a quorum also announces it: once per link it sends the
+attestations of the certificate behind its finalized head, and the peer
+re-verifies every signature and forms the quorum itself instead of trusting
+the sender (`Request::Certificate`). What is **not wired** is onward gossip of
+arbitrary attestations to a node's other links, so a quorum still forms only
+where attestations meet, though a finalized result now travels one hop
+further than the quorum did. A well-resourced peer could still serve a
+competing branch of equal length; that is why a public deployment is a
+testnet.
 
 ## Milestones
 
 - **Now**: chain id, producer authentication, batched peer sync, peer book,
   DNS seeds, PoA rotation, one-hop attestation relay, testnet deployment
   artifacts.
-- **Next**: attestation gossip with certificate and finalized-head propagation,
-  an authorisation rule for validator-set changes (the ledger applies a
-  change a producer's block declares), and peer discovery refresh while
-  running.
+- **Next**: onward attestation gossip across a node's links, an authorisation
+  rule for validator-set changes (the ledger applies a change a producer's
+  block declares), and peer discovery refresh while running.
 - **Later**: an open validator set (joining, leaving, stake accounting) and the
   shielded AMM that lets minted supply be traded as notes rather than
   accounting entries.
