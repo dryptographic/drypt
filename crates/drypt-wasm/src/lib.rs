@@ -14,7 +14,7 @@ use chacha20poly1305::{
     ChaCha20Poly1305, Nonce,
     aead::{Aead, KeyInit},
 };
-use drypt_asset::{Descriptor, Mint, Renounce, issuer_key, mark_message};
+use drypt_asset::{Descriptor, IssuanceRule, Mint, Policy, Renounce, issuer_key, mark_message};
 use drypt_crypto::{DSA_SEED_LEN, NotePlaintext, dsa_sign, dsa_verify, dsa_verifying_key};
 use drypt_node::Node;
 use drypt_note::{Address, Envelope, Node as NoteNode};
@@ -470,11 +470,12 @@ pub fn issuer_commitment(seed: &str) -> String {
 
 /// The signed mint record for one note commitment.
 ///
-/// The seed is the issuer's secret and never leaves the page: the record is
+/// The seeds are the signers' secrets and never leave the page: the record is
 /// built here and the node receives only its canonical bytes. Request:
-/// `{"seed":hex,"descriptor":{"name","symbol","decimals","issuer"},"amount":"n",
-/// "commitment":hex}` where `issuer` is the descriptor's issuer commitment.
-/// Answer: `{"mint":hex,"asset":hex,"issuer_key":hex}` or `{"error":message}`.
+/// `{"seed":hex | "seeds":[hex],"descriptor":{"name","symbol","decimals",
+/// "policy":[hex],"threshold":n,"cap":"n","mint_limit":"n"},"amount":"n",
+/// "commitment":hex}`. Answer: `{"mint":hex,"asset":hex,
+/// "approvals":[{"key":hex,"signature":hex}]}` or `{"error":message}`.
 pub fn sign_mint(request: &str) -> String {
     match sign_mint_inner(request) {
         Ok(answer) => answer,
@@ -503,40 +504,111 @@ fn descriptor_of(request: &Value) -> Result<Descriptor, String> {
         .ok_or_else(|| "descriptor.decimals must be an unsigned integer".to_owned())?;
     let decimals = u8::try_from(decimals)
         .map_err(|_| "descriptor.decimals must fit in a byte".to_owned())?;
-    let issuer = node(&request["descriptor"]["issuer"], "descriptor.issuer")?;
-    Descriptor::issued(name, symbol, decimals, issuer).map_err(|error| error.to_string())
+    // A single `issuer` is the one-key shorthand; `policy` names every member.
+    let keys: Vec<[u8; 32]> = match request["descriptor"]["policy"].as_array() {
+        Some(list) => list
+            .iter()
+            .map(|value| node(value, "descriptor.policy entry"))
+            .collect::<Result<_, _>>()?,
+        None => match request["descriptor"]["issuer"].as_str() {
+            Some(_) => vec![node(&request["descriptor"]["issuer"], "descriptor.issuer")?],
+            None => Vec::new(),
+        },
+    };
+    let mut descriptor = if keys.is_empty() {
+        Descriptor::new(name, symbol, decimals)
+    } else {
+        let policy = match request["descriptor"]["threshold"].as_u64() {
+            Some(threshold) => {
+                let threshold = usize::try_from(threshold)
+                    .map_err(|_| "descriptor.threshold is too large".to_owned())?;
+                Policy::with_threshold(keys, threshold)
+            }
+            None => Policy::new(keys),
+        }
+        .map_err(|error| error.to_string())?;
+        Descriptor::issued_by(name, symbol, decimals, policy)
+    }
+    .map_err(|error| error.to_string())?;
+    if let Some(raw) = request["descriptor"]["cap"].as_str() {
+        let cap = raw
+            .parse::<u128>()
+            .map_err(|_| "descriptor.cap must be a u128 decimal string".to_owned())?;
+        descriptor = descriptor.with_cap(cap);
+    }
+    if let Some(raw) = request["descriptor"]["mint_limit"].as_str() {
+        let limit = raw
+            .parse::<u64>()
+            .map_err(|_| "descriptor.mint_limit must be a u64 decimal string".to_owned())?;
+        descriptor = descriptor
+            .with_rule(IssuanceRule::PerMint { limit })
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(descriptor)
+}
+
+/// Every signing seed a request carries: `seed` (one) or `seeds` (many).
+fn seeds_of(request: &Value) -> Result<Vec<[u8; DSA_SEED_LEN]>, String> {
+    let mut seeds = Vec::new();
+    if request["seed"].is_string() {
+        seeds.push(seed_of(request)?);
+    }
+    if let Some(list) = request["seeds"].as_array() {
+        for value in list {
+            let raw = value
+                .as_str()
+                .ok_or_else(|| "seeds entries must be hex strings".to_owned())?;
+            let bytes = hex::decode(raw).map_err(|_| "seed is not hex".to_owned())?;
+            seeds.push(
+                bytes
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| "seed must be 32 bytes".to_owned())?,
+            );
+        }
+    }
+    if seeds.is_empty() {
+        return Err("seed is required".to_owned());
+    }
+    Ok(seeds)
 }
 
 fn sign_mint_inner(request: &str) -> Result<String, String> {
     let request: Value = serde_json::from_str(request).map_err(|error| error.to_string())?;
-    let seed = seed_of(&request)?;
+    let seeds = seeds_of(&request)?;
     let descriptor = descriptor_of(&request)?;
-    let issuer = descriptor
-        .issuer
-        .ok_or_else(|| "descriptor.issuer is required".to_owned())?;
-    if issuer_key(&dsa_verifying_key(&seed)) != issuer {
-        return Err("the seed is not the issuer of this asset".to_owned());
-    }
     let amount = request["amount"]
         .as_str()
         .ok_or_else(|| "amount must be a decimal string".to_owned())?
         .parse::<u64>()
         .map_err(|_| "amount must be a u64 decimal string".to_owned())?;
     let commitment = node(&request["commitment"], "commitment")?;
-    let mint = Mint::authorize(&seed, descriptor, amount, commitment);
+    let final_mint = request["final"].as_bool().unwrap_or(false);
+    let mint = Mint::authorize_with(&seeds, descriptor, amount, commitment, final_mint);
+    // The page applies the policy rule too, so it never hands the node a record
+    // it already knows is short of the threshold.
+    mint.approvals_valid().map_err(|error| error.to_string())?;
     Ok(json!({
         "mint": hex::encode(mint.encode()),
         "asset": hex::encode(mint.asset),
-        "issuer_key": hex::encode(&mint.issuer_key),
+        "approvals": mint
+            .approvals
+            .iter()
+            .map(|approval| json!({
+                "key": hex::encode(&approval.key),
+                "signature": hex::encode(&approval.signature),
+            }))
+            .collect::<Vec<_>>(),
     })
     .to_string())
 }
 
 /// Signs the end of an asset's mint.
 ///
-/// Request: `{"seed":hex,"descriptor":{"name","symbol","decimals","issuer"}}`.
-/// Answer: `{"renounce":hex,"asset":hex,"issuer_key":hex}` or
-/// `{"error":message}`. The record is chain state; the seed never leaves the
+/// Request: `{"seed":hex | "seeds":[hex],"descriptor":{"name","symbol",
+/// "decimals","policy":[hex],"threshold":n}}`. Answer: `{"renounce":hex,
+/// "asset":hex,"approvals":[{"key":hex,"signature":hex}]}` or
+/// `{"error":message}`. The record is chain state; the seeds never leave the
 /// page.
 pub fn sign_renounce(request: &str) -> String {
     match sign_renounce_inner(request) {
@@ -547,19 +619,21 @@ pub fn sign_renounce(request: &str) -> String {
 
 fn sign_renounce_inner(request: &str) -> Result<String, String> {
     let request: Value = serde_json::from_str(request).map_err(|error| error.to_string())?;
-    let seed = seed_of(&request)?;
+    let seeds = seeds_of(&request)?;
     let descriptor = descriptor_of(&request)?;
-    let issuer = descriptor
-        .issuer
-        .ok_or_else(|| "descriptor.issuer is required".to_owned())?;
-    if issuer_key(&dsa_verifying_key(&seed)) != issuer {
-        return Err("the seed is not the issuer of this asset".to_owned());
-    }
-    let renounce = Renounce::authorize(&seed, descriptor);
+    let renounce = Renounce::authorize_with(&seeds, descriptor);
+    renounce.approvals_valid().map_err(|error| error.to_string())?;
     Ok(json!({
         "renounce": hex::encode(renounce.encode()),
         "asset": hex::encode(renounce.asset),
-        "issuer_key": hex::encode(&renounce.issuer_key),
+        "approvals": renounce
+            .approvals
+            .iter()
+            .map(|approval| json!({
+                "key": hex::encode(&approval.key),
+                "signature": hex::encode(&approval.signature),
+            }))
+            .collect::<Vec<_>>(),
     })
     .to_string())
 }
@@ -1034,8 +1108,8 @@ mod tests {
         assert_eq!(record.commitment, [7u8; 32]);
         assert_eq!(hex::encode(record.asset), answer["asset"].as_str().expect("asset"));
         assert_eq!(
-            hex::encode(&record.issuer_key),
-            answer["issuer_key"].as_str().expect("issuer_key")
+            hex::encode(&record.approvals[0].key),
+            answer["approvals"][0]["key"].as_str().expect("key")
         );
 
         // A different seed is a different issuer and cannot sign for this asset.

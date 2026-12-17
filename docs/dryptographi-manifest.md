@@ -173,6 +173,23 @@ Missing and named:
 
 The nullifier set is linear today (`crates/drypt-ledger/src/lib.rs`).
 
+The commons invariants, each with its status as of the record
+(`docs/adr/0015-the-commons-invariants.md`):
+
+- **O0 no single act defines the chain**: not holding; genesis is a ceremony
+  the code does not yet enforce.
+- **O1 no single key mints**: partly; issuance is a policy quorum with a cap
+  and a per-mint limit, and the portal's default flow is still one key.
+- **O2 only the rule moves a pool**: holding by rule; ownerless by proof
+  waits on G0.
+- **O3 no single validator finalizes**: partly; the set is committed and
+  certificates are bound to it, but attestation keys are configured rather
+  than resolved from chain state, and slashing needs stake.
+- **O4 no single price source**: partly; a feeder quorum is enforced when
+  configured, and the raw path remains otherwise.
+- **O5 no single party changes a rule**: partly; the governance record exists
+  and is tested, and is not yet chain state or an engine input.
+
 ## Article 15 · Gates
 
 - **G0** proofs (I1-I3).

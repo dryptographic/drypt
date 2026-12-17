@@ -26,7 +26,14 @@ import {
   problem,
   screenHead,
 } from "../ui.ts";
-import { issuerCommitment, signMark, signMint, signRenounce, type WasmWallet } from "../wasm.ts";
+import {
+  issuerCommitment,
+  signMark,
+  signMint,
+  signRenounce,
+  type DescriptorRequest,
+  type WasmWallet,
+} from "../wasm.ts";
 import {
   assetLink,
   assetScanText,
@@ -90,6 +97,38 @@ function forgetIssuer(issuer: string): void {
   } catch {
     // The mint is already renounced, so a leftover seed cannot mint.
   }
+}
+
+/**
+ * The signing seeds this browser holds for an asset's policy, in policy
+ * order. A one-key policy is the common case; a multi-key one signs with
+ * whatever members are here and lets the node check the threshold.
+ */
+function seedsFor(entry: AssetView): string[] {
+  const issuers = readIssuers();
+  return entry.policy
+    .map((key) => issuers[key])
+    .filter((seed): seed is string => seed !== undefined);
+}
+
+/** Minted against the cap, or the plain total when there is no cap. */
+function capLine(entry: AssetView): string {
+  return entry.cap === null
+    ? `minted ${entry.minted}`
+    : `minted ${entry.minted} / ${entry.cap} cap`;
+}
+
+/** The descriptor a signing request names: exactly the fields the node holds. */
+function descriptorRequest(entry: AssetView): DescriptorRequest {
+  return {
+    name: entry.name,
+    symbol: entry.symbol,
+    decimals: entry.decimals,
+    policy: entry.policy,
+    threshold: entry.threshold,
+    ...(entry.cap === null ? {} : { cap: entry.cap }),
+    ...(entry.mint_limit === null ? {} : { mint_limit: entry.mint_limit }),
+  };
 }
 
 const MARKS_KEY = "drypt.pending-marks";
@@ -700,7 +739,7 @@ export function mountAssets(root: HTMLElement): () => void {
             entry.name === draft.name &&
             entry.symbol === draft.symbol &&
             entry.decimals === draft.decimals &&
-            entry.issuer === (issuer ?? null),
+            (issuer === undefined ? entry.policy.length === 0 : entry.policy.includes(issuer)),
         ) ?? null;
       if (!created) throw new Error("The node accepted the registration but did not return the coin.");
 
@@ -721,7 +760,7 @@ export function mountAssets(root: HTMLElement): () => void {
       }
 
       say(`Minting ${draft.supply} ${draft.symbol} (${group(BigInt(units))} base units)…`);
-      if (created.issuer && seed) {
+      if (created.policy.length > 0 && seed) {
         const minted = await mintIssued(session.wallet, created, seed, units);
         if (minted.warning) warnings.push(minted.warning);
         if (readPendingMarks()[created.id]) {
@@ -732,7 +771,7 @@ export function mountAssets(root: HTMLElement): () => void {
           );
         } else {
           say(`Fixing ${draft.symbol}'s supply…`);
-          await renounce(created, seed);
+          await renounce(created, [seed]);
         }
       } else {
         const minted = await asset({
@@ -776,7 +815,7 @@ export function mountAssets(root: HTMLElement): () => void {
     seed: string,
     raw: string,
   ): Promise<{ note: MintedNote; warning: string | null }> {
-    if (!entry.issuer) throw new Error("This coin has no issuer key.");
+    if (entry.policy.length === 0) throw new Error("This coin has no issuance policy.");
     const sealed = sealedOutput(
       wallet.seal_note(
         JSON.stringify({
@@ -796,12 +835,7 @@ export function mountAssets(root: HTMLElement): () => void {
     }
     const signed = await signMint({
       seed,
-      descriptor: {
-        name: entry.name,
-        symbol: entry.symbol,
-        decimals: entry.decimals,
-        issuer: entry.issuer,
-      },
+      descriptor: descriptorRequest(entry),
       amount: raw,
       commitment: sealed.commitment,
     });
@@ -835,22 +869,14 @@ export function mountAssets(root: HTMLElement): () => void {
    * and destroys the issuer seed. Once this returns, no key, here or anywhere,
    * can raise the supply.
    */
-  async function renounce(entry: AssetView, seed: string): Promise<void> {
-    if (!entry.issuer) throw new Error("This coin has no issuer key.");
-    const signed = await signRenounce({
-      seed,
-      descriptor: {
-        name: entry.name,
-        symbol: entry.symbol,
-        decimals: entry.decimals,
-        issuer: entry.issuer,
-      },
-    });
+  async function renounce(entry: AssetView, seeds: string[]): Promise<void> {
+    if (entry.policy.length === 0) throw new Error("This coin has no issuance policy.");
+    const signed = await signRenounce({ seeds, descriptor: descriptorRequest(entry) });
     if (!signed) throw new Error("The signing helper is unavailable. Build the wasm bundle with `pnpm wasm`.");
     if (signed.asset !== entry.id) throw new Error("The signed record does not name this coin.");
     const state = await asset({ action: "renounce", asset: entry.id, renounce: signed.renounce });
     if (state.error) throw new Error(state.error);
-    forgetIssuer(entry.issuer);
+    for (const key of entry.policy) forgetIssuer(key);
     // The key is gone, so the mark can never be signed again.
     forgetPendingMark(entry.id);
   }
@@ -890,8 +916,7 @@ export function mountAssets(root: HTMLElement): () => void {
    * not seen a renunciation. Finishing is the only action; never a mint.
    */
   function renderPending(): void {
-    const issuers = readIssuers();
-    const open = registry.filter((entry) => entry.issuer && issuers[entry.issuer] && !entry.renounced);
+    const open = registry.filter((entry) => seedsFor(entry).length > 0 && !entry.renounced);
     if (open.length === 0) {
       controlledSlot.replaceChildren();
       return;
@@ -902,7 +927,7 @@ export function mountAssets(root: HTMLElement): () => void {
       fix.addEventListener("click", () => {
         fix.disabled = true;
         say(`Renouncing ${entry.symbol}'s mint…`);
-        renounce(entry, issuers[entry.issuer!])
+        renounce(entry, seedsFor(entry))
           .then(() => {
             say(`${entry.symbol}'s supply is fixed and its key is gone.`, "ok");
             void loadRegistry();
@@ -919,7 +944,7 @@ export function mountAssets(root: HTMLElement): () => void {
         button.addEventListener("click", () => {
           button.disabled = true;
           say(`Publishing ${entry.symbol}'s mark…`);
-          publishMark(entry, issuers[entry.issuer!], sealed)
+          publishMark(entry, seedsFor(entry)[0], sealed)
             .then(() => {
               say(`${entry.symbol}'s mark is published.`, "ok");
               void loadRegistry();
@@ -937,7 +962,10 @@ export function mountAssets(root: HTMLElement): () => void {
         el("span", { class: "asset-symbol" }, entry.symbol),
         el("span", { class: "asset-name" }, entry.name),
         el("span", { class: "grow" }),
-        el("span", { class: "asset-minted" }, `minted ${entry.minted}`),
+        el("span", { class: "asset-minted" }, capLine(entry)),
+        ...(entry.policy.length > 1
+          ? [el("span", { class: "asset-policy" }, `${entry.threshold} of ${entry.policy.length} keys`)]
+          : []),
         ...(mark ? [mark] : []),
         fix,
       );

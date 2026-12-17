@@ -1,4 +1,4 @@
-# ADR 0009: The water cycle as narrative, and staking per asset
+# ADR 0010: The water cycle as narrative, and staking per asset
 
 - Status: accepted for the language, the Learn page, the staking lanes and the
   portal navigation; proposed for protocol-level staking

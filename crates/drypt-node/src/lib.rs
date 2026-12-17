@@ -10,7 +10,7 @@ use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
 use drypt_asset::{Asset, AssetError, AssetId, Mint, Registry, Renounce};
 use drypt_crypto::{Blake3Hasher, dsa_sign, dsa_verify, dsa_verifying_key, hash_parts};
-use drypt_ledger::{Block, Ledger, NodeHasher, network_id};
+use drypt_ledger::{Block, Ledger, NodeHasher, ValidatorChange, network_id};
 use drypt_rpc::{
     AssetSeries, AssetView, BlockHead, BlockView, BlockWindow, MAX_BLOCK_WINDOW, NoteView,
     NullifierView, PROTOCOL_VERSION, Request, Response, RpcError, SeriesPoint, Status,
@@ -93,7 +93,23 @@ fn asset_view(asset: &Asset) -> AssetView {
         symbol: asset.descriptor.symbol.clone(),
         decimals: asset.descriptor.decimals,
         minted: asset.minted.to_string(),
-        issuer: asset.descriptor.issuer.map(hex::encode),
+        policy: asset
+            .descriptor
+            .policy
+            .as_ref()
+            .map(|policy| policy.keys().iter().map(hex::encode).collect())
+            .unwrap_or_default(),
+        threshold: asset
+            .descriptor
+            .policy
+            .as_ref()
+            .map_or(0, |policy| policy.threshold() as u8),
+        cap: asset.descriptor.cap.map(|cap| cap.to_string()),
+        remaining: asset.remaining().map(|remaining| remaining.to_string()),
+        mint_limit: match asset.descriptor.rule {
+            drypt_asset::IssuanceRule::PerMint { limit } => Some(limit.to_string()),
+            drypt_asset::IssuanceRule::Open => None,
+        },
         renounced: asset.renounced,
     }
 }
@@ -279,6 +295,16 @@ impl Node {
     /// it, and the seal must be that key's signature over the header's seal
     /// message; which names the chain id, so a seal never crosses networks.
     fn check_producer(&self, block: &Block) -> Result<(), String> {
+        self.check_producer_against(block, self.ledger.validators())
+    }
+
+    /// [`Self::check_producer`] against an explicit validator set: the tip's
+    /// for a new block, or the replayed set at each height when verifying.
+    fn check_producer_against(
+        &self,
+        block: &Block,
+        validators: &BTreeSet<[u8; 32]>,
+    ) -> Result<(), String> {
         if self.producers.is_empty() {
             // On an open network a seal means nothing, and an uncommitted
             // field could be rewritten by a relay without changing the block
@@ -301,6 +327,11 @@ impl Node {
         if !self.producers.contains(&commitment) {
             return Err("the block is not produced by a known validator".to_owned());
         }
+        // The chain's own set, once a block has declared one, is the second
+        // gate: local policy and consensus state must both name the producer.
+        if !validators.is_empty() && !validators.contains(&commitment) {
+            return Err("the block's producer is not in the chain's validator set".to_owned());
+        }
         if !dsa_verify(
             &block.producer_key,
             &block.header.seal_message(&Blake3Hasher),
@@ -311,14 +342,20 @@ impl Node {
         Ok(())
     }
 
-    /// Re-checks every stored block against the configured producer set.
+    /// Re-checks every stored block against the configured producer set and
+    /// the validator set of its own height.
     ///
     /// A data directory is opened before the network's policy is known, so a
     /// node that restricts production verifies its whole chain once the set
     /// is configured; and refuses to serve a directory from another network.
+    /// The chain is replayed here because the set can change between blocks:
+    /// checking every block against the tip's set would be wrong after a
+    /// rotation.
     pub fn verify_producers(&self) -> Result<(), String> {
+        let mut ledger = Ledger::with_chain(Blake3Hasher, self.ledger.chain_id());
         for block in &self.blocks {
-            self.check_producer(block)?;
+            self.check_producer_against(block, ledger.validators())?;
+            ledger.apply(block).map_err(|error| error.to_string())?;
         }
         Ok(())
     }
@@ -576,10 +613,13 @@ impl Node {
         if let Err(error) = apply_renounces(&mut assets, &parsed_renounces) {
             return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error.to_string()));
         }
-        match self
-            .ledger
-            .draft(parsed_notes, parsed_nullifiers, parsed_mints, parsed_renounces)
-        {
+        match self.ledger.draft_with(
+            parsed_notes,
+            parsed_nullifiers,
+            parsed_mints,
+            parsed_renounces,
+            self.validator_changes(),
+        ) {
             Ok(block) => match self.seal(block) {
                 Ok(block) => Response::Drafted {
                     height: block.header.height,
@@ -602,11 +642,32 @@ impl Node {
     /// it returns or the set changes. That is the honest limit of a fixed-set
     /// PoA without time in the header.
     fn turn(&self, height: u64) -> Option<[u8; 32]> {
-        if self.producers.is_empty() {
+        let validators = self.active_validators();
+        if validators.is_empty() {
             return None;
         }
-        let index = (height % self.producers.len() as u64) as usize;
-        self.producers.iter().nth(index).copied()
+        let index = (height % validators.len() as u64) as usize;
+        validators.iter().nth(index).copied()
+    }
+
+    /// The set that governs production: the chain's own once a block has
+    /// declared one, else this node's configured policy.
+    fn active_validators(&self) -> &BTreeSet<[u8; 32]> {
+        if self.ledger.validators().is_empty() {
+            &self.producers
+        } else {
+            self.ledger.validators()
+        }
+    }
+
+    /// The validator changes a block declares: at genesis, the configured set
+    /// is written to the chain, so every later block reads consensus state
+    /// rather than local configuration.
+    fn validator_changes(&self) -> Vec<ValidatorChange> {
+        if self.ledger.header().height != 0 || !self.ledger.validators().is_empty() {
+            return Vec::new();
+        }
+        self.producers.iter().copied().map(ValidatorChange::Add).collect()
     }
 
     /// Signs a drafted block when this node holds a producing key, and
@@ -1365,7 +1426,13 @@ mod tests {
         match node.handle(Request::Assets) {
             Response::Assets(list) => {
                 let view = list.iter().find(|view| view.id == hex::encode(id)).expect("listed");
-                assert_eq!(view.issuer, Some(hex::encode(descriptor.issuer.expect("issuer"))));
+                assert_eq!(
+                    view.policy,
+                    vec![hex::encode(descriptor.policy.expect("policy").keys()[0])]
+                );
+                assert_eq!(view.threshold, 1);
+                assert_eq!(view.cap, None);
+                assert_eq!(view.remaining, None);
             }
             other => panic!("expected assets, got {other:?}"),
         }

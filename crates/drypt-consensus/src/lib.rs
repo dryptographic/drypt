@@ -29,7 +29,8 @@ pub use beacon::{
 };
 pub use chain::{BlockId, Chain, ChainError, Insert};
 pub use finality::{
-    Attestation, Certificate, CertificateError, Finality, quorum, validator_commitment,
+    Attestation, Certificate, CertificateError, Equivocation, Finality, ValidatorSet, quorum,
+    validator_commitment,
 };
 pub use peer::{Action, Consensus, Fault, Head, MAX_SYNC_BATCH, Message, Peer, PeerId, PeerSet};
 pub use sync::{Sync, SyncAction, batch};
@@ -41,7 +42,7 @@ pub use wire::{
 use std::collections::{BTreeSet, VecDeque};
 
 use drypt_crypto::Blake3Hasher;
-use drypt_ledger::{Block, Ledger, Node};
+use drypt_ledger::{Block, Ledger, Node, ValidatorChange};
 use thiserror::Error;
 
 /// Default cap on pending entries.
@@ -164,11 +165,25 @@ pub enum Import {
     },
 }
 
+/// Why a sequencer operation failed.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum SequencerError {
+    #[error(transparent)]
+    Chain(#[from] ChainError),
+    #[error("the attested block's validator set is not the configured one")]
+    ValidatorSet,
+}
+
 /// The devnet sequencer: the only block producer, on the best branch.
 #[derive(Clone, Debug)]
 pub struct Sequencer {
     chain: Chain,
     mempool: Mempool,
+    /// Attestations seen for the branches, and the highest block a quorum
+    /// signed off. With no validator set it holds nothing.
+    finality: Finality,
+    /// Who attests: empty on the devnet, where nothing is final.
+    validators: ValidatorSet,
 }
 
 impl Default for Sequencer {
@@ -186,7 +201,85 @@ impl Sequencer {
         Self {
             chain: Chain::new(),
             mempool: Mempool::with_capacity(capacity),
+            finality: Finality::default(),
+            validators: ValidatorSet::new(Vec::new()),
         }
+    }
+
+    /// The set attestations are checked against.
+    pub fn validators(&self) -> &ValidatorSet {
+        &self.validators
+    }
+
+    /// Restricts finality to `validators`. Without a set, attestations are
+    /// ignored and nothing is final (the devnet default).
+    ///
+    /// At genesis the next produced block declares the set on chain, so the
+    /// header commits to it from the first block; after that the set is
+    /// consensus state and this only says which keys this node holds.
+    pub fn set_validators(&mut self, validators: ValidatorSet) {
+        self.validators = validators;
+    }
+
+    /// The validator changes a block declares: at genesis, the configured set.
+    fn validator_changes(&self) -> Vec<ValidatorChange> {
+        if self.chain.best_height() != 0 || !self.chain.ledger().validators().is_empty() {
+            return Vec::new();
+        }
+        self.validators
+            .keys()
+            .iter()
+            .map(|key| ValidatorChange::Add(validator_commitment(key)))
+            .collect()
+    }
+
+    /// The attestations seen, and the finalized block.
+    pub fn finality(&self) -> &Finality {
+        &self.finality
+    }
+
+    /// Observes one attestation.
+    ///
+    /// When it completes a quorum, the certified block becomes final and fork
+    /// choice may never leave its branch again; the certificate is returned so
+    /// a caller can relay it.
+    pub fn observe_attestation(
+        &mut self,
+        attestation: Attestation,
+    ) -> Result<Option<Certificate>, SequencerError> {
+        // The set that counts is the one the attested block commits to. A
+        // node holding different keys would verify a certificate the chain
+        // never agreed on, so the mismatch is loud, not ignored.
+        if let Some(block) = self.chain.block(&attestation.block) {
+            if block.header.validators_root != self.validators.root() {
+                return Err(SequencerError::ValidatorSet);
+            }
+        }
+        let chain_id = self.chain.ledger().chain_id();
+        let certificate = self
+            .finality
+            .observe(attestation, &self.validators, &chain_id);
+        if let Some(certificate) = &certificate {
+            self.chain.finalize(certificate.block)?;
+        }
+        Ok(certificate)
+    }
+
+    /// Observes a relayed certificate, finalizing its block.
+    ///
+    /// Returns whether it moved the finalized block.
+    pub fn observe_certificate(
+        &mut self,
+        certificate: &Certificate,
+    ) -> Result<bool, SequencerError> {
+        let chain_id = self.chain.ledger().chain_id();
+        if !self
+            .finality
+            .observe_certificate(certificate, &self.validators, &chain_id)
+        {
+            return Ok(false);
+        }
+        Ok(self.chain.finalize(certificate.block)?)
     }
 
     pub fn ledger(&self) -> &Ledger<Blake3Hasher> {
@@ -244,7 +337,13 @@ impl Sequencer {
         let block = self
             .chain
             .ledger()
-            .draft(notes, nullifiers, Vec::new(), Vec::new())
+            .draft_with(
+                notes,
+                nullifiers,
+                Vec::new(),
+                Vec::new(),
+                self.validator_changes(),
+            )
             .expect("batch was pre-validated against the ledger");
         self.chain
             .insert(block.clone())
@@ -402,6 +501,51 @@ mod tests {
             Import::Best { dropped, .. } => assert_eq!(dropped, vec![nullifier(9)]),
             other => panic!("expected the rival branch to win, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_quorum_finalizes_a_block_and_fork_choice_obeys_it() {
+        let mut sequencer = Sequencer::new();
+        let seeds = [[1u8; 32], [2u8; 32], [3u8; 32]];
+        sequencer.set_validators(ValidatorSet::new(
+            seeds.iter().map(drypt_crypto::dsa_verifying_key),
+        ));
+        sequencer.submit(note(1)).unwrap();
+        let block = sequencer.produce().expect("round").block.expect("block");
+        let height = block.header.height;
+        let id = block.header.id(&Blake3Hasher);
+        let chain_id = sequencer.ledger().chain_id();
+        // The first block declares the set, so the header commits to it.
+        assert_eq!(block.header.validators_root, sequencer.validators().root());
+        assert_eq!(sequencer.ledger().validators().len(), 3);
+
+        let mut certified = None;
+        for seed in seeds {
+            certified = sequencer
+                .observe_attestation(Attestation::sign(chain_id, id, height, &seed))
+                .expect("attestation");
+        }
+        assert!(certified.is_some(), "the third attestation is the quorum");
+        assert_eq!(sequencer.chain().finalized(), Some(id));
+
+        // An attestation under a set the block does not name is refused.
+        sequencer.set_validators(ValidatorSet::new(vec![
+            drypt_crypto::dsa_verifying_key(&[9u8; 32]),
+        ]));
+        assert_eq!(
+            sequencer.observe_attestation(Attestation::sign(chain_id, id, height, &[9u8; 32])),
+            Err(SequencerError::ValidatorSet)
+        );
+
+        // A competing block at the same height can no longer join the tree,
+        // let alone win fork choice.
+        let rival = Ledger::new(Blake3Hasher)
+            .draft(vec![[2u8; 32]], Vec::new(), Vec::new(), Vec::new())
+            .expect("draft");
+        assert!(matches!(
+            sequencer.import(rival),
+            Err(ChainError::Finalized { .. })
+        ));
     }
 
     #[test]

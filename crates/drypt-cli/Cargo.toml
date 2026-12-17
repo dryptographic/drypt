@@ -23,6 +23,7 @@ drypt-consensus = { path = "../drypt-consensus" }
 drypt-crypto.workspace = true
 drypt-ledger.workspace = true
 drypt-node.workspace = true
+drypt-oracle.workspace = true
 drypt-note.workspace = true
 drypt-rpc.workspace = true
 drypt-stable.workspace = true

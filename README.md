@@ -49,15 +49,17 @@ the device, and a node small enough to run on a laptop.
 | Commitment ledger (MMR, inclusion proofs, block codec) | working |
 | Shielded notes: ML-KEM-768 sealing, view/spend split | working |
 | Wallet: phrase-derived keys, scan, seal, spend, watch-only | working |
-| Asset registry: issuer-gated mints, marks, renunciation | working |
+| Asset registry: policy-quorum mints, supply caps, marks, renunciation | working |
 | Stable unit: CDP engine with exact WAD math | working (portal: stability pool only) |
-| AMM: pair-addressed constant-product pools | working |
+| AMM: pair-and-venue constant-product pools | working |
 | Staking: fee split, pro-rata reward account | working |
+| Oracle: signed quotes, feeder quorum, median | working (`drypt-oracle`) |
+| Governance: signed proposals, timelock, activation | library only (`drypt-governance`) |
 | Node: JSON contract, durable block log, peer sync, producer seals | working |
 | Portal (8 screens) and Tauri 2 desktop shell | working |
 | Spend authorisation, range/conservation proofs (I1, I2) | **not implemented** |
 | Non-inclusion for light clients (I3) | prototype |
-| Consensus with finality | **devnet sequencer only** |
+| Consensus with finality | attestation quorum wired into the sequencer; devnet producer set |
 | External audit | **not done** |
 
 The full statement is `docs/dryptographi-manifest.md`; the audit brief is

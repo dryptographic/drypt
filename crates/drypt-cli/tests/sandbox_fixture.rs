@@ -26,7 +26,7 @@ fn fixture_path() -> PathBuf {
 
 /// One handler answer, parsed: the handler's own JSON, never hand-written.
 fn parse(raw: &str) -> Value {
-    serde_json::from_str(&raw).unwrap_or_else(|error| panic!("handler emitted non-JSON: {error}\n{raw}"))
+    serde_json::from_str(raw).unwrap_or_else(|error| panic!("handler emitted non-JSON: {error}\n{raw}"))
 }
 
 /// The fixture document, rendered by running the handlers; only the file on

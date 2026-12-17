@@ -1,4 +1,4 @@
-import { formatUnits, formatWad, parseWad, shortHex } from "../format";
+import { formatUnits, formatWad, parseWad, policyLabel, shortHex } from "../format";
 import { loadHistory } from "../history.ts";
 import {
   amm,
@@ -53,6 +53,8 @@ import {
 } from "../ui.ts";
 
 const NATIVE = "00".repeat(32);
+/** The original venue of every pair. */
+const VENUE_DEFAULT = "00".repeat(32);
 
 /** Canonical pair order: the smaller id first, matching the pool key. */
 function canonical(a: string, b: string): { a: string; b: string } {
@@ -239,7 +241,8 @@ export function mountTrade(root: HTMLElement): () => void {
   function currentPool(): AmmPoolView | null {
     const pair = currentPair();
     if (!pair) return null;
-    return pools.find((entry) => entry.pair.a === pair.a && entry.pair.b === pair.b) ?? null;
+    const samePair = pools.filter((entry) => entry.pair.a === pair.a && entry.pair.b === pair.b);
+    return samePair.find((entry) => entry.venue === VENUE_DEFAULT) ?? samePair[0] ?? null;
   }
 
   /** Native units per one unit of `id`, through its direct pool with drypt. */
@@ -313,7 +316,7 @@ export function mountTrade(root: HTMLElement): () => void {
       case "symbol":
         return direction * a.symbol.localeCompare(b.symbol);
       case "issuer":
-        return direction * (a.issuer ?? "").localeCompare(b.issuer ?? "");
+        return direction * (a.policy[0] ?? "").localeCompare(b.policy[0] ?? "");
       case "minted": {
         const left = BigInt(a.minted);
         const right = BigInt(b.minted);
@@ -435,7 +438,7 @@ export function mountTrade(root: HTMLElement): () => void {
           el("div", { class: "market-coin" }, markCell(entry), el("div", {}, name, page)),
         ),
         el("td", { class: "symbol" }, entry.symbol),
-        el("td", { class: "issuer" }, entry.issuer ? shortHex(entry.issuer) : "none"),
+        el("td", { class: "issuer" }, policyLabel(entry.policy, entry.threshold)),
         el("td", { class: "num" }, entry.id === NATIVE ? "native unit" : entry.minted),
         el("td", { class: "num price" }, price === null ? "no market" : `${shortWad(price)} drypt`),
         el("td", { class: "num" }, String(poolsOf(entry.id))),
@@ -709,7 +712,8 @@ export function mountTrade(root: HTMLElement): () => void {
     for (const [label, value] of [
       ["asset id", shortHex(entry.id)],
       ["minted", entry.minted],
-      ["issuer", entry.issuer ? shortHex(entry.issuer) : "none"],
+      ["policy", policyLabel(entry.policy, entry.threshold)],
+      ["cap", entry.cap === null ? "unbounded" : entry.cap],
       ["market price", price === null ? "no pool with drypt" : `${formatWad(price)} drypt`],
       ["pools", String(pools.filter((pool) => pool.pair.a === entry.id || pool.pair.b === entry.id).length)],
     ]) {
@@ -747,7 +751,11 @@ export function mountTrade(root: HTMLElement): () => void {
             el("p", { class: "eyebrow" }, "Asset"),
             el("h2", {}, `${entry.symbol} · ${entry.name}`),
           ),
-          el("span", { class: "chip ok" }, entry.id === NATIVE ? "native" : entry.issuer ? "issued" : "display"),
+          el(
+            "span",
+            { class: "chip ok" },
+            entry.id === NATIVE ? "native" : entry.policy.length > 0 ? "issued" : "display",
+          ),
         ),
         el(
           "div",

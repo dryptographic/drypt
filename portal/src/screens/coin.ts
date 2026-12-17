@@ -7,7 +7,7 @@
  * blanking the page.
  */
 
-import { formatUnits, formatWad, shortHex } from "../format";
+import { formatUnits, formatWad, policyLabel, shortHex } from "../format";
 import { dropletMark } from "../mark";
 import { assetLink, openMark } from "../mint-mark";
 import { amm, asset, fetchAssets, fetchSeries } from "../rpc";
@@ -93,10 +93,16 @@ export function mountCoin(root: HTMLElement, id: string): () => void {
     const rows: Array<[string, string]> = [
       ["minted", `${minted} ${view.symbol}`],
       ["decimals", String(view.decimals)],
-      ["issuer", view.issuer ? shortHex(view.issuer) : "none (fixed supply)"],
+      ["policy", policyLabel(view.policy, view.threshold)],
+      ...(view.cap === null
+        ? []
+        : [["cap", `${view.cap} (${view.remaining ?? "0"} left)`] as [string, string]]),
+      ...(view.mint_limit === null
+        ? []
+        : [["per mint", view.mint_limit] as [string, string]]),
       [
         "mint authority",
-        view.renounced ? "renounced: supply is final" : view.issuer ? "open" : "none",
+        view.renounced ? "renounced: supply is final" : view.policy.length > 0 ? "open" : "none",
       ],
       ["markets", String(pools.length)],
     ];

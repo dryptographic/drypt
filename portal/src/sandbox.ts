@@ -9,7 +9,7 @@
  * being half-read.
  */
 
-import { exact, flag, malformed, nullable, object, text, wad, count } from "./json.ts";
+import { exact, flag, list, malformed, nullable, object, text, wad, count } from "./json.ts";
 
 export type VaultState = {
   vault: { collateral: string; debt: string } | null;
@@ -19,6 +19,8 @@ export type VaultState = {
   total_debt: string;
   total_collateral: string;
   price: string;
+  /** Where the price came from: the caller's number, or a signed feeder quorum. */
+  price_source: { kind: "caller" } | { kind: "quorum"; feeders: number; at: number };
   event: string | null;
   error: string | null;
 };
@@ -30,7 +32,11 @@ export type VaultAction =
 export type AmmPoolView = {
   /** The canonical pair: `a` sorts before `b`, and side `a` is `pair.a`. */
   pair: { a: string; b: string };
+  /** The pool instance for this pair; all zeros is the pair's original pool. */
+  venue: string;
   pool: { a: string; b: string; shares: string };
+  /** Depth the curve prices against but no note backs. */
+  virtual: { a: string; b: string };
   price: string | null;
 };
 
@@ -105,7 +111,7 @@ export type StakingAction =
   | { action: "claim"; asset?: string; id?: string; amount?: string }
   | { action: "unstake"; asset?: string; id?: string };
 
-export type AmmAction =
+export type AmmAction = { venue?: string } & (
   | { action: "status" }
   | { action: "reset"; asset_a?: string; asset_b?: string }
   | { action: "add"; asset_a: string; asset_b: string; amount_a: string; amount_b: string }
@@ -119,7 +125,8 @@ export type AmmAction =
       amount: string;
       min_out?: string;
       tolerance_bps?: number;
-    };
+    }
+  );
 
 const VAULT_FIELDS = [
   "vault",
@@ -129,12 +136,13 @@ const VAULT_FIELDS = [
   "total_debt",
   "total_collateral",
   "price",
+  "price_source",
   "event",
   "error",
 ] as const;
 
 const AMM_FIELDS = ["pools", "quote", "event", "error"] as const;
-const AMM_POOL_FIELDS = ["pair", "pool", "price"] as const;
+const AMM_POOL_FIELDS = ["pair", "pool", "price", "venue", "virtual"] as const;
 const AMM_QUOTE_FIELDS = [
   "amount_in",
   "amount_out",
@@ -157,11 +165,19 @@ export type AssetView = {
   symbol: string;
   decimals: number;
   minted: string;
-  /** The issuer commitment, or null for an asset nothing can mint but the faucet. */
-  issuer: string | null;
-  /** The official mint mark, when the issuer published one. */
+  /** The policy's member key commitments; empty for an asset nothing can mint but the faucet. */
+  policy: string[];
+  /** How many members must approve a mint. */
+  threshold: number;
+  /** The supply cap, when one is fixed. */
+  cap: string | null;
+  /** The amount still mintable under the cap. */
+  remaining: string | null;
+  /** The per-record mint limit, when one is fixed. */
+  mint_limit: string | null;
+  /** The official mint mark, when a policy member published one. */
   mark: MintMark | null;
-  /** The issuer ended the mint: `minted` can never grow again. */
+  /** The policy ended the mint: `minted` can never grow again. */
   renounced: boolean;
 };
 
@@ -183,14 +199,31 @@ export type AssetState = {
 
 export type AssetAction =
   | { action: "status" | "reset" }
-  | { action: "register"; name: string; symbol: string; decimals: number; issuer?: string }
+  | {
+      action: "register";
+      name: string;
+      symbol: string;
+      decimals: number;
+      /** A one-key policy: the shorthand the portal uses by default. */
+      issuer?: string;
+      /** Every member key commitment; takes the place of `issuer`. */
+      policy?: string[];
+      /** Raises the bar above the two-thirds quorum; never lowers it. */
+      threshold?: number;
+      /** The supply cap, a decimal string. */
+      cap?: string;
+      /** The per-record mint limit, a decimal string. */
+      mint_limit?: string;
+    }
   | {
       action: "mint";
       asset: string;
       amount: string;
       address: { view_pk: string; spend_pk: string };
-      /** Required when the asset has an issuer: it signs the mint record. */
+      /** Required when the asset has a policy: one signing seed. */
       issuer_seed?: string;
+      /** Several signing seeds, when the policy needs more than one signer. */
+      issuer_seeds?: string[];
     }
   | {
       action: "mark";
@@ -309,21 +342,61 @@ export function decodeVaultState(value: unknown): VaultState {
     total_debt: wad(state.total_debt, "vault state.total_debt"),
     total_collateral: wad(state.total_collateral, "vault state.total_collateral"),
     price: wad(state.price, "vault state.price"),
+    price_source: priceSource(state.price_source, "vault state.price_source"),
     event: note(state.event, "vault state.event"),
     error: note(state.error, "vault state.error"),
   };
 }
 
+/** Where a vault price came from: the caller, or a signed feeder quorum. */
+function priceSource(
+  value: unknown,
+  path: string,
+): { kind: "caller" } | { kind: "quorum"; feeders: number; at: number } {
+  const source = object(value, path);
+  const kind = text(source.kind, `${path}.kind`);
+  if (kind === "caller") {
+    exact(source, path, ["kind"]);
+    return { kind };
+  }
+  if (kind === "quorum") {
+    exact(source, path, ["kind", "feeders", "at"]);
+    return {
+      kind,
+      feeders: count(source.feeders, `${path}.feeders`),
+      at: count(source.at, `${path}.at`),
+    };
+  }
+  return malformed(`${path}.kind`, "caller or quorum");
+}
+
 function assetView(value: unknown, path: string): AssetView {
   const entry = object(value, path);
-  exact(entry, path, ["id", "name", "symbol", "decimals", "minted", "issuer", "mark", "renounced"]);
+  exact(entry, path, [
+    "id",
+    "name",
+    "symbol",
+    "decimals",
+    "minted",
+    "policy",
+    "threshold",
+    "cap",
+    "remaining",
+    "mint_limit",
+    "mark",
+    "renounced",
+  ]);
   return {
     id: text(entry.id, `${path}.id`),
     name: text(entry.name, `${path}.name`),
     symbol: text(entry.symbol, `${path}.symbol`),
     decimals: count(entry.decimals, `${path}.decimals`),
     minted: wad(entry.minted, `${path}.minted`),
-    issuer: nullable(entry.issuer, (raw) => text(raw, `${path}.issuer`)),
+    policy: list(entry.policy, `${path}.policy`, text),
+    threshold: count(entry.threshold, `${path}.threshold`),
+    cap: nullable(entry.cap, (raw) => wad(raw, `${path}.cap`)),
+    remaining: nullable(entry.remaining, (raw) => wad(raw, `${path}.remaining`)),
+    mint_limit: nullable(entry.mint_limit, (raw) => wad(raw, `${path}.mint_limit`)),
     renounced: flag(entry.renounced, `${path}.renounced`),
     mark: nullable(entry.mark, (raw) => {
       const mark = object(raw, `${path}.mark`);
@@ -373,9 +446,17 @@ function ammPool(value: unknown, path: string): AmmPoolView {
   exact(pair, `${path}.pair`, ["a", "b"]);
   return {
     pair: { a: text(pair.a, `${path}.pair.a`), b: text(pair.b, `${path}.pair.b`) },
+    venue: text(entry.venue, `${path}.venue`),
     pool: reserves(entry.pool, `${path}.pool`),
+    virtual: depth(entry.virtual, `${path}.virtual`),
     price: nullable(entry.price, (raw) => wad(raw, `${path}.price`)),
   };
+}
+
+function depth(value: unknown, path: string): { a: string; b: string } {
+  const entry = object(value, path);
+  exact(entry, path, ["a", "b"]);
+  return { a: wad(entry.a, `${path}.a`), b: wad(entry.b, `${path}.b`) };
 }
 
 function ammQuote(value: unknown, path: string): AmmQuote {

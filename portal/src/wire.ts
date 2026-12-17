@@ -11,7 +11,7 @@
  * the two suites fails.
  */
 
-import { count, errorCode, exact, flag, malformed, nullable, object, text, wad } from "./json.ts";
+import { count, errorCode, exact, flag, list, malformed, nullable, object, text, wad } from "./json.ts";
 
 export type Status = {
   protocol: string;
@@ -91,8 +91,17 @@ export type AssetView = {
   symbol: string;
   decimals: number;
   minted: string;
-  issuer: string | null;
-  /** The issuer ended the mint: `minted` can never grow again. */
+  /** The policy's member key commitments; empty when the asset has none. */
+  policy: string[];
+  /** How many members must approve a mint. */
+  threshold: number;
+  /** The supply cap, when one is fixed. */
+  cap: string | null;
+  /** The amount still mintable under the cap. */
+  remaining: string | null;
+  /** The per-record mint limit, when one is fixed. */
+  mint_limit: string | null;
+  /** The policy ended the mint: `minted` can never grow again. */
   renounced: boolean;
 };
 
@@ -310,7 +319,19 @@ export function decodeNullifierView(value: unknown): NullifierView {
   };
 }
 
-const ASSET_FIELDS = ["id", "name", "symbol", "decimals", "minted", "issuer", "renounced"] as const;
+const ASSET_FIELDS = [
+  "id",
+  "name",
+  "symbol",
+  "decimals",
+  "minted",
+  "policy",
+  "threshold",
+  "cap",
+  "remaining",
+  "mint_limit",
+  "renounced",
+] as const;
 
 export function decodeAssetView(value: unknown): AssetView {
   const asset = object(value, "asset");
@@ -321,7 +342,11 @@ export function decodeAssetView(value: unknown): AssetView {
     symbol: text(asset.symbol, "asset.symbol"),
     decimals: count(asset.decimals, "asset.decimals"),
     minted: wad(asset.minted, "asset.minted"),
-    issuer: nullable(asset.issuer, (raw) => text(raw, "asset.issuer")),
+    policy: list(asset.policy, "asset.policy", text),
+    threshold: count(asset.threshold, "asset.threshold"),
+    cap: nullable(asset.cap, (raw) => wad(raw, "asset.cap")),
+    remaining: nullable(asset.remaining, (raw) => wad(raw, "asset.remaining")),
+    mint_limit: nullable(asset.mint_limit, (raw) => wad(raw, "asset.mint_limit")),
     renounced: flag(asset.renounced, "asset.renounced"),
   };
 }

@@ -14,7 +14,12 @@
             "b": "100000000000000000000",
             "shares": "100000000000000000000"
           },
-          "price": "1000000000000000000"
+          "price": "1000000000000000000",
+          "venue": "0000000000000000000000000000000000000000000000000000000000000000",
+          "virtual": {
+            "a": "0",
+            "b": "0"
+          }
         }
       ],
       "quote": null
@@ -39,7 +44,12 @@
             "b": "100000000000000000000",
             "shares": "100000000000000000000"
           },
-          "price": "1000000000000000000"
+          "price": "1000000000000000000",
+          "venue": "0000000000000000000000000000000000000000000000000000000000000000",
+          "virtual": {
+            "a": "0",
+            "b": "0"
+          }
         }
       ],
       "quote": {
@@ -65,7 +75,12 @@
             "b": "100000000000000000000",
             "shares": "100000000000000000000"
           },
-          "price": "1000000000000000000"
+          "price": "1000000000000000000",
+          "venue": "0000000000000000000000000000000000000000000000000000000000000000",
+          "virtual": {
+            "a": "0",
+            "b": "0"
+          }
         }
       ],
       "quote": null
@@ -75,24 +90,32 @@
     "refused": {
       "assets": [
         {
+          "cap": null,
           "decimals": 0,
           "id": "0000000000000000000000000000000000000000000000000000000000000000",
-          "issuer": null,
           "mark": null,
+          "mint_limit": null,
           "minted": "0",
           "name": "drypt",
+          "policy": [],
+          "remaining": null,
           "renounced": false,
-          "symbol": "drypt"
+          "symbol": "drypt",
+          "threshold": 0
         },
         {
+          "cap": null,
           "decimals": 6,
-          "id": "98b3c471d3aa9c20c9a4ef84a328b10e8e6c39822839b9f4846585dc0a5f7866",
-          "issuer": null,
+          "id": "561a32f3236ddf89bc84458fe6ca8c8c839c7ff775c372ccf4aadd542f01dc80",
           "mark": null,
+          "mint_limit": null,
           "minted": "0",
           "name": "Solar",
+          "policy": [],
+          "remaining": null,
           "renounced": false,
-          "symbol": "SOLR"
+          "symbol": "SOLR",
+          "threshold": 0
         }
       ],
       "error": "asset 0909090909090909090909090909090909090909090909090909090909090909 is not registered",
@@ -102,28 +125,36 @@
     "registered": {
       "assets": [
         {
+          "cap": null,
           "decimals": 0,
           "id": "0000000000000000000000000000000000000000000000000000000000000000",
-          "issuer": null,
           "mark": null,
+          "mint_limit": null,
           "minted": "0",
           "name": "drypt",
+          "policy": [],
+          "remaining": null,
           "renounced": false,
-          "symbol": "drypt"
+          "symbol": "drypt",
+          "threshold": 0
         },
         {
+          "cap": null,
           "decimals": 6,
-          "id": "98b3c471d3aa9c20c9a4ef84a328b10e8e6c39822839b9f4846585dc0a5f7866",
-          "issuer": null,
+          "id": "561a32f3236ddf89bc84458fe6ca8c8c839c7ff775c372ccf4aadd542f01dc80",
           "mark": null,
+          "mint_limit": null,
           "minted": "0",
           "name": "Solar",
+          "policy": [],
+          "remaining": null,
           "renounced": false,
-          "symbol": "SOLR"
+          "symbol": "SOLR",
+          "threshold": 0
         }
       ],
       "error": null,
-      "event": "registered SOLR · 98b3c471d3aa9c20c9a4ef84a328b10e8e6c39822839b9f4846585dc0a5f7866",
+      "event": "registered SOLR · 561a32f3236ddf89bc84458fe6ca8c8c839c7ff775c372ccf4aadd542f01dc80",
       "minted": null
     }
   },
@@ -250,6 +281,9 @@
       },
       "pool_share": null,
       "price": "1000000000000000000",
+      "price_source": {
+        "kind": "caller"
+      },
       "ratio": "2000000000000000000",
       "total_collateral": "200000000000000000000",
       "total_debt": "100000000000000000000",
@@ -267,6 +301,9 @@
       },
       "pool_share": null,
       "price": "1000000000000000000",
+      "price_source": {
+        "kind": "caller"
+      },
       "ratio": null,
       "total_collateral": "0",
       "total_debt": "0",
@@ -284,6 +321,9 @@
       },
       "pool_share": null,
       "price": "1000000000000000000",
+      "price_source": {
+        "kind": "caller"
+      },
       "ratio": "2000000000000000000",
       "total_collateral": "200000000000000000000",
       "total_debt": "100000000000000000000",

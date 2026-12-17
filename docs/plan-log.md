@@ -47,5 +47,5 @@ Verified:
 - `cargo test -p drypt-cli` (39 pass, including the new lane test), `pnpm -C portal typecheck`, `pnpm -C portal test` (158 pass), `pnpm -C portal build`.
 
 Next:
-- 25 protocol-level staking: it needs the spend-authorisation and conservation proofs, a ledger stake section with replay and finality, and wasm stake builders (ADR 0009).
+- 25 protocol-level staking: it needs the spend-authorisation and conservation proofs, a ledger stake section with replay and finality, and wasm stake builders (ADR 0010).
 - A visual pass of the new network view in a browser is still owed: the portal's vault gate needs a real unlock, so the screenshots were not taken here.

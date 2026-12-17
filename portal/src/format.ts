@@ -44,3 +44,10 @@ export function shortHex(value: string, head = 10, tail = 6): string {
     ? value
     : `${value.slice(0, head)}…${value.slice(-tail)}`;
 }
+
+/** One line for an issuance policy: none, one short key, or a count and its bar. */
+export function policyLabel(policy: readonly string[], threshold: number): string {
+  if (policy.length === 0) return "none";
+  if (policy.length === 1) return shortHex(policy[0]);
+  return `${policy.length} keys · ${threshold} needed`;
+}

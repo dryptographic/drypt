@@ -35,12 +35,14 @@ pub const DOMAIN_POOL_RHO: &[u8] = b"drypt/amm/pool-rho/v0";
 
 /// The pool program: what a minted pool's notes are owned by.
 ///
-/// It commits to the canonical pair and the rule version, so a note for one
-/// pool can never be spent as a note for another, and a rule change is a new
+/// It commits to the canonical pair, the venue and the rule version, so a note
+/// for one pool can never be spent as a note for another, a second venue is a
+/// second owner rather than a shared reserve, and a rule change is a new
 /// program rather than a silent upgrade.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Program {
     pair: Pair,
+    venue: AssetId,
 }
 
 impl Program {
@@ -52,21 +54,32 @@ impl Program {
     /// reserve only holds what the notes back.
     pub const RULE: u32 = 1;
 
-    pub fn new(pair: Pair) -> Self {
-        Self { pair }
+    pub fn new(pair: Pair, venue: AssetId) -> Self {
+        Self { pair, venue }
+    }
+
+    /// The program of a pair's original pool.
+    pub fn sole(pair: Pair) -> Self {
+        Self::new(pair, crate::PoolKey::DEFAULT_VENUE)
     }
 
     pub fn pair(&self) -> Pair {
         self.pair
     }
 
-    /// The program id: a commitment to the pair and the rule version.
+    pub fn venue(&self) -> AssetId {
+        self.venue
+    }
+
+    /// The program id: a commitment to the pair, the venue and the rule
+    /// version.
     pub fn id(&self) -> Node {
         hash_parts(
             DOMAIN_PROGRAM,
             &[
                 &self.pair.first(),
                 &self.pair.second(),
+                &self.venue,
                 &Self::RULE.to_le_bytes(),
             ],
         )
@@ -327,14 +340,55 @@ enum Action {
 }
 
 impl MintedPool {
-    /// Opens a pool with both sides funded.
+    /// Opens a pool with both sides funded at a pair's original venue.
     ///
     /// In a genesis split, `reserve_a` is the minted supply and the note it
     /// becomes is exactly the commitment the `Mint` record authorises.
     pub fn open(pair: Pair, reserve_a: u128, reserve_b: u128) -> Result<Self, CustodyError> {
+        Self::open_at(pair, crate::PoolKey::DEFAULT_VENUE, reserve_a, reserve_b)
+    }
+
+    /// Opens a pool at `venue`: a second pool for the same pair with its own
+    /// program, its own notes and its own reserves.
+    pub fn open_at(
+        pair: Pair,
+        venue: AssetId,
+        reserve_a: u128,
+        reserve_b: u128,
+    ) -> Result<Self, CustodyError> {
         let mut amm = Amm::new();
         amm.add_liquidity(reserve_a, reserve_b)?;
-        let program = Program::new(pair);
+        let program = Program::new(pair, venue);
+        let mut a = Reserve::default();
+        a.credit(Side::A, pair.first(), reserve_a)?;
+        let mut b = Reserve::default();
+        b.credit(Side::B, pair.second(), reserve_b)?;
+        Ok(Self {
+            program,
+            amm,
+            a,
+            b,
+        })
+    }
+
+    /// Opens a pool that prices against virtual depth.
+    ///
+    /// The real reserves are the notes; the virtual depth only prices trades,
+    /// so a pool with `reserve_b = 0` and `virtual_b = v` still has a finite
+    /// price and no patron had to donate to set it (ADR 0006 Decision 2). The
+    /// curve caps any payout at the real reserve, so the virtual side is never
+    /// spent, and [`MintedPool::replay`] still requires the notes to add up to
+    /// the real reserves exactly.
+    pub fn bootstrap_at(
+        pair: Pair,
+        venue: AssetId,
+        reserve_a: u128,
+        reserve_b: u128,
+        virtual_a: u128,
+        virtual_b: u128,
+    ) -> Result<Self, CustodyError> {
+        let amm = Amm::open_with_virtual(reserve_a, reserve_b, virtual_a, virtual_b)?;
+        let program = Program::new(pair, venue);
         let mut a = Reserve::default();
         a.credit(Side::A, pair.first(), reserve_a)?;
         let mut b = Reserve::default();
@@ -520,12 +574,12 @@ mod tests {
 
     #[test]
     fn the_program_identity_is_stable_and_pair_scoped() {
-        let program = Program::new(pair());
-        assert_eq!(program, Program::new(pair()));
-        assert_eq!(program.owner(), Program::new(pair()).owner());
+        let program = Program::sole(pair());
+        assert_eq!(program, Program::sole(pair()));
+        assert_eq!(program.owner(), Program::sole(pair()).owner());
         assert_ne!(
             program.owner(),
-            Program::new(Pair::new([1u8; 32], [3u8; 32]).unwrap()).owner()
+            Program::sole(Pair::new([1u8; 32], [3u8; 32]).unwrap()).owner()
         );
         assert_ne!(program.owner(), program.nullifier_key());
         assert_ne!(program.rho(Side::A, 0), program.rho(Side::B, 0));
@@ -533,8 +587,27 @@ mod tests {
     }
 
     #[test]
+    fn a_second_venue_is_a_second_program() {
+        // The same pair at another venue has its own id, owner and notes: one
+        // pool is never the only owner of a pair's liquidity.
+        let first = Program::sole(pair());
+        let second = Program::new(pair(), [7u8; 32]);
+        assert_ne!(first.id(), second.id());
+        assert_ne!(first.owner(), second.owner());
+        assert_ne!(first.nullifier_key(), second.nullifier_key());
+        assert_ne!(first.rho(Side::A, 0), second.rho(Side::A, 0));
+
+        let one = MintedPool::open_at(pair(), [0u8; 32], 100 * WAD, 100 * WAD).expect("pool");
+        let two = MintedPool::open_at(pair(), [7u8; 32], 100 * WAD, 100 * WAD).expect("pool");
+        assert_ne!(
+            one.notes(Side::A)[0].commitment(one.program()),
+            two.notes(Side::A)[0].commitment(two.program())
+        );
+    }
+
+    #[test]
     fn a_pool_note_is_a_real_ledger_note() {
-        let program = Program::new(pair());
+        let program = Program::sole(pair());
         let note = PoolNote {
             side: Side::A,
             serial: 3,
@@ -554,7 +627,7 @@ mod tests {
 
     #[test]
     fn reserve_totals_are_exact_across_the_u64_boundary() {
-        let program = Program::new(pair());
+        let program = Program::sole(pair());
         let mut reserve = Reserve::default();
         let amount = 100 * WAD;
         reserve.credit(Side::A, pair().first(), amount).unwrap();
@@ -583,7 +656,7 @@ mod tests {
 
     #[test]
     fn a_short_debit_is_refused() {
-        let program = Program::new(pair());
+        let program = Program::sole(pair());
         let mut reserve = Reserve::default();
         reserve.credit(Side::A, pair().first(), WAD).unwrap();
         assert_eq!(
@@ -608,7 +681,7 @@ mod tests {
         .expect("descriptor");
         let asset = descriptor.id();
         let pair = Pair::new(asset, [2u8; 32]).expect("pair");
-        let program = Program::new(pair);
+        let program = Program::sole(pair);
         let supply = 1_000_000u64;
         // The pair is canonical, so the minted asset may be either side.
         let side = pair.side(&asset).expect("the asset is in the pair");
@@ -773,6 +846,38 @@ mod tests {
         assert_eq!(pool.pool(), before);
         assert_eq!(pool.notes(Side::A), notes_a);
         assert_eq!(pool.notes(Side::B), notes_b);
+    }
+
+    #[test]
+    fn a_bootstrapped_pool_prices_without_a_donation_and_never_spends_depth() {
+        let pair = pair();
+        // The whole A supply, no B at all, virtual B depth: the minted pool
+        // starts with a price nobody chose and no donated B note.
+        let mut pool =
+            MintedPool::bootstrap_at(pair, crate::PoolKey::DEFAULT_VENUE, 1_000 * WAD, 0, 0, 100 * WAD)
+                .expect("bootstrap");
+        assert_eq!(pool.total(Side::B), 0);
+        assert!(pool.notes(Side::B).is_empty());
+        assert_eq!(pool.program().pair(), pair);
+
+        // The first buy works with no B reserve behind it.
+        let quote = pool.quote(Side::B, WAD).expect("finite price");
+        let bought = pool.swap(Side::B, WAD, 0).expect("buy");
+        assert_eq!(bought.swap.amount_out, quote.amount_out);
+        assert_eq!(pool.total(Side::B), WAD - bought.reward);
+
+        // Selling A can take at most the B the notes really hold, and the
+        // witness still replays exactly.
+        let snapshot = pool.clone();
+        let real_b = pool.total(Side::B);
+        let quote = pool.quote(Side::A, 100_000 * WAD).expect("quote");
+        assert_eq!(quote.amount_out, real_b);
+        let sold = pool.swap(Side::A, 100_000 * WAD, 0).expect("sell");
+        assert_eq!(sold.swap.amount_out, real_b);
+        assert_eq!(pool.total(Side::B), 0);
+        let replayed = snapshot.replay(&sold).expect("replay");
+        assert_eq!(replayed.pool(), pool.pool());
+        assert_eq!(replayed.notes(Side::B), pool.notes(Side::B));
     }
 
     #[test]

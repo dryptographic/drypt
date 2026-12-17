@@ -4,9 +4,10 @@
 //! withdrawals, so the pools never see an identity. Liquidity providers hold
 //! shares; swaps charge a fee that stays with them and enforce a
 //! caller-supplied minimum output, so no swap can be sandwiched beyond what
-//! its owner accepted. Pools are keyed by a canonical asset pair, so `(A, B)`
-//! and `(B, A)` name the same reserves. Amounts are WAD integers and every
-//! product goes through exact 256-bit math.
+//! its owner accepted. Pools are keyed by a canonical asset pair and a venue,
+//! so `(A, B)` and `(B, A)` name the same reserves and one pair can trade at
+//! several pools at once. Amounts are WAD integers and every product goes
+//! through exact 256-bit math.
 
 #![forbid(unsafe_code)]
 
@@ -78,6 +79,39 @@ impl Pair {
         } else {
             None
         }
+    }
+}
+
+/// A pool key: the canonical pair and the venue holding its reserves.
+///
+/// The same pair can trade at several venues, each with its own reserves, so no
+/// single pool is the only source of liquidity for an asset. Venue zero is the
+/// pair's original pool; any other 32-byte namespace opens another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PoolKey {
+    pair: Pair,
+    venue: AssetId,
+}
+
+impl PoolKey {
+    /// The venue of a pair's original pool.
+    pub const DEFAULT_VENUE: AssetId = [0u8; 32];
+
+    pub fn new(pair: Pair, venue: AssetId) -> Self {
+        Self { pair, venue }
+    }
+
+    /// The pair's original pool.
+    pub fn sole(pair: Pair) -> Self {
+        Self::new(pair, Self::DEFAULT_VENUE)
+    }
+
+    pub fn pair(&self) -> Pair {
+        self.pair
+    }
+
+    pub fn venue(&self) -> AssetId {
+        self.venue
     }
 }
 
@@ -160,6 +194,10 @@ pub enum Error {
     SameAsset,
     #[error("no pool for this pair")]
     UnknownPair,
+    #[error("a pool with virtual reserves has no shares")]
+    VirtualPool,
+    #[error("a pool for this pair already exists")]
+    PoolExists,
 }
 
 /// The smallest acceptable output for `amount` at `tolerance_bps` slippage,
@@ -193,9 +231,16 @@ pub fn isqrt_wide(hi: u128, lo: u128) -> u128 {
 }
 
 /// Ownerless two-asset constant-product pool.
+///
+/// A pool may price against virtual depth: reserves that the curve counts but
+/// no note backs. A minted pool bootstraps that way, so its first buy already
+/// has a finite price without a patron choosing one (ADR 0006 Decision 2).
+/// Only the real reserves are custody; virtual depth is never paid out.
 #[derive(Clone, Debug, Default)]
 pub struct Amm {
     pool: Pool,
+    virtual_a: u128,
+    virtual_b: u128,
 }
 
 impl Amm {
@@ -207,11 +252,53 @@ impl Amm {
         self.pool
     }
 
+    /// Opens a pool with the given real reserves and virtual depth.
+    ///
+    /// The real reserves are what the notes back; the virtual depth only
+    /// prices trades. No shares are minted, because a pool with virtual depth
+    /// has no liquidity provider who could redeem them, so
+    /// [`Amm::add_liquidity`] and [`Amm::remove_liquidity`] refuse it. At
+    /// least one side of the effective reserves must be non-zero.
+    pub fn open_with_virtual(
+        amount_a: u128,
+        amount_b: u128,
+        virtual_a: u128,
+        virtual_b: u128,
+    ) -> Result<Self, Error> {
+        let effective_a = amount_a.checked_add(virtual_a).ok_or(Error::Overflow)?;
+        let effective_b = amount_b.checked_add(virtual_b).ok_or(Error::Overflow)?;
+        if effective_a == 0 || effective_b == 0 {
+            return Err(Error::ZeroAmount);
+        }
+        Ok(Self {
+            pool: Pool {
+                reserve_a: amount_a,
+                reserve_b: amount_b,
+                shares: 0,
+            },
+            virtual_a,
+            virtual_b,
+        })
+    }
+
+    /// The virtual depth of each side.
+    pub fn virtual_reserves(&self) -> (u128, u128) {
+        (self.virtual_a, self.virtual_b)
+    }
+
+    /// Whether this pool prices against virtual depth.
+    pub fn has_virtual(&self) -> bool {
+        self.virtual_a != 0 || self.virtual_b != 0
+    }
+
     /// Adds liquidity. The first deposit sets the price at the geometric
     /// mean of the two amounts; later deposits mint shares against the
     /// smaller of the two proportional contributions and only those
     /// amounts are taken.
     pub fn add_liquidity(&mut self, amount_a: u128, amount_b: u128) -> Result<AddLiquidity, Error> {
+        if self.has_virtual() {
+            return Err(Error::VirtualPool);
+        }
         if amount_a == 0 || amount_b == 0 {
             return Err(Error::ZeroAmount);
         }
@@ -255,6 +342,9 @@ impl Amm {
 
     /// Burns shares for a proportional slice of both reserves.
     pub fn remove_liquidity(&mut self, shares: u128) -> Result<RemoveLiquidity, Error> {
+        if self.has_virtual() {
+            return Err(Error::VirtualPool);
+        }
         if shares == 0 {
             return Err(Error::ZeroAmount);
         }
@@ -271,12 +361,51 @@ impl Amm {
         Ok(RemoveLiquidity { amount_a, amount_b })
     }
 
-    /// The reserves on the input and output side of a swap.
-    fn sides(&self, side: Side) -> (u128, u128) {
+    /// The reserves on the input and output side of a swap, virtual depth
+    /// included: it is what the curve prices against.
+    fn sides(&self, side: Side) -> Result<(u128, u128), Error> {
+        let a = self
+            .pool
+            .reserve_a
+            .checked_add(self.virtual_a)
+            .ok_or(Error::Overflow)?;
+        let b = self
+            .pool
+            .reserve_b
+            .checked_add(self.virtual_b)
+            .ok_or(Error::Overflow)?;
+        Ok(match side {
+            Side::A => (a, b),
+            Side::B => (b, a),
+        })
+    }
+
+    /// The real reserve a swap of `side` pays out of.
+    fn real_out(&self, side: Side) -> u128 {
         match side {
-            Side::A => (self.pool.reserve_a, self.pool.reserve_b),
-            Side::B => (self.pool.reserve_b, self.pool.reserve_a),
+            Side::A => self.pool.reserve_b,
+            Side::B => self.pool.reserve_a,
         }
+    }
+
+    /// The fill for `amount_in`, capped so a virtual pool never pays out more
+    /// than it really holds.
+    ///
+    /// Without virtual depth the curve already refuses to drain a side. With
+    /// it, the curve prices against depth that no note backs, so a seller
+    /// could be owed phantom B. The cap is the real reserve: a seller can take
+    /// what the pool has, never more (ADR 0006 Decision 2).
+    fn filled(&self, side: Side, amount_in: u128) -> Result<Filled, Error> {
+        let (reserve_in, reserve_out) = self.sides(side)?;
+        let mut filled = Self::fill(reserve_in, reserve_out, amount_in)?;
+        if self.has_virtual() {
+            let real = self.real_out(side);
+            if real == 0 {
+                return Err(Error::InsufficientLiquidity);
+            }
+            filled.amount_out = filled.amount_out.min(real);
+        }
+        Ok(filled)
     }
 
     /// The constant-product fill shared by [`Amm::swap`] and [`Amm::quote`]:
@@ -311,8 +440,8 @@ impl Amm {
 
     /// Previews a swap without touching the reserves.
     pub fn quote(&self, side: Side, amount_in: u128) -> Result<Quote, Error> {
-        let (reserve_in, reserve_out) = self.sides(side);
-        let filled = Self::fill(reserve_in, reserve_out, amount_in)?;
+        let (reserve_in, reserve_out) = self.sides(side)?;
+        let filled = self.filled(side, amount_in)?;
         let spot = mul_div(reserve_out, WAD, reserve_in).ok_or(Error::Overflow)?;
         let execution = mul_div(filled.amount_out, WAD, amount_in).ok_or(Error::Overflow)?;
         let price_impact = if spot == 0 {
@@ -347,19 +476,34 @@ impl Amm {
 
     /// Swaps `amount_in` of `side`, requiring at least `min_out` back.
     pub fn swap(&mut self, side: Side, amount_in: u128, min_out: u128) -> Result<Swap, Error> {
-        let (reserve_in, reserve_out) = self.sides(side);
-        let filled = Self::fill(reserve_in, reserve_out, amount_in)?;
+        let filled = self.filled(side, amount_in)?;
         if filled.amount_out < min_out {
             return Err(Error::SlippageExceeded);
         }
         match side {
             Side::A => {
-                self.pool.reserve_a += amount_in;
-                self.pool.reserve_b -= filled.amount_out;
+                self.pool.reserve_a = self
+                    .pool
+                    .reserve_a
+                    .checked_add(amount_in)
+                    .ok_or(Error::Overflow)?;
+                self.pool.reserve_b = self
+                    .pool
+                    .reserve_b
+                    .checked_sub(filled.amount_out)
+                    .ok_or(Error::InsufficientLiquidity)?;
             }
             Side::B => {
-                self.pool.reserve_b += amount_in;
-                self.pool.reserve_a -= filled.amount_out;
+                self.pool.reserve_b = self
+                    .pool
+                    .reserve_b
+                    .checked_add(amount_in)
+                    .ok_or(Error::Overflow)?;
+                self.pool.reserve_a = self
+                    .pool
+                    .reserve_a
+                    .checked_sub(filled.amount_out)
+                    .ok_or(Error::InsufficientLiquidity)?;
             }
         }
         Ok(Swap {
@@ -372,10 +516,10 @@ impl Amm {
     }
 }
 
-/// Every pool on the exchange, keyed by canonical asset pair.
+/// Every pool on the exchange, keyed by pair and venue.
 #[derive(Clone, Debug, Default)]
 pub struct Pools {
-    pools: BTreeMap<Pair, Amm>,
+    pools: BTreeMap<PoolKey, Amm>,
 }
 
 impl Pools {
@@ -383,12 +527,12 @@ impl Pools {
         Self::default()
     }
 
-    pub fn get(&self, pair: &Pair) -> Option<&Amm> {
-        self.pools.get(pair)
+    pub fn get(&self, key: &PoolKey) -> Option<&Amm> {
+        self.pools.get(key)
     }
 
-    /// Every pool in pair order.
-    pub fn list(&self) -> impl Iterator<Item = (&Pair, &Amm)> {
+    /// Every pool in key order: pair first, then venue.
+    pub fn list(&self) -> impl Iterator<Item = (&PoolKey, &Amm)> {
         self.pools.iter()
     }
 
@@ -400,49 +544,73 @@ impl Pools {
         self.pools.is_empty()
     }
 
-    /// Adds liquidity, opening the pool when it is the pair's first deposit.
+    /// Opens a venue's pool with virtual depth, when it has no pool yet.
+    ///
+    /// The pool has no shares, so [`Pools::add_liquidity`] refuses it later:
+    /// its reserves are priced by the curve, not set by depositors.
+    pub fn bootstrap(
+        &mut self,
+        key: PoolKey,
+        amount_a: u128,
+        amount_b: u128,
+        virtual_a: u128,
+        virtual_b: u128,
+    ) -> Result<(), Error> {
+        if self.pools.contains_key(&key) {
+            return Err(Error::PoolExists);
+        }
+        let amm = Amm::open_with_virtual(amount_a, amount_b, virtual_a, virtual_b)?;
+        self.pools.insert(key, amm);
+        Ok(())
+    }
+
+    /// Adds liquidity, opening the pool when it is the venue's first deposit.
     pub fn add_liquidity(
         &mut self,
-        pair: Pair,
+        key: PoolKey,
         amount_a: u128,
         amount_b: u128,
     ) -> Result<AddLiquidity, Error> {
         self.pools
-            .entry(pair)
+            .entry(key)
             .or_default()
             .add_liquidity(amount_a, amount_b)
     }
 
-    pub fn remove_liquidity(&mut self, pair: &Pair, shares: u128) -> Result<RemoveLiquidity, Error> {
+    pub fn remove_liquidity(
+        &mut self,
+        key: &PoolKey,
+        shares: u128,
+    ) -> Result<RemoveLiquidity, Error> {
         self.pools
-            .get_mut(pair)
+            .get_mut(key)
             .ok_or(Error::UnknownPair)?
             .remove_liquidity(shares)
     }
 
     pub fn swap(
         &mut self,
-        pair: &Pair,
+        key: &PoolKey,
         side: Side,
         amount_in: u128,
         min_out: u128,
     ) -> Result<Swap, Error> {
         self.pools
-            .get_mut(pair)
+            .get_mut(key)
             .ok_or(Error::UnknownPair)?
             .swap(side, amount_in, min_out)
     }
 
-    pub fn quote(&self, pair: &Pair, side: Side, amount_in: u128) -> Result<Quote, Error> {
+    pub fn quote(&self, key: &PoolKey, side: Side, amount_in: u128) -> Result<Quote, Error> {
         self.pools
-            .get(pair)
+            .get(key)
             .ok_or(Error::UnknownPair)?
             .quote(side, amount_in)
     }
 
     /// Drops one pool, returning whether it existed.
-    pub fn remove(&mut self, pair: &Pair) -> bool {
-        self.pools.remove(pair).is_some()
+    pub fn remove(&mut self, key: &PoolKey) -> bool {
+        self.pools.remove(key).is_some()
     }
 
     pub fn clear(&mut self) {
@@ -611,27 +779,90 @@ mod tests {
         let mut pools = Pools::new();
         let ab = Pair::new([1u8; 32], [2u8; 32]).unwrap();
         let ac = Pair::new([1u8; 32], [3u8; 32]).unwrap();
-        pools.add_liquidity(ab, 10 * WAD, 10 * WAD).unwrap();
-        pools.add_liquidity(ac, 5 * WAD, 20 * WAD).unwrap();
+        pools.add_liquidity(PoolKey::sole(ab), 10 * WAD, 10 * WAD).unwrap();
+        pools.add_liquidity(PoolKey::sole(ac), 5 * WAD, 20 * WAD).unwrap();
         assert_eq!(pools.len(), 2);
-        assert_eq!(pools.get(&ab).expect("pool").pool().reserve_b, 10 * WAD);
-        assert_eq!(pools.get(&ac).expect("pool").pool().reserve_b, 20 * WAD);
-        assert_eq!(pools.quote(&ac, Side::A, WAD).unwrap().amount_in, WAD);
+        assert_eq!(
+            pools.get(&PoolKey::sole(ab)).expect("pool").pool().reserve_b,
+            10 * WAD
+        );
+        assert_eq!(
+            pools.get(&PoolKey::sole(ac)).expect("pool").pool().reserve_b,
+            20 * WAD
+        );
+        assert_eq!(
+            pools.quote(&PoolKey::sole(ac), Side::A, WAD).unwrap().amount_in,
+            WAD
+        );
+    }
+
+    #[test]
+    fn the_same_pair_can_trade_at_two_venues() {
+        let mut pools = Pools::new();
+        let pair = pair();
+        let first = PoolKey::sole(pair);
+        let second = PoolKey::new(pair, [9u8; 32]);
+        pools.add_liquidity(first, 10 * WAD, 10 * WAD).unwrap();
+        pools.add_liquidity(second, 3 * WAD, 30 * WAD).unwrap();
+        assert_eq!(pools.len(), 2);
+        assert_eq!(pools.get(&first).expect("pool").pool().reserve_a, 10 * WAD);
+        assert_eq!(pools.get(&second).expect("pool").pool().reserve_a, 3 * WAD);
+        // Swapping at one venue leaves the other exactly where it was.
+        let before = pools.get(&second).expect("pool").pool();
+        pools.swap(&first, Side::A, WAD, 0).unwrap();
+        assert_eq!(pools.get(&second).expect("pool").pool(), before);
     }
 
     #[test]
     fn unknown_pairs_are_rejected_and_reset_is_scoped() {
         let mut pools = Pools::new();
-        let pair = pair();
-        assert_eq!(pools.remove_liquidity(&pair, WAD), Err(Error::UnknownPair));
-        assert_eq!(pools.swap(&pair, Side::A, WAD, 0), Err(Error::UnknownPair));
-        assert_eq!(pools.quote(&pair, Side::A, WAD), Err(Error::UnknownPair));
-        pools.add_liquidity(pair, 10 * WAD, 10 * WAD).unwrap();
-        assert!(pools.remove(&pair));
-        assert!(!pools.remove(&pair));
+        let key = PoolKey::sole(pair());
+        assert_eq!(pools.remove_liquidity(&key, WAD), Err(Error::UnknownPair));
+        assert_eq!(pools.swap(&key, Side::A, WAD, 0), Err(Error::UnknownPair));
+        assert_eq!(pools.quote(&key, Side::A, WAD), Err(Error::UnknownPair));
+        pools.add_liquidity(key, 10 * WAD, 10 * WAD).unwrap();
+        assert!(pools.remove(&key));
+        assert!(!pools.remove(&key));
         assert!(pools.is_empty());
-        pools.add_liquidity(pair, 10 * WAD, 10 * WAD).unwrap();
+        pools.add_liquidity(key, 10 * WAD, 10 * WAD).unwrap();
         pools.clear();
         assert!(pools.is_empty());
+    }
+
+    #[test]
+    fn virtual_depth_prices_a_first_buy_without_a_donation() {
+        // No B at all, only virtual depth: the first buy still has a price,
+        // and no patron chose it.
+        let mut amm = Amm::open_with_virtual(1_000 * WAD, 0, 0, 100 * WAD).unwrap();
+        assert_eq!(amm.virtual_reserves(), (0, 100 * WAD));
+        assert!(amm.has_virtual());
+        assert_eq!(amm.pool().reserve_b, 0);
+        let quote = amm.quote(Side::B, WAD).expect("a finite price");
+        assert!(quote.amount_out > 0);
+        let swap = amm.swap(Side::B, WAD, 0).unwrap();
+        assert_eq!(swap.amount_out, quote.amount_out);
+        assert_eq!(amm.pool().reserve_b, WAD);
+    }
+
+    #[test]
+    fn a_virtual_pool_never_pays_phantom_b() {
+        let mut amm = Amm::open_with_virtual(1_000 * WAD, 0, 0, 100 * WAD).unwrap();
+        amm.swap(Side::B, 10 * WAD, 0).unwrap();
+        let real_b = amm.pool().reserve_b;
+        assert_eq!(real_b, 10 * WAD);
+        // Selling A back can take at most the B that really exists.
+        let quote = amm.quote(Side::A, 100_000 * WAD).unwrap();
+        assert_eq!(quote.amount_out, real_b);
+        let swap = amm.swap(Side::A, 100_000 * WAD, 0).unwrap();
+        assert_eq!(swap.amount_out, real_b);
+        assert_eq!(amm.pool().reserve_b, 0);
+    }
+
+    #[test]
+    fn a_virtual_pool_has_no_shares() {
+        let mut amm = Amm::open_with_virtual(100 * WAD, 0, 0, 100 * WAD).unwrap();
+        assert_eq!(amm.add_liquidity(WAD, WAD), Err(Error::VirtualPool));
+        assert_eq!(amm.remove_liquidity(1), Err(Error::VirtualPool));
+        assert_eq!(amm.pool().shares, 0);
     }
 }

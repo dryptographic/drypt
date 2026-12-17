@@ -20,9 +20,11 @@ use std::time::{Duration, Instant};
 use drypt_agent::{
     Agent, Capability, Keychain, MemoryKeychain, Outcome, ProviderConfig, Tool, redact,
 };
-use drypt_amm::{Amm, Pair, Pools, Quote, Side, min_out as amm_min_out};
+use drypt_amm::{Amm, Pair, PoolKey, Pools, Quote, Side, min_out as amm_min_out};
+use drypt_oracle::{PriceProof, Quorum, Quote as PriceQuote};
 use drypt_asset::{
-    AssetId, Descriptor, Mint, NATIVE_ASSET, Registry as AssetRegistry, Renounce, issuer_key,
+    AssetId, Descriptor, IssuanceRule, Mint, NATIVE_ASSET, Policy, Registry as AssetRegistry,
+    Renounce, issuer_key,
     mark_message,
 };
 use drypt_connectors::{Claim, Registry, challenge, thaypley};
@@ -131,6 +133,13 @@ struct ServeOptions {
     /// Extra browser origins allowed to call the HTTP surface, beyond the
     /// local dev server and the Tauri shells.
     cors_origins: Vec<String>,
+    /// The feeder set a vault price must be signed by, when one is configured.
+    /// With it, a raw price is refused.
+    price_policy: Vec<String>,
+    /// How old a signed quote may be, in milliseconds.
+    price_max_age_ms: u64,
+    /// How far the accepted quotes may spread around their median, in bps.
+    price_max_spread_bps: u16,
 }
 
 /// Validates one configured CORS origin. The allowlist is never a wildcard:
@@ -174,6 +183,9 @@ fn serve_options(
         p2p: None,
         seeds: Vec::new(),
         cors_origins: Vec::new(),
+        price_policy: Vec::new(),
+        price_max_age_ms: 300_000,
+        price_max_spread_bps: 500,
     };
     if let Ok(configured) = std::env::var("DRYPT_CORS_ORIGINS") {
         for part in configured.split(',') {
@@ -217,6 +229,24 @@ fn serve_options(
             "--cors-origin" => {
                 let origin = args.next().ok_or("--cors-origin needs an origin")?;
                 options.cors_origins.push(cors_origin(&origin)?);
+            }
+            "--price-policy" => {
+                let keys = args.next().ok_or("--price-policy needs key commitments")?;
+                for key in keys.split(',').filter(|key| !key.trim().is_empty()) {
+                    options.price_policy.push(key.trim().to_owned());
+                }
+            }
+            "--price-max-age-ms" => {
+                let raw = args.next().ok_or("--price-max-age-ms needs a number")?;
+                options.price_max_age_ms = raw
+                    .parse()
+                    .map_err(|_| "--price-max-age-ms must be a u64")?;
+            }
+            "--price-max-spread-bps" => {
+                let raw = args.next().ok_or("--price-max-spread-bps needs a number")?;
+                options.price_max_spread_bps = raw
+                    .parse()
+                    .map_err(|_| "--price-max-spread-bps must be a u16")?;
             }
             other => options.addr = other.to_owned(),
         }
@@ -264,7 +294,8 @@ fn print_help() {
     println!("  drypt demo [phrase]   walk the protocol end to end");
     println!("  drypt serve [addr] [--data-dir PATH] [--peer URL]... [--chain-id NAME]");
     println!("              [--producer KEY]... [--producer-seed SEED] [--p2p ADDR] [--seed HOST:PORT]...");
-    println!("              [--cors-origin ORIGIN]...");
+    println!("              [--cors-origin ORIGIN]... [--price-policy KEY[,KEY]...]");
+    println!("              [--price-max-age-ms N] [--price-max-spread-bps N]");
     println!("                        the node contract over HTTP (default 127.0.0.1:8787);");
     println!("                        with a data dir the chain survives restarts;");
     println!("                        each --peer follows another node's chain;");
@@ -273,6 +304,8 @@ fn print_help() {
     println!("                        --producer-seed is this node's key (or DRYPT_PRODUCER_SEED)");
     println!("                        --cors-origin lets one more web origin call the API");
     println!("                        (or DRYPT_CORS_ORIGINS, comma-separated; never *)");
+    println!("                        --price-policy requires /vault prices to be signed");
+    println!("                        by that feeder quorum (key commitments, hex)");
     println!("  drypt node start [addr] [serve options]   run the node detached, no app or window");
     println!("  drypt node stop|status|logs [--data-dir PATH] [--lines N]");
     println!("                        start writes node.pid, node.addr and node.log beside the chain");
@@ -840,6 +873,10 @@ pub struct ServeState {
     /// Extra browser origins the HTTP surface may answer, beyond the local
     /// dev server and the Tauri shells.
     cors_origins: Vec<String>,
+    /// The feeder set a vault price must be signed by, when one is configured.
+    price_quorum: Option<Quorum>,
+    /// The proof behind `price`, when it came from a quorum rather than the caller.
+    price_proof: Option<PriceProof>,
 }
 
 /// The journal file inside a node data directory.
@@ -1031,6 +1068,7 @@ fn required(amount: Option<u128>) -> Result<u128, String> {
 fn vault_state(
     engine: &StableEngine,
     price: u128,
+    source: Option<&PriceProof>,
     event: Option<String>,
     error: Option<String>,
 ) -> String {
@@ -1056,6 +1094,16 @@ fn vault_state(
         "total_debt": engine.total_debt().to_string(),
         "total_collateral": engine.total_collateral().to_string(),
         "price": price.to_string(),
+        // Where the price came from: the caller's own number, or a signed
+        // quorum of feeders this node verified.
+        "price_source": match source {
+            Some(proof) => serde_json::json!({
+                "kind": "quorum",
+                "feeders": proof.feeders.len(),
+                "at": proof.at,
+            }),
+            None => serde_json::json!({ "kind": "caller" }),
+        },
         "event": event.filter(|event| !event.is_empty()),
         "error": error,
     })
@@ -1067,11 +1115,42 @@ pub fn handle_vault(state: &mut ServeState, body: &str) -> String {
     let request: serde_json::Value = match serde_json::from_str(body) {
         Ok(request) => request,
         Err(error) => {
-            return vault_state(&state.engine, state.price, None, Some(error.to_string()));
+            return vault_state(
+                &state.engine,
+                state.price,
+                state.price_proof.as_ref(),
+                None,
+                Some(error.to_string()),
+            );
         }
     };
-    if let Some(price) = field(&request, "price") {
+    // With a feeder policy configured, the price must arrive signed: a caller
+    // cannot simply assert one. Without one, the caller's number is the price
+    // (devnet), and the state says so.
+    if state.price_quorum.is_some() {
+        if request["price"].is_string() {
+            return vault_state(
+                &state.engine,
+                state.price,
+                state.price_proof.as_ref(),
+                None,
+                Some("a raw price is not accepted while a feeder policy is configured: send price_quotes".into()),
+            );
+        }
+        if request["price_quotes"].is_array() {
+            if let Err(error) = accept_quotes(state, &request) {
+                return vault_state(
+                    &state.engine,
+                    state.price,
+                    state.price_proof.as_ref(),
+                    None,
+                    Some(error),
+                );
+            }
+        }
+    } else if let Some(price) = field(&request, "price") {
         state.price = price;
+        state.price_proof = None;
     }
     let amount = field(&request, "amount");
     let price = state.price;
@@ -1081,6 +1160,7 @@ pub fn handle_vault(state: &mut ServeState, body: &str) -> String {
             Ok(engine) => {
                 state.engine = engine;
                 state.price = WAD;
+                state.price_proof = None;
                 Ok("engine reset".into())
             }
             Err(error) => Err(error.to_string()),
@@ -1153,9 +1233,86 @@ pub fn handle_vault(state: &mut ServeState, body: &str) -> String {
         other => Err(format!("unknown action {other:?}")),
     };
     match outcome {
-        Ok(event) => vault_state(&state.engine, price, Some(event), None),
-        Err(error) => vault_state(&state.engine, price, None, Some(error)),
+        Ok(event) => vault_state(&state.engine, price, state.price_proof.as_ref(), Some(event), None),
+        Err(error) => vault_state(&state.engine, price, state.price_proof.as_ref(), None, Some(error)),
     }
+}
+
+/// Parses a feeder policy from key commitments (hex) and configures a quorum.
+fn feeder_quorum(keys: &[String], max_age_ms: u64, max_spread_bps: u16) -> Result<Quorum, String> {
+    let keys = keys
+        .iter()
+        .map(|raw| {
+            let bytes = hex::decode(raw).map_err(|_| format!("price policy key {raw:?} is not hex"))?;
+            <[u8; 32]>::try_from(bytes.as_slice())
+                .map_err(|_| format!("price policy key {raw:?} must be 32 bytes"))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let policy = drypt_asset::Policy::new(keys).map_err(|error| error.to_string())?;
+    Ok(Quorum::new(policy, max_age_ms, max_spread_bps))
+}
+
+/// Reads one signed quote from JSON.
+fn price_quote(value: &serde_json::Value) -> Result<PriceQuote, String> {
+    let asset = asset_field(value, "asset")?;
+    let quote_asset = asset_field(value, "quote_asset")?;
+    let price = value["price"]
+        .as_str()
+        .ok_or("quote.price must be a decimal string")?
+        .parse::<u128>()
+        .map_err(|_| "quote.price must be a u128 decimal string")?;
+    let at = value["at"]
+        .as_u64()
+        .ok_or("quote.at must be Unix milliseconds")?;
+    let key = hex::decode(value["key"].as_str().ok_or("quote.key is required")?)
+        .map_err(|_| "quote.key is not hex")?;
+    let signature = hex::decode(value["signature"].as_str().ok_or("quote.signature is required")?)
+        .map_err(|_| "quote.signature is not hex")?;
+    Ok(PriceQuote {
+        asset,
+        quote_asset,
+        price,
+        at,
+        key,
+        signature,
+    })
+}
+
+/// Verifies the request's quotes against the configured feeder policy and
+/// adopts the agreed price. The pair is `asset`/`price_asset`, both defaulting
+/// to the native unit.
+fn accept_quotes(state: &mut ServeState, request: &serde_json::Value) -> Result<(), String> {
+    let quorum = state
+        .price_quorum
+        .as_ref()
+        .ok_or("no feeder policy is configured")?;
+    let raw = request["price_quotes"]
+        .as_array()
+        .ok_or("price_quotes must be an array")?;
+    let quotes = raw
+        .iter()
+        .map(price_quote)
+        .collect::<Result<Vec<_>, String>>()?;
+    let asset = match request["asset"].as_str() {
+        Some(_) => asset_field(request, "asset")?,
+        None => NATIVE_ASSET,
+    };
+    let quote_asset = match request["price_asset"].as_str() {
+        Some(_) => asset_field(request, "price_asset")?,
+        None => NATIVE_ASSET,
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "the system clock is before the Unix epoch".to_owned())?
+        .as_millis()
+        .try_into()
+        .map_err(|_| "the system clock is out of range".to_owned())?;
+    let proof = quorum
+        .price(&quotes, &asset, &quote_asset, now)
+        .map_err(|error| error.to_string())?;
+    state.price = proof.price;
+    state.price_proof = Some(proof);
+    Ok(())
 }
 
 /// Renders every pool as the trade screen's JSON state.
@@ -1167,21 +1324,32 @@ fn amm_state(
 ) -> String {
     let entries: Vec<serde_json::Value> = pools
         .list()
-        .map(|(pair, amm)| {
+        .map(|(key, amm)| {
+            let pair = key.pair();
             let pool = amm.pool();
-            // Price of one A in B, in WAD. An empty side has no price.
-            let price = (pool.reserve_a != 0)
-                .then(|| mul_div(pool.reserve_b, WAD, pool.reserve_a))
+            let (virtual_a, virtual_b) = amm.virtual_reserves();
+            // Price of one A in B, in WAD, against the reserves the curve
+            // prices with: virtual depth is part of the price, not of the
+            // notes. An empty side has no price.
+            let effective_a = pool.reserve_a.saturating_add(virtual_a);
+            let effective_b = pool.reserve_b.saturating_add(virtual_b);
+            let price = (effective_a != 0)
+                .then(|| mul_div(effective_b, WAD, effective_a))
                 .flatten();
             serde_json::json!({
                 "pair": {
                     "a": hex::encode(pair.first()),
                     "b": hex::encode(pair.second()),
                 },
+                "venue": hex::encode(key.venue()),
                 "pool": {
                     "a": pool.reserve_a.to_string(),
                     "b": pool.reserve_b.to_string(),
                     "shares": pool.shares.to_string(),
+                },
+                "virtual": {
+                    "a": virtual_a.to_string(),
+                    "b": virtual_b.to_string(),
                 },
                 "price": price.map(|price| price.to_string()),
             })
@@ -1476,6 +1644,20 @@ fn pair_field(request: &serde_json::Value) -> Result<Pair, String> {
     Pair::new(a, b).map_err(|error| error.to_string())
 }
 
+/// Reads the pool key: the pair plus an optional `venue` (32-byte hex,
+/// defaulting to the pair's original pool).
+fn key_field(request: &serde_json::Value) -> Result<PoolKey, String> {
+    let pair = pair_field(request)?;
+    let venue = match request["venue"].as_str() {
+        Some(raw) if !raw.is_empty() => {
+            let bytes = hex::decode(raw).map_err(|_| "venue is not hex")?;
+            <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| "venue must be 32 bytes")?
+        }
+        _ => PoolKey::DEFAULT_VENUE,
+    };
+    Ok(PoolKey::new(pair, venue))
+}
+
 fn side_field(request: &serde_json::Value) -> Result<Side, String> {
     match request["side"].as_str().unwrap_or("a") {
         "a" => Ok(Side::A),
@@ -1488,7 +1670,7 @@ fn side_field(request: &serde_json::Value) -> Result<Side, String> {
 /// when a `tolerance_bps` slippage budget is given.
 fn swap_min_out(
     pools: &Pools,
-    pair: &Pair,
+    key: &PoolKey,
     side: Side,
     amount: u128,
     request: &serde_json::Value,
@@ -1502,7 +1684,7 @@ fn swap_min_out(
         return Err("tolerance_bps must be at most 10000".into());
     }
     let quote = pools
-        .quote(pair, side, amount)
+        .quote(key, side, amount)
         .map_err(|error| error.to_string())?;
     let bound = amm_min_out(quote.amount_out, tolerance)
         .ok_or("tolerance_bps must be at most 10000")?;
@@ -1522,6 +1704,7 @@ pub fn handle_amm(state: &mut ServeState, body: &str) -> String {
             "reset" => reset_pools(&mut state.amm, &request),
             "quote" => quote_pool(&state.amm, &request, amount),
             "add" => add_liquidity(&mut state.amm, &request),
+            "bootstrap" => bootstrap_pool(&mut state.amm, &request),
             "remove" => remove_liquidity(&mut state.amm, &request),
             "swap" => swap_pool(&mut state.amm, &request, amount),
             other => Err(format!("unknown action {other:?}")),
@@ -1530,6 +1713,30 @@ pub fn handle_amm(state: &mut ServeState, body: &str) -> String {
         Ok((event, quote)) => amm_state(&state.amm, quote, Some(event), None),
         Err(error) => amm_state(&state.amm, None, None, Some(error)),
     }
+}
+
+/// Opens a pool with virtual depth: a finite price without a donation.
+fn bootstrap_pool(
+    pools: &mut Pools,
+    request: &serde_json::Value,
+) -> Result<(String, Option<Quote>), String> {
+    let key = key_field(request)?;
+    let amount_a = field(request, "amount_a").unwrap_or(0);
+    let amount_b = field(request, "amount_b").unwrap_or(0);
+    let virtual_a = field(request, "virtual_a").unwrap_or(0);
+    let virtual_b = field(request, "virtual_b").unwrap_or(0);
+    pools
+        .bootstrap(key, amount_a, amount_b, virtual_a, virtual_b)
+        .map_err(|error| error.to_string())?;
+    Ok((
+        format!(
+            "bootstrapped {} + {} virtual depth at venue {}",
+            wad(virtual_a),
+            wad(virtual_b),
+            hex::encode(key.venue())
+        ),
+        None,
+    ))
 }
 
 /// Drops one pool, or every pool when no pair is named.
@@ -1541,9 +1748,9 @@ fn reset_pools(
         pools.clear();
         return Ok(("all pools reset".to_owned(), None));
     }
-    let pair = pair_field(request)?;
+    let key = key_field(request)?;
     Ok((
-        if pools.remove(&pair) {
+        if pools.remove(&key) {
             "pool reset".to_owned()
         } else {
             "no pool for this pair".to_owned()
@@ -1558,11 +1765,11 @@ fn quote_pool(
     request: &serde_json::Value,
     amount: Option<u128>,
 ) -> Result<(String, Option<Quote>), String> {
-    let pair = pair_field(request)?;
+    let key = key_field(request)?;
     let side = side_field(request)?;
     let amount = required(amount)?;
     let quote = pools
-        .quote(&pair, side, amount)
+        .quote(&key, side, amount)
         .map_err(|error| error.to_string())?;
     Ok((String::new(), Some(quote)))
 }
@@ -1572,10 +1779,10 @@ fn add_liquidity(
     pools: &mut Pools,
     request: &serde_json::Value,
 ) -> Result<(String, Option<Quote>), String> {
-    let pair = pair_field(request)?;
+    let key = key_field(request)?;
     match (field(request, "amount_a"), field(request, "amount_b")) {
         (Some(a), Some(b)) => pools
-            .add_liquidity(pair, a, b)
+            .add_liquidity(key, a, b)
             .map(|receipt| {
                 (
                     format!(
@@ -1598,10 +1805,10 @@ fn remove_liquidity(
     pools: &mut Pools,
     request: &serde_json::Value,
 ) -> Result<(String, Option<Quote>), String> {
-    let pair = pair_field(request)?;
+    let key = key_field(request)?;
     let shares = field(request, "shares").ok_or("shares is required")?;
     pools
-        .remove_liquidity(&pair, shares)
+        .remove_liquidity(&key, shares)
         .map(|receipt| {
             (
                 format!(
@@ -1621,13 +1828,13 @@ fn swap_pool(
     request: &serde_json::Value,
     amount: Option<u128>,
 ) -> Result<(String, Option<Quote>), String> {
-    let pair = pair_field(request)?;
+    let key = key_field(request)?;
     let side = side_field(request)?;
     let amount = required(amount)?;
-    let min_out = swap_min_out(pools, &pair, side, amount, request)?;
+    let min_out = swap_min_out(pools, &key, side, amount, request)?;
     let (input, output) = if side == Side::A { ("A", "B") } else { ("B", "A") };
     pools
-        .swap(&pair, side, amount, min_out)
+        .swap(&key, side, amount, min_out)
         .map(|swap| {
             (
                 format!(
@@ -1661,7 +1868,16 @@ fn asset_state(
                 "symbol": asset.descriptor.symbol,
                 "decimals": asset.descriptor.decimals,
                 "minted": asset.minted.to_string(),
-                "issuer": asset.descriptor.issuer.map(hex::encode),
+                "policy": asset.descriptor.policy.as_ref().map(|policy| {
+                    policy.keys().iter().map(hex::encode).collect::<Vec<_>>()
+                }).unwrap_or_default(),
+                "threshold": asset.descriptor.policy.as_ref().map_or(0, Policy::threshold),
+                "cap": asset.descriptor.cap.map(|cap| cap.to_string()),
+                "remaining": asset.remaining().map(|remaining| remaining.to_string()),
+                "mint_limit": match asset.descriptor.rule {
+                    IssuanceRule::PerMint { limit } => Some(limit.to_string()),
+                    IssuanceRule::Open => None,
+                },
                 "renounced": asset.renounced,
                 "mark": marks.get(&asset.id).map(|mark| serde_json::json!({
                     "sealed": mark.sealed,
@@ -1741,13 +1957,13 @@ pub fn handle_asset(state: &mut ServeState, body: &str, replay: bool) -> String 
 /// hash to the descriptor's issuer commitment.
 fn set_mark(state: &mut ServeState, request: &serde_json::Value) -> Result<String, String> {
     let asset = asset_field(request, "asset")?;
-    let (symbol, expected) = state
+    let (symbol, policy) = state
         .node
         .assets()
         .get(&asset)
-        .map(|entry| (entry.descriptor.symbol.clone(), entry.descriptor.issuer))
+        .map(|entry| (entry.descriptor.symbol.clone(), entry.descriptor.policy.clone()))
         .ok_or_else(|| format!("asset {} is not registered", hex::encode(asset)))?;
-    let expected = expected.ok_or("only an issued asset can carry an official mark")?;
+    let policy = policy.ok_or("only an issued asset can carry an official mark")?;
     let sealed = request["sealed"].as_str().ok_or("sealed is required")?;
     let sealed_bytes = hex::decode(sealed).map_err(|_| "sealed is not hex")?;
     if sealed_bytes.is_empty() {
@@ -1758,8 +1974,8 @@ fn set_mark(state: &mut ServeState, request: &serde_json::Value) -> Result<Strin
     }
     let raw_key = request["issuer_key"].as_str().ok_or("issuer_key is required")?;
     let verifying_key = hex::decode(raw_key).map_err(|_| "issuer_key is not hex")?;
-    if issuer_key(&verifying_key) != expected {
-        return Err("issuer_key is not the issuer of this asset".into());
+    if !policy.contains(&issuer_key(&verifying_key)) {
+        return Err("issuer_key is not a member of this asset's policy".into());
     }
     let signature = request["signature"].as_str().ok_or("signature is required")?;
     let signature = hex::decode(signature).map_err(|_| "signature is not hex")?;
@@ -1939,16 +2155,51 @@ fn register_asset(state: &mut ServeState, request: &serde_json::Value) -> Result
     let symbol = request["symbol"].as_str().ok_or("symbol is required")?;
     let decimals = request["decimals"].as_u64().ok_or("decimals is required")?;
     let decimals = u8::try_from(decimals).map_err(|_| "decimals must fit in a byte")?;
-    let descriptor = match request["issuer"].as_str() {
-        Some(raw) if !raw.is_empty() => {
-            let bytes = hex::decode(raw).map_err(|_| "issuer is not hex")?;
-            let issuer = <[u8; 32]>::try_from(bytes.as_slice())
-                .map_err(|_| "issuer must be 32 bytes")?;
-            Descriptor::issued(name, symbol, decimals, issuer)
+    // A single `issuer` is the one-key shorthand; `policy` names every member
+    // and an optional `threshold` (never below the quorum) raises the bar.
+    let keys = match request["policy"].as_array() {
+        Some(list) => list
+            .iter()
+            .map(|value| {
+                let raw = value.as_str().ok_or("policy entries must be hex strings")?;
+                let bytes = hex::decode(raw).map_err(|_| "policy entry is not hex")?;
+                <[u8; 32]>::try_from(bytes.as_slice())
+                    .map_err(|_| "policy entry must be 32 bytes".to_owned())
+            })
+            .collect::<Result<Vec<_>, String>>()?,
+        None => match request["issuer"].as_str() {
+            Some(raw) if !raw.is_empty() => {
+                let bytes = hex::decode(raw).map_err(|_| "issuer is not hex")?;
+                vec![<[u8; 32]>::try_from(bytes.as_slice())
+                    .map_err(|_| "issuer must be 32 bytes")?]
+            }
+            _ => Vec::new(),
+        },
+    };
+    let mut descriptor = if keys.is_empty() {
+        Descriptor::new(name, symbol, decimals)
+    } else {
+        let policy = match request["threshold"].as_u64() {
+            Some(threshold) => {
+                let threshold = usize::try_from(threshold).map_err(|_| "threshold is too large")?;
+                Policy::with_threshold(keys, threshold)
+            }
+            None => Policy::new(keys),
         }
-        _ => Descriptor::new(name, symbol, decimals),
+        .map_err(|error| error.to_string())?;
+        Descriptor::issued_by(name, symbol, decimals, policy)
     }
     .map_err(|error| error.to_string())?;
+    if let Some(raw) = request["cap"].as_str() {
+        let cap = raw.parse::<u128>().map_err(|_| "cap must be a u128 decimal string")?;
+        descriptor = descriptor.with_cap(cap);
+    }
+    if let Some(raw) = request["mint_limit"].as_str() {
+        let limit = raw.parse::<u64>().map_err(|_| "mint_limit must be a u64 decimal string")?;
+        descriptor = descriptor
+            .with_rule(IssuanceRule::PerMint { limit })
+            .map_err(|error| error.to_string())?;
+    }
     let id = state
         .node
         .assets_mut()
@@ -1957,11 +2208,28 @@ fn register_asset(state: &mut ServeState, request: &serde_json::Value) -> Result
     Ok(format!("registered {symbol} · {}", hex::encode(id)))
 }
 
-/// Reads the issuer's signing seed from a mint request.
-fn issuer_seed(request: &serde_json::Value) -> Result<[u8; 32], String> {
-    let raw = request["issuer_seed"]
-        .as_str()
-        .ok_or("issuer_seed is required to mint an issued asset")?;
+/// Reads the signing seeds from a mint request: `issuer_seed` (one) or
+/// `issuer_seeds` (many, for a policy that needs more than one signer).
+fn issuer_seeds(request: &serde_json::Value) -> Result<Vec<[u8; 32]>, String> {
+    let mut seeds = Vec::new();
+    if let Some(raw) = request["issuer_seed"].as_str() {
+        seeds.push(issuer_seed_from_hex(raw)?);
+    }
+    if let Some(list) = request["issuer_seeds"].as_array() {
+        for value in list {
+            let raw = value
+                .as_str()
+                .ok_or("issuer_seeds entries must be hex strings")?;
+            seeds.push(issuer_seed_from_hex(raw)?);
+        }
+    }
+    if seeds.is_empty() {
+        return Err("issuer_seed is required to mint an issued asset".into());
+    }
+    Ok(seeds)
+}
+
+fn issuer_seed_from_hex(raw: &str) -> Result<[u8; 32], String> {
     let bytes = hex::decode(raw).map_err(|_| "issuer_seed is not hex")?;
     <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| "issuer_seed must be 32 bytes".to_owned())
 }
@@ -2036,14 +2304,14 @@ fn mint_asset(
         .get(&asset)
         .map(|asset| asset.descriptor.clone())
         .ok_or_else(|| format!("asset {} is not registered", hex::encode(asset)))?;
-    let issuer = descriptor.issuer;
+    let issuable = descriptor.policy.is_some();
     let symbol = descriptor.symbol.clone();
 
     // An issued asset's total is chain state: the block carries the signed
     // authorisation, so a journal replay must not count it a second time.
     // Only the native faucet total is journaled.
     if replay {
-        if issuer.is_some() {
+        if issuable {
             return Ok(format!("mint of {amount} {symbol} is chain state"));
         }
         let total = state
@@ -2087,20 +2355,18 @@ fn mint_asset(
     // An issued asset is minted by a signed record that the node verifies and
     // the chain keeps; the native unit is a devnet faucet with a journaled
     // total and no issuance record.
-    let (mints, faucet) = match issuer {
-        Some(expected) => {
-            let seed = issuer_seed(request)?;
-            if issuer_key(&dsa_verifying_key(&seed)) != expected {
-                return Err("issuer_seed is not the key this asset was registered to".into());
-            }
-            let mint = Mint::authorize(&seed, descriptor, amount, commitment);
-            (vec![hex::encode(mint.encode())], None)
-        }
-        None => {
-            let mut registry = state.node.assets().clone();
-            registry.mint(asset, amount).map_err(|error| error.to_string())?;
-            (Vec::new(), Some(registry))
-        }
+    let (mints, faucet) = if issuable {
+        let seeds = issuer_seeds(request)?;
+        let final_mint = request["final"].as_bool().unwrap_or(false);
+        let mint = Mint::authorize_with(&seeds, descriptor, amount, commitment, final_mint);
+        // The sandbox applies the same rule the node does, so a bad approval
+        // is a clear error here rather than a rejected block later.
+        mint.approvals_valid().map_err(|error| error.to_string())?;
+        (vec![hex::encode(mint.encode())], None)
+    } else {
+        let mut registry = state.node.assets().clone();
+        registry.mint(asset, amount).map_err(|error| error.to_string())?;
+        (Vec::new(), Some(registry))
     };
 
     let block = match state.node.handle(Request::Draft {
@@ -2135,7 +2401,7 @@ fn mint_asset(
                 &hex::encode(commitment)[..12],
                 &block_id[..12.min(block_id.len())]
             );
-            if issuer.is_some() {
+            if issuable {
                 // The chain is the record; there is nothing to journal.
                 return Ok(event);
             }
@@ -2290,6 +2556,9 @@ fn run_serve(options: ServeOptions) -> Result<(), String> {
         p2p,
         seeds,
         cors_origins,
+        price_policy,
+        price_max_age_ms,
+        price_max_spread_bps,
     } = options;
     let addr = addr.as_str();
     let chain_id = network_id(&Blake3Hasher, &chain);
@@ -2329,6 +2598,20 @@ fn run_serve(options: ServeOptions) -> Result<(), String> {
             .lock()
             .map_err(|_| "state lock poisoned".to_owned())?
             .cors_origins = cors_origins;
+    }
+    if !price_policy.is_empty() {
+        let quorum = feeder_quorum(&price_policy, price_max_age_ms, price_max_spread_bps)?;
+        println!(
+            "  prices        signed by a {}-of-{} feeder policy (max age {} ms, spread {} bps)",
+            quorum.policy().threshold(),
+            quorum.policy().keys().len(),
+            price_max_age_ms,
+            price_max_spread_bps
+        );
+        state
+            .lock()
+            .map_err(|_| "state lock poisoned".to_owned())?
+            .price_quorum = Some(quorum);
     }
     // The peer listener is optional; the book persists beside the chain and is
     // seeded from DNS names, so a network needs no hard-coded addresses.
@@ -2426,6 +2709,8 @@ fn serve_state_on(
         marks: BTreeMap::new(),
         handles: BTreeMap::new(),
         cors_origins: Vec::new(),
+        price_quorum: None,
+        price_proof: None,
     };
     for (route, body) in &actions {
         match route.as_str() {
@@ -2648,7 +2933,13 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
                 let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
                 match record_if_mutating(&mut state, "vault", &body) {
                     Ok(()) => handle_vault(&mut state, &body),
-                    Err(error) => vault_state(&state.engine, state.price, None, Some(error)),
+                    Err(error) => vault_state(
+                        &state.engine,
+                        state.price,
+                        state.price_proof.as_ref(),
+                        None,
+                        Some(error),
+                    ),
                 }
             };
             respond(
@@ -2995,6 +3286,8 @@ mod tests {
                 marks: BTreeMap::new(),
                 handles: BTreeMap::new(),
                 cors_origins,
+                price_quorum: None,
+                price_proof: None,
             },
             request,
         )
@@ -3014,6 +3307,8 @@ mod tests {
                 marks: BTreeMap::new(),
                 handles: BTreeMap::new(),
                 cors_origins: Vec::new(),
+                price_quorum: None,
+                price_proof: None,
             },
             request,
         )
@@ -3126,6 +3421,8 @@ mod tests {
             marks: BTreeMap::new(),
             handles: BTreeMap::new(),
             cors_origins: Vec::new(),
+            price_quorum: None,
+            price_proof: None,
         };
         let raw = hex::encode(
             Ledger::new(Blake3Hasher)
@@ -3178,6 +3475,8 @@ mod tests {
                 marks: BTreeMap::new(),
                 handles: BTreeMap::new(),
                 cors_origins: Vec::new(),
+                price_quorum: None,
+                price_proof: None,
             }));
             // One pass makes exactly two requests: status, then block 1.
             for _ in 0..2 {
@@ -3197,6 +3496,8 @@ mod tests {
             marks: BTreeMap::new(),
             handles: BTreeMap::new(),
             cors_origins: Vec::new(),
+            price_quorum: None,
+            price_proof: None,
         });
         let synced = sync_once(&format!("http://{addr}"), &follower).expect("sync");
         peer.join().expect("peer");
@@ -3243,7 +3544,7 @@ mod tests {
     fn sandbox_actions_survive_a_reopen() {
         let dir = std::env::temp_dir().join(format!("drypt-sandbox-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let pair = Pair::new(NATIVE_ASSET, [1u8; 32]).expect("pair");
+        let pair = PoolKey::sole(Pair::new(NATIVE_ASSET, [1u8; 32]).expect("pair"));
         let add = serde_json::json!({
             "action": "add",
             "asset_a": hex::encode(NATIVE_ASSET),
@@ -3561,6 +3862,8 @@ mod tests {
             marks: BTreeMap::new(),
             handles: BTreeMap::new(),
             cors_origins: Vec::new(),
+            price_quorum: None,
+            price_proof: None,
         };
         let opened = handle_vault(&mut state, r#"{"action":"open"}"#);
         assert!(opened.contains("opened vault 1"), "{opened}");
@@ -3620,6 +3923,8 @@ mod tests {
             marks: BTreeMap::new(),
             handles: BTreeMap::new(),
             cors_origins: Vec::new(),
+            price_quorum: None,
+            price_proof: None,
         };
         let native = hex::encode(NATIVE_ASSET);
         let solr = hex::encode([1u8; 32]);
@@ -3778,6 +4083,8 @@ mod tests {
             marks: BTreeMap::new(),
             handles: BTreeMap::new(),
             cors_origins: Vec::new(),
+            price_quorum: None,
+            price_proof: None,
         };
         let registered = handle_asset(
             &mut state,
@@ -3820,6 +4127,8 @@ mod tests {
             marks: BTreeMap::new(),
             handles: BTreeMap::new(),
             cors_origins: Vec::new(),
+            price_quorum: None,
+            price_proof: None,
         };
         let answer = handle_asset(&mut replayed, &body, true);
         assert!(answer.contains("replayed mint"), "{answer}");
@@ -3880,7 +4189,7 @@ mod tests {
 
         // A key that is not the registered issuer is refused, and nothing is sealed.
         let wrong = handle_asset(&mut state, &mint_body(&hex::encode([9u8; 32])), false);
-        assert!(wrong.contains("not the key"), "{wrong}");
+        assert!(wrong.contains("not a member"), "{wrong}");
         assert_eq!(state.node.assets().get(&id).expect("asset").minted, 0);
 
         let minted = handle_asset(&mut state, &mint_body(&hex::encode(seed)), false);
@@ -3961,7 +4270,7 @@ mod tests {
         // A foreign key cannot renounce, and the supply stays mintable.
         let forged = Renounce::authorize(&[9u8; 32], descriptor.clone());
         let refused = handle_asset(&mut state, &renounce_body(&forged), false);
-        assert!(refused.contains("not the issuer"), "{refused}");
+        assert!(refused.contains("not a member"), "{refused}");
         assert!(!state.node.assets().get(&id).expect("asset").renounced);
 
         // The issuer's renunciation lands in a block.
@@ -4186,7 +4495,7 @@ mod tests {
         };
 
         let wrong = handle_asset(&mut state, &mark(&[9u8; 32]), false);
-        assert!(wrong.contains("not the issuer"), "{wrong}");
+        assert!(wrong.contains("not a member"), "{wrong}");
         let sealed_ok = handle_asset(&mut state, &mark(&seed), false);
         assert!(sealed_ok.contains("mint mark sealed for SOLR"), "{sealed_ok}");
         assert!(sealed_ok.contains(&sealed), "{sealed_ok}");

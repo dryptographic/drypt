@@ -72,25 +72,36 @@
     },
     "asset_some": {
       "asset": {
+        "cap": "5000",
         "decimals": 6,
         "id": "abababababababababababababababababababababababababababababababab",
-        "issuer": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "mint_limit": "250",
         "minted": "1000",
         "name": "Solar",
+        "policy": [
+          "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+        ],
+        "remaining": "4000",
         "renounced": true,
-        "symbol": "SOLR"
+        "symbol": "SOLR",
+        "threshold": 2
       }
     },
     "assets": {
       "assets": [
         {
+          "cap": null,
           "decimals": 0,
           "id": "0000000000000000000000000000000000000000000000000000000000000000",
-          "issuer": null,
+          "mint_limit": null,
           "minted": "42",
           "name": "drypt",
+          "policy": [],
+          "remaining": null,
           "renounced": false,
-          "symbol": "drypt"
+          "symbol": "drypt",
+          "threshold": 0
         }
       ]
     },

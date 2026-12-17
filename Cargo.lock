@@ -269,6 +269,7 @@ dependencies = [
  "drypt-ledger",
  "drypt-node",
  "drypt-note",
+ "drypt-oracle",
  "drypt-rpc",
  "drypt-stable",
  "drypt-staking",
@@ -315,6 +316,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "drypt-governance"
+version = "0.0.1"
+dependencies = [
+ "drypt-asset",
+ "drypt-crypto",
+ "thiserror",
+]
+
+[[package]]
 name = "drypt-ledger"
 version = "0.0.1"
 
@@ -335,6 +345,15 @@ name = "drypt-note"
 version = "0.0.1"
 dependencies = [
  "zeroize",
+]
+
+[[package]]
+name = "drypt-oracle"
+version = "0.0.1"
+dependencies = [
+ "drypt-asset",
+ "drypt-crypto",
+ "thiserror",
 ]
 
 [[package]]

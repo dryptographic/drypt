@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 12/239 tasks open · updated 2026-12-16T19:56:03.593Z
+> dabba perpetual ledger — 26/255 tasks open · updated 2026-12-17T09:16:24.013Z
 
 ## Goal
 
@@ -251,6 +251,22 @@ the protocol underneath it.
 - [~] Creator Coin Page (#/asset/<id>)
 - [ ] Write looping handoff prompt file
 - [ ] Verify: cargo test --workspace, pnpm typecheck, pnpm test
+- [x] Fix ADR 0009 numbering collision + inbound references
+- [ ] Write ADRs 0011-0015 (issuance, pools, prices, governance, commons invariants)
+- [x] drypt-asset: Policy quorum, Descriptor cap/rule, mint signature vector, apply_mint/apply_renounce
+- [~] drypt-cli / drypt-wasm / drypt-rpc / drypt-node: mint policy plumbing
+- [ ] Portal: assets/coin screens show policy, cap, signers; wire.ts mirror
+- [ ] drypt-amm: PoolKey { pair, venue } + program derives venue + virtual reserves
+- [ ] Portal sandbox/trade: venue decode + fixtures
+- [ ] New drypt-oracle crate: Quote, Quorum, median, freshness
+- [ ] drypt-stable: PriceProof instead of raw price
+- [ ] Portal prices.ts + docs/prices.md
+- [ ] Ledger: validators_root in header + validator_changes in block
+- [ ] Consensus: Certificate validators_root + equivocation evidence + wire messages
+- [ ] Sequencer gets Finality; node refuses finalized-branch reorg
+- [ ] Governance record type + settings view
+- [ ] Verification pass: cargo test, clippy, portal test/typecheck/build
+- [ ] Audit snapshot + README + manifest update
 
 ## State
 
@@ -614,9 +630,25 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 12/239 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
+/daloop continue the HANDOFF.md ledger in this repo — 26/255 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
 
 ## Log
+
+### 2026-12-17T09:16:24.013Z — session close (write)
+- closed by: done · tasks 229/255 done
+- Closed the virtual-reserve item from the handoff, end to end and verified. - Amm now carries virtual depth: open_with_virtual prices against reserve + virtual, every payout is capped at the real reser
+
+### 2026-12-17T02:03:25.878Z — session close (write)
+- closed by: done · tasks 229/255 done
+- Implemented the whole plan and verified it: issuance is now a policy quorum with supply caps and per-mint limits (signed final mint included); AMM pools are keyed by pair and venue with venue-scoped p
+
+### 2026-12-16T23:52:11.394Z — session close (think)
+- closed by: prose · tasks 227/239 done
+- - **[now]** Fix the ADR numbering collision first: two files claim 0009 (`docs/adr/0009-molecular-language-and-staking-lanes.md` and `docs/adr/0009-no-protocol-mint-fee.md`). Rename the molecular one 
+
+### 2026-12-16T23:46:47.683Z — session close (write)
+- closed by: done · tasks 227/239 done
+- The molecular pass is finished and committed on `feat/molecular-network` (4 commits on top of `7e2f55b`), with every runnable gate green. - **Network** — `portal/src/droplet.ts` is now the always-open
 
 ### 2026-12-16T19:56:03.593Z — session close (think)
 - closed by: prose · tasks 227/239 done
@@ -778,19 +810,3 @@ audit and a push (no remote in this sandbox).
 ### 2026-12-15T11:40:23.208Z — session close (think)
 - closed by: pause · tasks 167/174 done
 - paused after 5 iterations
-
-### 2026-12-15T10:21:23.073Z — session close (write)
-- closed by: prose · tasks 167/174 done
-- - **Pushed** — `main` → `origin` (github.com/dryptographi/drypt): the complete local history including `136de2e feat(portal): the water-cycle landing as the front screen` and `3d1a4cc docs(readme): t
-
-### 2026-12-15T01:36:43.880Z — session close (write)
-- closed by: done · tasks 167/174 done
-- The drypt launch landing is shipped as the portal's front screen and fully verified. **Landing** — `portal/src/screens/welcome.ts`: a six-stop water cycle (spring → stream → basin → rain → estuary →
-
-### 2026-12-15T00:51:01.871Z — session close (write)
-- closed by: pause · tasks 167/174 done
-- paused after 4 iterations
-
-### 2026-12-15T00:21:25.214Z — session close (think)
-- closed by: done · tasks 167/168 done
-- The remaining HANDOFF work was a stale checklist: every open item had already shipped in `a3a6ea1`, so I re-verified each one at HEAD and reconciled the ledger. **Verified, then checked off** — offi

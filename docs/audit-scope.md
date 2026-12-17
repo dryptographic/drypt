@@ -30,6 +30,14 @@ Audit findings should be filed against the invariants by ID.
   the crypto fuzz test, and a new exact `mul_div_rem` helper in the stable
   engine plus its test (a pure addition: no existing function changed). An
   auditor should verify that diff rather than take this note for it.
+- The pin was refreshed on 2026-12-17: the workspace gained two crates
+  (`drypt-oracle`, `drypt-governance`) and a dependency edge. The previous pin
+  is at `8e1c365`, so the whole delta is reproducible with
+  `git diff 8e1c365 -- Cargo.lock Cargo.toml`: workspace membership and
+  dependency edges only. Every in-scope crypto and stable source still matches
+  its previous hash, which `shasum -a 256 -c docs/audit-snapshot.sha256` shows
+  directly. An auditor should verify that diff rather than take this note for
+  it.
 - Gates, all run offline: `cargo test -p drypt-crypto -p drypt-stable` (43
   passed: crypto 14 + 4 known-answer vectors + 2 mutation-fuzz, stable 23), and
   `cargo clippy -p drypt-crypto -p drypt-stable --all-targets --no-deps --
@@ -77,7 +85,11 @@ the caller and validates only that it is non-zero and within `Params::max_price`
 (`check_price`, `lib.rs:627-632`; called from `withdraw` `lib.rs:303`, `mint`
 `lib.rs:327`, `liquidate` `lib.rs:448`, `redeem` `lib.rs:548` and `health`
 `lib.rs:620`); an oracle is an external dependency and its correctness is out
-of scope. The
+of scope. Since 2026-12-17 a caller *can* present a verified feeder quorum
+(`drypt-oracle`: signed quotes, distinct feeders, freshness, spread, median)
+and the vault sandbox requires it when a feeder policy is configured
+(`docs/adr/0013-quorum-prices.md`), but the engine itself still sees only a
+number: the boundary is verified, the engine is not. The
 engine also performs no authentication: callers must enforce that only an
 owner can act on their vault. Both are deliberate, and both are boundaries an
 auditor should probe.

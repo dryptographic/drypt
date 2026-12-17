@@ -8,7 +8,7 @@
  * `WasmWallet` and the issuer commitment helper.
  */
 
-import { count, exact, object, text } from "./json.ts";
+import { count, exact, list, object, text } from "./json.ts";
 
 type WasmNode = { handle: (request: string) => string };
 
@@ -43,21 +43,49 @@ export type VaultGlue = {
 
 export type IssuerCommitment = { issuer: string; verifying_key: string };
 
-/** A mint record signed in the page, ready for `draft` as hex. */
-export type SignedMint = { mint: string; asset: string; issuer_key: string };
+/** One signer's approval: its verifying key and signature, both hex. */
+export type Approval = { key: string; signature: string };
 
-/** An issuer's signature over a sealed mint mark. */
+/** A mint record signed in the page, ready for `draft` as hex. */
+export type SignedMint = { mint: string; asset: string; approvals: Approval[] };
+
+/** A policy member's signature over a sealed mint mark. */
 export type SignedMark = { asset: string; issuer_key: string; signature: string };
 
-/** An issuer's signed record ending an asset's mint, ready for `renounce`. */
-export type SignedRenounce = { renounce: string; asset: string; issuer_key: string };
+/** A signed record ending an asset's mint, ready for `renounce`. */
+export type SignedRenounce = { renounce: string; asset: string; approvals: Approval[] };
+
+/** The descriptor a signing request names: the same fields the node holds. */
+export type DescriptorRequest = {
+  name: string;
+  symbol: string;
+  decimals: number;
+  /** A one-key policy: the shorthand the portal uses by default. */
+  issuer?: string;
+  /** Every member key commitment; takes the place of `issuer`. */
+  policy?: string[];
+  /** Raises the bar above the two-thirds quorum; never lowers it. */
+  threshold?: number;
+  cap?: string;
+  mint_limit?: string;
+};
 
 export type SignRenounceRequest = {
-  seed: string;
-  descriptor: { name: string; symbol: string; decimals: number; issuer: string };
+  seed?: string;
+  seeds?: string[];
+  descriptor: DescriptorRequest;
 };
 
 export type SignMarkRequest = { seed: string; asset: string; sealed: string };
+
+function approval(value: unknown, path: string): Approval {
+  const entry = object(value, path);
+  exact(entry, path, ["key", "signature"]);
+  return {
+    key: text(entry.key, `${path}.key`),
+    signature: text(entry.signature, `${path}.signature`),
+  };
+}
 
 /** A receive card signed in the page: where to pay, who, and when. */
 export type SignedCard = {
@@ -76,8 +104,9 @@ export type VerifiedCard = {
 };
 
 export type SignMintRequest = {
-  seed: string;
-  descriptor: { name: string; symbol: string; decimals: number; issuer: string };
+  seed?: string;
+  seeds?: string[];
+  descriptor: DescriptorRequest;
   amount: string;
   commitment: string;
 };
@@ -233,11 +262,11 @@ export async function signMint(
     exact(answer, "mint", ["error"]);
     throw new Error(text(answer.error, "mint error"));
   }
-  exact(answer, "mint", ["mint", "asset", "issuer_key"]);
+  exact(answer, "mint", ["mint", "asset", "approvals"]);
   return {
     mint: text(answer.mint, "mint.mint"),
     asset: text(answer.asset, "mint.asset"),
-    issuer_key: text(answer.issuer_key, "mint.issuer_key"),
+    approvals: list(answer.approvals, "mint.approvals", approval),
   };
 }
 
@@ -279,11 +308,11 @@ export async function signRenounce(
     exact(answer, "renounce", ["error"]);
     throw new Error(text(answer.error, "renounce error"));
   }
-  exact(answer, "renounce", ["asset", "issuer_key", "renounce"]);
+  exact(answer, "renounce", ["approvals", "asset", "renounce"]);
   return {
     renounce: text(answer.renounce, "renounce.renounce"),
     asset: text(answer.asset, "renounce.asset"),
-    issuer_key: text(answer.issuer_key, "renounce.issuer_key"),
+    approvals: list(answer.approvals, "renounce.approvals", approval),
   };
 }
 

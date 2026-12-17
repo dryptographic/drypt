@@ -15,10 +15,15 @@
 //! Attestation signatures are ML-DSA-65, so they are large (3.3 KiB each) and
 //! expensive to verify: a certificate is trimmed to the quorum it needs, and a
 //! tracker keeps at most one attestation per validator per block.
+//!
+//! A [`ValidatorSet`] carries its own commitment, the same root a block header
+//! names, so a certificate says which set it was made under and cannot be
+//! replayed against another. A validator that signs two different blocks at one
+//! height is an [`Equivocation`]: the tracker keeps the evidence.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use drypt_crypto::{dsa_sign, dsa_verify, dsa_verifying_key, hash_parts};
+use drypt_crypto::{Blake3Hasher, dsa_sign, dsa_verify, dsa_verifying_key, hash_parts};
 use drypt_ledger::Node;
 use thiserror::Error;
 
@@ -44,6 +49,58 @@ pub fn quorum(size: usize) -> usize {
 /// The commitment of a validator's ML-DSA-65 verifying key.
 pub fn validator_commitment(verifying_key: &[u8]) -> Node {
     hash_parts(DOMAIN_VALIDATOR, &[verifying_key])
+}
+
+/// A validator set and its commitment: the same root a block header names
+/// (`drypt_ledger::validators_root`).
+///
+/// Keys are held in commitment order, so one set has one root whatever order it
+/// was built from, and a key repeated is one member, never two votes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ValidatorSet {
+    keys: Vec<Vec<u8>>,
+    root: Node,
+}
+
+impl ValidatorSet {
+    pub fn new(keys: impl IntoIterator<Item = Vec<u8>>) -> Self {
+        let mut keys: Vec<Vec<u8>> = keys.into_iter().collect();
+        keys.sort_by_key(|key| validator_commitment(key));
+        keys.dedup_by_key(|key| validator_commitment(key));
+        let commitments: BTreeSet<Node> =
+            keys.iter().map(|key| validator_commitment(key)).collect();
+        let root = drypt_ledger::validators_root(&Blake3Hasher, &commitments);
+        Self { keys, root }
+    }
+
+    pub fn keys(&self) -> &[Vec<u8>] {
+        &self.keys
+    }
+
+    /// The commitment the header carries for this set.
+    pub fn root(&self) -> Node {
+        self.root
+    }
+
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    /// How many attestations a certificate from this set needs.
+    pub fn quorum(&self) -> usize {
+        quorum(self.keys.len())
+    }
+
+    /// The verifying key behind `commitment`, if it is a member.
+    fn key(&self, commitment: &Node) -> Option<&Vec<u8>> {
+        self.keys
+            .iter()
+            .find(|key| validator_commitment(key) == *commitment)
+    }
 }
 
 /// One validator's signed statement that it has seen `block` at `height`.
@@ -114,6 +171,8 @@ pub enum CertificateError {
 pub struct Certificate {
     pub block: BlockId,
     pub height: u64,
+    /// The commitment of the set that attested: the header's validators root.
+    pub validators_root: Node,
     /// Distinct attestations, sorted by validator commitment.
     pub attestations: Vec<Attestation>,
 }
@@ -129,7 +188,7 @@ impl Certificate {
         block: BlockId,
         height: u64,
         attestations: impl IntoIterator<Item = Attestation>,
-        validators: &[Vec<u8>],
+        validators: &ValidatorSet,
         chain_id: &Node,
     ) -> Result<Self, CertificateError> {
         let mut seen: BTreeMap<Node, Attestation> = BTreeMap::new();
@@ -137,10 +196,7 @@ impl Certificate {
             if attestation.block != block || attestation.height != height {
                 return Err(CertificateError::Mismatch);
             }
-            let Some(key) = validators
-                .iter()
-                .find(|key| validator_commitment(key) == attestation.validator)
-            else {
+            let Some(key) = validators.key(&attestation.validator) else {
                 return Err(CertificateError::UnknownValidator);
             };
             if !attestation.verify(chain_id, key) {
@@ -150,7 +206,7 @@ impl Certificate {
                 return Err(CertificateError::Duplicate);
             }
         }
-        let need = quorum(validators.len());
+        let need = validators.quorum();
         if seen.len() < need {
             return Err(CertificateError::NoQuorum {
                 have: seen.len(),
@@ -163,6 +219,7 @@ impl Certificate {
         Ok(Self {
             block,
             height,
+            validators_root: validators.root(),
             attestations,
         })
     }
@@ -171,8 +228,10 @@ impl Certificate {
     ///
     /// This is what a node does with a certificate a peer sent: nothing in it
     /// is trusted, including the count.
-    pub fn verify(&self, validators: &[Vec<u8>], chain_id: &Node) -> bool {
-        if self.attestations.is_empty() {
+    pub fn verify(&self, validators: &ValidatorSet, chain_id: &Node) -> bool {
+        // The set is part of the certificate: one made under another set, or
+        // under another version of this one, never verifies.
+        if self.validators_root != validators.root() || self.attestations.is_empty() {
             return false;
         }
         let mut seen = BTreeSet::new();
@@ -183,22 +242,49 @@ impl Certificate {
             if !seen.insert(attestation.validator) {
                 return false;
             }
-            let Some(key) = validators
-                .iter()
-                .find(|key| validator_commitment(key) == attestation.validator)
-            else {
+            let Some(key) = validators.key(&attestation.validator) else {
                 return false;
             };
             if !attestation.verify(chain_id, key) {
                 return false;
             }
         }
-        self.attestations.len() >= quorum(validators.len())
+        self.attestations.len() >= validators.quorum()
     }
 }
 
 /// How many blocks a tracker holds attestations for.
 pub const MAX_PENDING_BLOCKS: usize = 64;
+
+/// How much equivocation evidence a tracker keeps.
+pub const MAX_EVIDENCE: usize = 64;
+
+/// Two attestations by one validator at one height, naming different blocks.
+///
+/// This is the evidence a slashing rule would consume; the tracker only keeps
+/// and validates it, because the finality module holds no stake.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Equivocation {
+    pub validator: Node,
+    pub first: Attestation,
+    pub second: Attestation,
+}
+
+impl Equivocation {
+    /// Checks both attestations against the set: one validator, one height,
+    /// two blocks, both signatures valid.
+    pub fn verify(&self, validators: &ValidatorSet, chain_id: &Node) -> bool {
+        let Some(key) = validators.key(&self.validator) else {
+            return false;
+        };
+        self.first.block != self.second.block
+            && self.first.height == self.second.height
+            && self.first.validator == self.validator
+            && self.second.validator == self.validator
+            && self.first.verify(chain_id, key)
+            && self.second.verify(chain_id, key)
+    }
+}
 
 /// Collects attestations and reports the highest finalized block.
 ///
@@ -208,6 +294,7 @@ pub const MAX_PENDING_BLOCKS: usize = 64;
 pub struct Finality {
     finalized: Option<(BlockId, u64)>,
     pending: BTreeMap<BlockId, BTreeMap<Node, Attestation>>,
+    equivocations: Vec<Equivocation>,
 }
 
 impl Finality {
@@ -221,7 +308,7 @@ impl Finality {
     pub fn observe(
         &mut self,
         attestation: Attestation,
-        validators: &[Vec<u8>],
+        validators: &ValidatorSet,
         chain_id: &Node,
     ) -> Option<Certificate> {
         if attestation.chain_id != *chain_id {
@@ -232,14 +319,39 @@ impl Finality {
                 return None;
             }
         }
-        let key = validators
-            .iter()
-            .find(|key| validator_commitment(key) == attestation.validator)?;
+        let key = validators.key(&attestation.validator)?;
         if !attestation.verify(chain_id, key) {
             return None;
         }
         let block = attestation.block;
         let height = attestation.height;
+        // A second, different block at the same height by the same validator
+        // is an equivocation: keep the evidence before the map hides it. A
+        // repeat of an attestation already held is not new evidence.
+        let already = self
+            .pending
+            .get(&block)
+            .is_some_and(|attestations| attestations.contains_key(&attestation.validator));
+        let mut conflicts = Vec::new();
+        for (other_block, attestations) in &self.pending {
+            if already || *other_block == block {
+                continue;
+            }
+            if let Some(other) = attestations.get(&attestation.validator) {
+                if other.height == height {
+                    conflicts.push(Equivocation {
+                        validator: attestation.validator,
+                        first: other.clone(),
+                        second: attestation.clone(),
+                    });
+                }
+            }
+        }
+        for evidence in conflicts {
+            if self.equivocations.len() < MAX_EVIDENCE {
+                self.equivocations.push(evidence);
+            }
+        }
         self.pending
             .entry(block)
             .or_default()
@@ -263,7 +375,7 @@ impl Finality {
     pub fn observe_certificate(
         &mut self,
         certificate: &Certificate,
-        validators: &[Vec<u8>],
+        validators: &ValidatorSet,
         chain_id: &Node,
     ) -> bool {
         if !certificate.verify(validators, chain_id) {
@@ -276,6 +388,11 @@ impl Finality {
         }
         self.advance(certificate.block, certificate.height);
         true
+    }
+
+    /// The equivocation evidence seen so far, oldest first.
+    pub fn equivocations(&self) -> &[Equivocation] {
+        &self.equivocations
     }
 
     fn advance(&mut self, block: BlockId, height: u64) {
@@ -318,6 +435,10 @@ mod tests {
     use super::*;
 
     const CHAIN: Node = [1u8; 32];
+
+    fn validator_set(count: u8) -> ValidatorSet {
+        ValidatorSet::new(validators(count))
+    }
 
     fn validators(count: u8) -> Vec<Vec<u8>> {
         (0..count)
@@ -371,7 +492,7 @@ mod tests {
 
     #[test]
     fn a_certificate_needs_a_quorum_and_counts_each_validator_once() {
-        let keys = validators(4);
+        let keys = validator_set(4);
         let attestations: Vec<Attestation> = (1..=4)
             .map(|seed| Attestation::sign(CHAIN, block(5), 5, &[seed; 32]))
             .collect();
@@ -404,17 +525,19 @@ mod tests {
 
     #[test]
     fn a_certificate_does_not_verify_against_another_set_or_network() {
-        let keys = validators(3);
+        let keys = validator_set(3);
         let attestations: Vec<Attestation> = (1..=3)
             .map(|seed| Attestation::sign(CHAIN, block(5), 5, &[seed; 32]))
             .collect();
         let certificate =
             Certificate::new(block(5), 5, attestations, &keys, &CHAIN).expect("certificate");
         assert!(!certificate.verify(&keys, &[9u8; 32]));
-        // Three signatures are still a quorum of a four-member set...
-        assert!(certificate.verify(&validators(4), &CHAIN));
-        // ...but a set that omits a signer cannot verify the certificate.
-        assert!(!certificate.verify(&validators(2), &CHAIN));
+        // Three signatures are still a quorum of a four-member set, but the
+        // certificate names the set it was made under: another set's root is
+        // refused even when the signatures would count.
+        assert!(!certificate.verify(&validator_set(4), &CHAIN));
+        // A set that omits a signer cannot verify it either.
+        assert!(!certificate.verify(&validator_set(2), &CHAIN));
         let mut tampered = certificate;
         tampered.block = block(6);
         assert!(!tampered.verify(&keys, &CHAIN));
@@ -422,7 +545,7 @@ mod tests {
 
     #[test]
     fn finality_advances_only_forward() {
-        let keys = validators(3);
+        let keys = validator_set(3);
         let mut finality = Finality::default();
         assert_eq!(finality.finalized(), None);
 
@@ -464,7 +587,7 @@ mod tests {
 
     #[test]
     fn a_forged_or_foreign_attestation_is_ignored() {
-        let keys = validators(1);
+        let keys = validator_set(1);
         let mut finality = Finality::default();
         let mut forged = Attestation::sign(CHAIN, block(1), 1, &[1u8; 32]);
         forged.signature[0] ^= 1;
@@ -481,7 +604,7 @@ mod tests {
         // Three validators mean a quorum of three, so one attestation per
         // block stays pending and the map grows until the cap drops the
         // lowest blocks.
-        let keys = validators(3);
+        let keys = validator_set(3);
         let mut finality = Finality::default();
         for height in 1..=(MAX_PENDING_BLOCKS as u64 + 10) {
             let attestation = Attestation::sign(CHAIN, block(height as u8), height, &[1u8; 32]);
@@ -496,5 +619,50 @@ mod tests {
             .min()
             .unwrap();
         assert_eq!(kept_lowest, 11, "the ten lowest blocks were dropped");
+    }
+
+    #[test]
+    fn a_certificate_names_the_set_it_was_made_under() {
+        let keys = validator_set(3);
+        let attestations: Vec<Attestation> = (1..=3)
+            .map(|seed| Attestation::sign(CHAIN, block(5), 5, &[seed; 32]))
+            .collect();
+        let certificate =
+            Certificate::new(block(5), 5, attestations, &keys, &CHAIN).expect("certificate");
+        assert_eq!(certificate.validators_root, keys.root());
+        // The same three attestations are also a quorum of a four-member set,
+        // but the certificate names the set it was made under and does not
+        // verify against another one's root.
+        assert!(certificate.verify(&keys, &CHAIN));
+        assert!(!certificate.verify(&validator_set(4), &CHAIN));
+    }
+
+    #[test]
+    fn a_validator_signing_two_blocks_is_evidence() {
+        let keys = validator_set(3);
+        let mut finality = Finality::default();
+        let first = Attestation::sign(CHAIN, block(1), 5, &[1u8; 32]);
+        let second = Attestation::sign(CHAIN, block(2), 5, &[1u8; 32]);
+        assert_eq!(finality.observe(first, &keys, &CHAIN), None);
+        assert_eq!(finality.observe(second.clone(), &keys, &CHAIN), None);
+
+        let evidence = finality.equivocations();
+        assert_eq!(evidence.len(), 1);
+        assert!(evidence[0].verify(&keys, &CHAIN));
+        assert_eq!(
+            evidence[0].validator,
+            validator_commitment(&dsa_verifying_key(&[1u8; 32]))
+        );
+        assert_ne!(evidence[0].first.block, evidence[0].second.block);
+        assert_eq!(evidence[0].second, second);
+
+        // Repeating an attestation is not new evidence, and another height is
+        // not an equivocation at all.
+        assert_eq!(finality.observe(second, &keys, &CHAIN), None);
+        assert_eq!(
+            finality.observe(Attestation::sign(CHAIN, block(9), 9, &[1u8; 32]), &keys, &CHAIN),
+            None
+        );
+        assert_eq!(finality.equivocations().len(), 1);
     }
 }

@@ -70,3 +70,13 @@ export function wad(value: unknown, path: string): string {
 export function nullable<T>(value: unknown, read: (value: unknown) => T): T | null {
   return value === null ? null : read(value);
 }
+
+/** Reads an array, checking every entry with `read` at its own path. */
+export function list<T>(
+  value: unknown,
+  path: string,
+  read: (value: unknown, path: string) => T,
+): T[] {
+  if (!Array.isArray(value)) malformed(path, "an array");
+  return value.map((entry, index) => read(entry, `${path}[${index}]`));
+}

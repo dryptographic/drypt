@@ -254,10 +254,11 @@ pub struct NullifierView {
 
 /// One registered asset as seen by a client.
 ///
-/// `minted` is a decimal string, not a JSON number: the registry total is a
-/// `u128`, which a JavaScript client cannot hold exactly. `issuer` is the hex
-/// commitment to the issuer's verifying key, or null when the asset has none
-/// (the native unit, and display-only registrations).
+/// `minted`, `cap`, `remaining` and `mint_limit` are decimal strings, not JSON
+/// numbers: the registry totals are `u128`, which a JavaScript client cannot
+/// hold exactly. `policy` is the list of hex key commitments (empty when the
+/// asset has none: the native unit, and display-only registrations) and
+/// `threshold` is how many of them must approve a mint.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssetView {
     pub id: String,
@@ -265,8 +266,18 @@ pub struct AssetView {
     pub symbol: String,
     pub decimals: u8,
     pub minted: String,
-    pub issuer: Option<String>,
-    /// The issuer ended the mint: `minted` can never grow again.
+    /// The policy's member key commitments, sorted; empty when the asset has
+    /// none and cannot be minted by a signed record.
+    pub policy: Vec<String>,
+    /// How many members must approve a mint.
+    pub threshold: u8,
+    /// The supply cap as a decimal string, when one is fixed.
+    pub cap: Option<String>,
+    /// The amount still mintable under the cap, as a decimal string.
+    pub remaining: Option<String>,
+    /// The per-record mint limit as a decimal string, when one is fixed.
+    pub mint_limit: Option<String>,
+    /// The policy ended the mint: `minted` can never grow again.
     pub renounced: bool,
 }
 
@@ -411,7 +422,11 @@ mod tests {
                 symbol: "drypt".into(),
                 decimals: 0,
                 minted: "42".into(),
-                issuer: None,
+                policy: Vec::new(),
+                threshold: 0,
+                cap: None,
+                remaining: None,
+                mint_limit: None,
                 renounced: false,
             }]),
             Response::Asset(None),

@@ -1,0 +1,12 @@
+[package]
+name = "drypt-governance"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Parameter proposals, the policy quorum that accepts them, and their activation height."
+
+[dependencies]
+drypt-asset = { path = "../drypt-asset" }
+drypt-crypto = { workspace = true }
+thiserror = { workspace = true }

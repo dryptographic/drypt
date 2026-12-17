@@ -84,12 +84,20 @@ HOME into the workspace:
   `asset`, `draft`, `submit`). `draft` assembles the next block from notes,
   nullifiers and issuance records without applying it, so a wallet that knows
   its nullifier never reimplements the MMR. `assets` lists the fungible asset registry the node
-  holds and `asset` looks one up by 32-byte hex id; a minted total crosses the
-  wire as a decimal string because it is a `u128`.
+  holds and `asset` looks one up by 32-byte hex id; a minted total, a cap, the
+  remaining issuance and a per-mint limit cross the wire as decimal strings
+  because they are `u128`/`u64`, and a policy crosses as the list of its key
+  commitments with its threshold.
 - `POST /rpc` serves that contract. `GET /health` is liveness.
 - `POST /vault` is the portal's stable-unit sandbox (open, deposit, mint,
   stability, unstake, claim, liquidate, redeem, reset, status). It runs the
   real `drypt-stable` engine and is deliberately separate from `drypt-rpc`.
+  With `serve --price-policy KEY[,KEY...]` (plus `--price-max-age-ms` and
+  `--price-max-spread-bps`) a raw `price` is refused and the request must
+  carry `price_quotes`, the ML-DSA-65-signed observations `drypt-oracle`
+  checks against the feeder policy; the state reports `price_source` either
+  way (`caller` or `quorum`). Without a policy the caller's price is used,
+  which is the devnet default and says so.
 - `POST /directory` is the signed @handle directory (status, lookup, register,
   reset). A claim signs the canonical handle plus the receiving address with a
   key derived from the wallet's spend seed; the node verifies it and enforces
@@ -102,19 +110,24 @@ HOME into the workspace:
   and a swap may pass `tolerance_bps` instead of a raw `min_out` (the node
   derives the floor from its own quote and enforces the stricter bound).
   `portal/src/sandbox.ts` strictly decodes both sandbox shapes (their golden
-  shapes are covered by `portal/tests/sandbox.test.ts`).
+  shapes are covered by `portal/tests/sandbox.test.ts`). Pools are keyed by
+  the pair **and a venue** (32-byte hex, default all zeros): the same pair can
+  trade at several pools, each with its own reserves and its own program-owned
+  custody, so no single pool is the only source of liquidity for an asset.
 - `POST /asset` is the portal's asset sandbox (status, register, mint, mark,
   reset) over the node's `drypt-asset` registry: the same registry the
   `assets` and `asset` RPC methods read, so the sandbox and the contract
   cannot disagree. `mark` publishes an issuer-signed image sealed to the asset
   id (AES-GCM); the state carries it per asset and `reset` keeps only marks
   whose asset survived.
-  A descriptor may carry an issuer (the BLAKE3 commitment of an ML-DSA-65
-  verifying key): the mint is a signed record inside a block, so its total is
+  A descriptor may carry an issuance policy (a set of ML-DSA-65 key
+  commitments and a threshold, never below two thirds), a supply cap and a
+  per-mint limit: the mint is a signed record inside a block, so its total is
   chain state that a restart rebuilds from the block log. The portal signs that
   record in the page and the node only drafts and submits it; the sandbox's own
   `mint` action still takes a seed for devnet/curl use, where no wallet is
-  present. An issuerless asset (the native unit)
+  present. A mint request may carry `issuer_seed` or `issuer_seeds`, and
+  `"final": true` makes it end the supply in the same block. An issuerless asset (the native unit)
   uses the journaled devnet faucet instead, and `reset` keeps whatever the
   chain issued. The counter a sealed note carries stays inside 2^53-1 because
   it crosses JSON as a JavaScript number (`drypt-wasm` refuses anything larger).

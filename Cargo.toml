@@ -9,12 +9,14 @@ members = [
   "crates/drypt-wallet",
   "crates/drypt-rpc",
   "crates/drypt-node",
+  "crates/drypt-oracle",
   "crates/drypt-stable",
   "crates/drypt-staking",
   "crates/drypt-amm",
   "crates/drypt-connectors",
   "crates/drypt-agent",
   "crates/drypt-consensus",
+  "crates/drypt-governance",
   "crates/drypt-research",
   "crates/drypt-wasm",
 ]
@@ -27,12 +29,14 @@ default-members = [
   "crates/drypt-wallet",
   "crates/drypt-rpc",
   "crates/drypt-node",
+  "crates/drypt-oracle",
   "crates/drypt-stable",
   "crates/drypt-staking",
   "crates/drypt-amm",
   "crates/drypt-connectors",
   "crates/drypt-agent",
   "crates/drypt-consensus",
+  "crates/drypt-governance",
   "crates/drypt-research",
   "crates/drypt-wasm",
 ]
@@ -50,6 +54,7 @@ drypt-ledger = { path = "crates/drypt-ledger" }
 drypt-note = { path = "crates/drypt-note" }
 drypt-wallet = { path = "crates/drypt-wallet" }
 drypt-node = { path = "crates/drypt-node" }
+drypt-oracle = { path = "crates/drypt-oracle" }
 drypt-rpc = { path = "crates/drypt-rpc" }
 drypt-stable = { path = "crates/drypt-stable" }
 

@@ -70,6 +70,7 @@ const vaultState = {
   total_debt: "100000000000000000000",
   total_collateral: "200000000000000000000",
   price: "1000000000000000000",
+  price_source: { kind: "caller" },
   event: "opened vault 1",
   error: null,
 };
@@ -78,7 +79,9 @@ const ammState = {
   pools: [
     {
       pair: { a: assetId, b: "01".repeat(32) },
+      venue: "00".repeat(32),
       pool: { a: "101000000000000000000", b: "99012841965602938702", shares: "100000000000000000000" },
+      virtual: { a: "0", b: "0" },
       price: "980324000000000000",
     },
   ],
@@ -129,7 +132,20 @@ const stakingState = {
 
 const assetState = {
   assets: [
-    { id: assetId, name: "Drypt", symbol: "DRY", decimals: 9, minted: "1000000000000000000", issuer: null, mark: null, renounced: true },
+    {
+      id: assetId,
+      name: "Drypt",
+      symbol: "DRY",
+      decimals: 9,
+      minted: "1000000000000000000",
+      policy: [assetId, "ab".repeat(32)],
+      threshold: 2,
+      cap: "2000000000000000000",
+      remaining: "1000000000000000000",
+      mint_limit: "500000000000000000",
+      mark: null,
+      renounced: true,
+    },
   ],
   minted: {
     asset: assetId,

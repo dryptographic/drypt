@@ -105,7 +105,7 @@ enum Snapshot {
         total_debt: u128,
         total_collateral: u128,
     },
-    Amm(Vec<(String, String, u128, u128, u128)>),
+    Amm(Vec<(String, String, String, u128, u128, u128)>),
     Asset(Vec<(String, u128)>),
 }
 
@@ -125,11 +125,12 @@ fn snapshot(route: Route, state: &ServeState) -> Snapshot {
             state
                 .pools()
                 .list()
-                .map(|(pair, amm)| {
+                .map(|(key, amm)| {
                     let pool = amm.pool();
                     (
-                        hex::encode(pair.first()),
-                        hex::encode(pair.second()),
+                        hex::encode(key.pair().first()),
+                        hex::encode(key.pair().second()),
+                        hex::encode(key.venue()),
                         pool.reserve_a,
                         pool.reserve_b,
                         pool.shares,
@@ -196,9 +197,10 @@ fn check(before: &Snapshot, after: &Snapshot, answer: &str, request: &str) {
                 .as_array()
                 .unwrap_or_else(|| panic!("pools is not an array: {answer}"));
             assert_eq!(entries.len(), pools.len(), "{answer}");
-            for (entry, (a, b, reserve_a, reserve_b, shares)) in entries.iter().zip(pools) {
+            for (entry, (a, b, venue, reserve_a, reserve_b, shares)) in entries.iter().zip(pools) {
                 assert!(a < b, "a pool pair is not canonical: {a} >= {b}");
                 assert_eq!(entry["pair"], json!({ "a": a, "b": b }), "{answer}");
+                assert_eq!(entry["venue"], venue.as_str(), "{answer}");
                 assert_eq!(
                     entry["pool"],
                     json!({
