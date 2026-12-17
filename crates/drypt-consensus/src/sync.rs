@@ -222,6 +222,18 @@ mod tests {
     }
 
     #[test]
+    fn an_attestation_is_relayed_and_never_trusted_here() {
+        let mut sync = Sync::new(CHAIN);
+        // The brain only forwards it: verification is the node's job.
+        assert_eq!(
+            sync.on_message(Message::Attestation("ab".into()), head(0)),
+            vec![SyncAction::Attest("ab".into())]
+        );
+        // It never moves the sync head or asks for blocks.
+        assert_eq!(sync.on_local_head(head(0)), Vec::new());
+    }
+
+    #[test]
     fn learned_addresses_drain_once() {
         let mut sync = Sync::new(CHAIN);
         let addresses = vec!["127.0.0.1:8787".parse().expect("address")];
