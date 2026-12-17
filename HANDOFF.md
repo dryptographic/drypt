@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 26/255 tasks open · updated 2026-12-17T15:05:44.702Z
+> dabba perpetual ledger — 26/255 tasks open · updated 2026-12-17T15:11:15.324Z
 
 ## Goal
 
@@ -634,6 +634,14 @@ audit and a push (no remote in this sandbox).
 
 ## Log
 
+### 2026-12-17T15:11:15.324Z — session close (write)
+- closed by: prose · tasks 229/255 done
+- - Everything else is done: commit `60c3cc4` (the final-decisions docs wave) is on `feat/molecular-network`, waiting for that push, and the tree holds no other work.
+
+### 2026-12-17T15:09:58.038Z — session close (write)
+- closed by: prose · tasks 229/255 done
+- Everything else this session is complete: all sixteen ADR decisions are locked in the records, the margin model, governance bridge, multi-key minting and price provenance shipped with green gates, and
+
 ### 2026-12-17T15:05:44.702Z — session close (write)
 - closed by: done · tasks 229/255 done
 - Locked the six final decisions (O0, O3, O4, O5, and G0's prover and block budget) in one questionnaire, every recommendation accepted. - Recorded them in the new docs/adr/0018-final-decisions.md and u
@@ -789,12 +797,4 @@ audit and a push (no remote in this sandbox).
 
 ### 2026-12-15T14:14:22.543Z — session close (write)
 - closed by: prose · tasks 167/187 done
-- **Delivered** — `drypt-x-loop-widescreen.mp4` (1920×1080 letterboxed scope), `drypt-x-loop-scope.mp4` (native 1920×804), `drypt-x-loop-poster.png` (frame 382, matching `?poster=1`), plus the editable 
-
-### 2026-12-15T14:01:52.315Z — session close (write)
-- closed by: prose · tasks 167/187 done
-- The handoff for the fresh session is at `docs/staking-handoff.md`, self-contained: workspace path (the repo moved to `/Volumes/stalphXO/2026/thaypley-workspaces/drypt`), the pending push of the three 
-
-### 2026-12-15T13:57:00.073Z — session close (write)
-- closed by: done · tasks 167/187 done
-- Rebuilt the drypt loop as a cinematic widescreen piece with the mark rendered as a hyperrealistic glass droplet, without distorting the icon. - Format: drypt-x-loop-widescreen.mp4 (1920x1080, 2.39:1 l
+- **Delivered** — `drypt-x-loop-widescreen.mp4` (1920×1080 letterboxed scope), `drypt-x-loop-scope.mp4` (native 1920×804), `drypt-x-loop-poster.png` (frame 382, matching `?poster=1`), plus the editable
