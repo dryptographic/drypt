@@ -1,7 +1,9 @@
 # ADR 0004: Consensus
 
 - Status: accepted (2026-12-17): the committed PoA validator set now;
-  stake-weighted only after a post-quantum VRF decision
+  stake-weighted only after a reviewed post-quantum VRF construction
+  (`docs/adr/0018-final-decisions.md`: PoA for devnet, the beacon is
+  hardened next, equivocation is slashed 5% once stake exists)
 - Gate: G1 in `docs/dryptographi-manifest.md`
 
 ## Context
@@ -30,6 +32,7 @@ Proposed, in order:
 2. A proof-of-authority testnet: a small fixed validator set with ML-DSA
    keys, deterministic round-robin, and the existing FIFO mempool.
 3. Stake-weighted proof of stake only after (a) a post-quantum VRF decision
+   (made: `docs/adr/0018-final-decisions.md`, wait for a reviewed construction)
    and (b) note-backed stake: stake must be notes with the same proof
    obligations as money, or PoS is a table the ledger cannot prove.
 

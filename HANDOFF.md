@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 26/255 tasks open · updated 2026-12-17T14:46:23.186Z
+> dabba perpetual ledger — 26/255 tasks open · updated 2026-12-17T15:05:44.702Z
 
 ## Goal
 
@@ -634,6 +634,14 @@ audit and a push (no remote in this sandbox).
 
 ## Log
 
+### 2026-12-17T15:05:44.702Z — session close (write)
+- closed by: done · tasks 229/255 done
+- Locked the six final decisions (O0, O3, O4, O5, and G0's prover and block budget) in one questionnaire, every recommendation accepted. - Recorded them in the new docs/adr/0018-final-decisions.md and u
+
+### 2026-12-17T14:47:45.953Z — session close (write)
+- closed by: done · tasks 229/255 done
+- Shipped and pushed the locked-decisions wave. - Commit 0814e4d on feat/molecular-network (8 files, +182/-19): ADR 0016 (margin model: 150% initial / 120% maintenance, read-only margin_ratio), ADR 0017
+
 ### 2026-12-17T14:46:23.186Z — session close (write)
 - closed by: prose · tasks 229/255 done
 - - **Margin (your question 1)** — the two ratios are now named initial (150%) and maintenance (120%) margin, and the engine exposes a read-only `margin_ratio(owner, price) -> (ratio, Margin)` with `Hea
@@ -790,15 +798,3 @@ audit and a push (no remote in this sandbox).
 ### 2026-12-15T13:57:00.073Z — session close (write)
 - closed by: done · tasks 167/187 done
 - Rebuilt the drypt loop as a cinematic widescreen piece with the mark rendered as a hyperrealistic glass droplet, without distorting the icon. - Format: drypt-x-loop-widescreen.mp4 (1920x1080, 2.39:1 l
-
-### 2026-12-15T13:33:23.138Z — session close (write)
-- closed by: done · tasks 167/187 done
-- All six items are handled; five are shipped and the staking work is delivered as a design + plan, per your choice. Gates: cargo test --workspace EXIT=0 (38 targets), portal typecheck green, 125/125 po
-
-### 2026-12-15T13:14:27.958Z — session close (write)
-- closed by: pause · tasks 167/180 done
-- paused after 1 iterations
-
-### 2026-12-15T12:47:30.915Z — session close (write)
-- closed by: done · tasks 167/180 done
-- Shipped "drypt · Hydrologic": an 18-second seamless loop of the drypt mark as a water vessel, with the ground morphing from deep-water darkness to the brand pink #F595BE (sampled from icons/drypt-logo
