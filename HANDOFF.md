@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 26/255 tasks open · updated 2026-12-17T15:11:15.324Z
+> dabba perpetual ledger — 26/264 tasks open · updated 2026-12-17T18:55:56.637Z
 
 ## Goal
 
@@ -267,6 +267,15 @@ the protocol underneath it.
 - [ ] Governance record type + settings view
 - [ ] Verification pass: cargo test, clippy, portal test/typecheck/build
 - [ ] Audit snapshot + README + manifest update
+- [x] Read AGENT.md conventions and current plan state
+- [x] Typography: STALPH as the default app voice
+- [x] Responsive system: width hook, container queries, breakpoints, Tauri min size
+- [x] Pink app icon: desktop icns/png, DMG, favicon, docs
+- [x] Cinematic 18s landing lifecycle animation + reduced-motion still
+- [x] Chemistry of the money: molecule art, animated primer, caustic backdrop
+- [x] Dreamlike material refresh across every screen
+- [x] Verify: typecheck, portal tests, vite build; fix failures
+- [x] Local commits per workstream + push handoff
 
 ## State
 
@@ -630,9 +639,25 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 26/255 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
+/daloop continue the HANDOFF.md ledger in this repo — 26/264 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
 
 ## Log
+
+### 2026-12-17T18:55:56.637Z — session close (write)
+- closed by: prose · tasks 238/264 done
+- # (typecheck, 161 portal tests, vite build).
+
+### 2026-12-17T18:41:29.727Z — session close (think)
+- closed by: prose · tasks 229/255 done
+- - Create `assets designed by savant/launch/` and write `README.md` with the shot list, the color script (DEEP/NAVY/STEEL/PERI/PINK/AMBER/CREAM/ice), and the feature map from the manifest's precipitati
+
+### 2026-12-17T18:38:14.517Z — session close (think)
+- closed by: pause · tasks 229/255 done
+- paused after 2 iterations
+
+### 2026-12-17T15:13:47.213Z — session close (write)
+- closed by: done · tasks 229/255 done
+- Pushed all local work to github.com/dryptographic/drypt and verified the tree. - **feat/molecular-network** — `0814e4d..2fc8ad9`: the final-decisions docs wave `60c3cc4` plus `2fc8ad9`, the session-cl
 
 ### 2026-12-17T15:11:15.324Z — session close (write)
 - closed by: prose · tasks 229/255 done
@@ -786,15 +811,3 @@ audit and a push (no remote in this sandbox).
 ### 2026-12-15T15:41:53.501Z — session close (write)
 - closed by: done · tasks 167/192 done
 - Committed this pass's work in three commits and continued the loop through Phase 2 and the ADR. Push is blocked: this sandbox has no GitHub credential (`could not read Username for 'https://github.com
-
-### 2026-12-15T15:36:58.060Z — session close (write)
-- closed by: done · tasks 167/192 done
-- Rebuilt the drypt widescreen loop so the droplet completes its entire lifecycle inside 18s and the piece loops on one identical frame. - **Lifecycle** — the drop is born from vapour (frames ~48-72), r
-
-### 2026-12-15T15:25:18.036Z — session close (write)
-- closed by: prose · tasks 167/192 done
-- Open: nothing is committed or pushed. - The branch is 8 commits ahead of `origin/main`, not 3 as the handoff says, and this sandbox still has no git credential. `HANDOFF.md` and `assets/` were already
-
-### 2026-12-15T14:14:22.543Z — session close (write)
-- closed by: prose · tasks 167/187 done
-- **Delivered** — `drypt-x-loop-widescreen.mp4` (1920×1080 letterboxed scope), `drypt-x-loop-scope.mp4` (native 1920×804), `drypt-x-loop-poster.png` (frame 382, matching `?poster=1`), plus the editable
