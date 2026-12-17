@@ -10,8 +10,9 @@
 //! Goldilocks modulus, so field equality and integer equality agree. The set
 //! must be committed *in sorted order* and should carry the sentinels `0` and
 //! `BOUND`, so every absent target has a bracket; sortedness is a property of
-//! how the set is built, not something two paths can prove. This is a
-//! prototype: no zero-knowledge masking, fixed parameters, not audited.
+//! how the set is built, not something two paths can prove, which is why
+//! [`SortedSet`] is the way to build one. This is a prototype: no
+//! zero-knowledge masking, fixed parameters, not audited.
 
 use drypt_ledger::Node;
 
@@ -109,6 +110,78 @@ pub fn prove(sorted: &[u64], target: u64) -> Option<(Node, NonInclusionProof)> {
     ))
 }
 
+/// A committed set that is always worth opening: strictly increasing,
+/// sentinel-bracketed, and padded to the Merkle tree's power-of-two shape.
+///
+/// Callers hand over whatever values they hold; the set sorts, deduplicates,
+/// drops out-of-range values, adds the `0` and `BOUND` sentinels, and pads the
+/// tree above the upper sentinel. Padding is never a bracket for a target the
+/// verifier accepts (`target < BOUND`), so it cannot make a proof lie.
+#[derive(Clone, Debug)]
+pub struct SortedSet {
+    values: Vec<u64>,
+    tree: MerkleTree,
+}
+
+impl SortedSet {
+    pub fn new(values: impl IntoIterator<Item = u64>) -> Self {
+        let mut values: Vec<u64> = values
+            .into_iter()
+            .filter(|&value| value <= BOUND)
+            .collect();
+        values.sort_unstable();
+        values.dedup();
+        if values.first() != Some(&0) {
+            values.insert(0, 0);
+        }
+        if values.last() != Some(&BOUND) {
+            values.push(BOUND);
+        }
+        let width = values.len().next_power_of_two();
+        let mut leaves: Vec<Node> = values.iter().map(|&value| value_leaf(value)).collect();
+        leaves.resize(width, value_leaf(BOUND));
+        Self {
+            values,
+            tree: MerkleTree::new(leaves),
+        }
+    }
+
+    pub fn root(&self) -> Node {
+        self.tree.root()
+    }
+
+    /// The distinct committed values, sentinels included.
+    pub fn values(&self) -> &[u64] {
+        &self.values
+    }
+
+    /// Proves `target` absent, or `None` when it is present or out of range.
+    pub fn prove(&self, target: u64) -> Option<NonInclusionProof> {
+        if target == 0 || target >= BOUND {
+            return None;
+        }
+        let low_index = self.values.iter().take_while(|&&value| value < target).count();
+        // The sentinels guarantee a bracket on both sides.
+        if low_index == 0 || low_index == self.values.len() {
+            return None;
+        }
+        let low = self.values[low_index - 1];
+        let high = self.values[low_index];
+        if low == target || high == target {
+            return None;
+        }
+        Some(NonInclusionProof {
+            low,
+            high,
+            low_index: low_index - 1,
+            low_path: self.tree.open(low_index - 1),
+            high_path: self.tree.open(low_index),
+            low_gap: gap_proof(target - low - 1),
+            high_gap: gap_proof(high - target - 1),
+        })
+    }
+}
+
 /// Checks the proof against the committed set root and the target.
 ///
 /// This checks bracketing arithmetic and adjacency; it trusts that the
@@ -184,6 +257,40 @@ mod tests {
         assert!(!verify(root, 56, &proof));
         // 39 falls outside the bracket.
         assert!(!verify(root, 39, &proof));
+    }
+
+    #[test]
+    fn a_set_is_sorted_deduplicated_and_bracketed_from_any_input() {
+        let set = SortedSet::new([20, 0, 500, 20, BOUND + 9, 10]);
+        assert_eq!(set.values(), &[0, 10, 20, 500, BOUND]);
+        // The shape is padded to a power of two above five leaves.
+        assert_eq!(set.values().len(), 5);
+        let (root, proof) = {
+            let proof = set.prove(55).expect("bracketed");
+            (set.root(), proof)
+        };
+        assert!(verify(root, 55, &proof));
+    }
+
+    #[test]
+    fn every_absent_value_verifies_across_shapes() {
+        for size in 1..=9usize {
+            let values: Vec<u64> = (1..=size as u64).map(|i| i * 7).collect();
+            let set = SortedSet::new(values.iter().copied());
+            let root = set.root();
+            for target in 0..40u64 {
+                match set.prove(target) {
+                    Some(proof) => assert!(
+                        verify(root, target, &proof),
+                        "size {size}, target {target} must verify"
+                    ),
+                    None => assert!(
+                        set.values().contains(&target) || target == 0,
+                        "size {size}, target {target}: no proof only when present"
+                    ),
+                }
+            }
+        }
     }
 
     #[test]
