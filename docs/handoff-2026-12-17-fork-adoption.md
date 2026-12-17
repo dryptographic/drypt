@@ -17,6 +17,10 @@ Read `docs/plan-state.md` for the loop state; nothing here is pushed.
   owns the sorted, deduplicated, sentinel-bracketed, power-of-two invariant
   the prototype previously trusted callers with, plus an across-shapes test
   (`cargo test -p drypt-research`, 27 passed).
+- The ledger refuses a block that would empty the validator set (`82558b1`):
+  an empty set is the node's "open network" mode (no producer check, no
+  finality), so one producer's block could otherwise have disabled the
+  chain's authority. `cargo test -p drypt-ledger`, 11 passed.
 
 ## Verified
 
@@ -40,8 +44,13 @@ Read `docs/plan-state.md` for the loop state; nothing here is pushed.
 3. **G0: I3 non-inclusion for light clients** on top of
    `crates/drypt-research/src/noninclusion.rs`, against the 1 MiB per-block
    budget (ADR 0002). This is the gate that decides testnet grade.
-4. **Validator set from chain state**, then stake accounting and 5%
-   equivocation slashing, then the PQ VRF for stake-weighted PoS.
+4. **Who may change the validator set.** The empty-set hole is closed, but a
+   single producer can still rewrite the set. Decide the authorisation rule in
+   an ADR first: finalization-gated activation (a change takes effect only once
+   the declaring block is finalized by the old set) versus a governance
+   registry (ADR 0014). Then **validator set from chain state**, stake
+   accounting and 5% equivocation slashing, then the PQ VRF for stake-weighted
+   PoS.
 5. **Tor-first pluggable transport**, then the mobile light client.
 
 ## Open
