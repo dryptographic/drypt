@@ -67,4 +67,6 @@ doc cites.
   until G0/G1 close. The public wedge is "run your own node"; the technical
   claim is post-quantum money.
 - Repo stays private until testnet; genesis ceremony at testnet.
+  _Superseded 2026-12-18: the repository goes public for the Subquadratic
+  Contextmaxxing Contest. The manifest's gates still govern a money launch._
 - Audit: two engagements, crypto now, the money path after G1.

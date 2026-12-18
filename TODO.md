@@ -4,6 +4,15 @@ _Updated 2026-12-17._
 
 ## Done and verified
 
+- **Public release prep: Linux .deb, examples, CI (2026-12-18)**
+  - `pnpm dist` now dispatches by platform (`desktop/bundle.sh`): the DMG on macOS, a `.deb` on Linux (`desktop/bundle-linux.sh`). The package installs `drypt-desktop` and the `drypt-serve` sidecar into `/usr/bin` (the shell finds the sidecar next to its own executable) beside the desktop entry, the 1024px icon and AppStream metadata; `dpkg-deb` is used when present and a portable `ar` assembly otherwise.
+  - Verified off Debian by packing the real release binaries: ar members in dpkg order (`debian-binary`, `control.tar.gz`, `data.tar.gz`), the payload tree, and every control field; `ar rcS` avoids BSD ar's `__.SYMDEF` member. Building the shell itself still needs Tauri's Linux libraries and a Linux machine (not verifiable here).
+  - The desktop keychain is per platform: macOS Keychain, Linux Secret Service (`sync-secret-service` + `crypto-rust`), Windows Credential Manager; the Linux graph resolves in `desktop/Cargo.lock` and the macOS shell still passes 27 tests.
+  - Runnable examples: `drypt-wallet`'s note round trip and `drypt-amm`'s pool lifecycle, plus `examples/README.md` recipes; both compile under the workspace gates.
+  - Public repo hygiene: CI for the Rust workspace, the portal and the desktop shell; issue and PR templates; the org profile and About text in `deploy/github/`. The GitHub org metadata and profile repo need the owner's own shell (this sandbox's GitHub lane refuses mutating calls).
+  - Formatting policy: the tree is not rustfmt-normalized, so `CONTRIBUTING.md` no longer claims a `cargo fmt --check` gate; a workspace-wide format is a separate change (it would shift every audit citation).
+  - Verified: workspace 46 targets / 393 tests 0 failures, workspace clippy `-D warnings` clean, desktop 27 tests + clippy clean, portal 169 tests + typecheck + build, audit snapshot 11/11 OK, 75 markdown files with no broken local link.
+
 - **Finality in the node, the attest contract and genesis identity (2026-12-17)**
   - `drypt-consensus` gained a canonical attestation codec, `Finality::restore` and `genesis_digest` (chain id + validator set, in commitment order); `drypt-node` owns a validator set and a finality tracker, persists the finalized head in `finalized.log`, attests what it applies, refuses a block at or below it, and replay no longer enforces the producer policy before it is configured.
   - The contract is API level 5: `Request::Attest` relays one encoded attestation (a quorum finalizes, an unknown block is ignored, malformed input is -32602) and `status` carries `finalized_height` / `finalized_block`. `drypt serve --genesis-digest` (or `DRYPT_GENESIS_DIGEST`) refuses a genesis mismatch, and the serve banner prints the digest a ceremony publishes.

@@ -11,7 +11,6 @@ changes consensus, cryptography, or an invariant, open an RFC first
 
     cargo test --workspace
     cargo clippy --workspace --all-targets -- -D warnings
-    cargo fmt --check
 
     pnpm install
     pnpm -C portal test
@@ -39,8 +38,10 @@ If pnpm cannot read its global config in a sandbox:
 
 ## Style
 
-- Rust: `rustfmt`, clippy at `-D warnings`. Match the surrounding code; the
-  workspace deliberately spells out `a.mul(b)` instead of overloading
+- Rust: clippy at `-D warnings`. The tree is not rustfmt-normalized, so do
+  not reformat a file you touch: match the surrounding code by hand and keep
+  the diff reviewable (a workspace-wide `cargo fmt` is a separate change).
+  The workspace deliberately spells out `a.mul(b)` instead of overloading
   operators in field code.
 - TypeScript: strict types, no `any`, no unused imports. The portal tests use
   the built-in Node runner.

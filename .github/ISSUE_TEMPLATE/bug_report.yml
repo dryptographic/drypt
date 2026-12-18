@@ -1,0 +1,41 @@
+name: Bug report
+description: Something is wrong with drypt.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        drypt is unaudited devnet software. For a security bug, do **not** open
+        a public issue: see
+        [SECURITY.md](https://github.com/dryptographic/drypt/blob/main/SECURITY.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you do, what did you expect, what did you see?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The commit or release you ran (`git rev-parse --short HEAD`).
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Surface
+      options:
+        - Rust workspace / CLI
+        - Portal (web)
+        - Desktop shell
+        - Docs
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction
+      description: The smallest command or click path that shows it.
+      render: shell

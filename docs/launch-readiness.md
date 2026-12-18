@@ -80,7 +80,7 @@ shasum -a 256 -c docs/audit-snapshot.sha256
 
 ### Repository
 
-- [ ] GitHub `dryptographi/drypt`, private, pushed.
+- [ ] GitHub `dryptographic/drypt`, public for the contest, pushed.
 - [ ] GitHub About, pasted by hand: description _Post-quantum money built from
       notes and hashes: commitment ledger, shielded notes, stable unit, AMM,
       portal and desktop shell on ML-KEM-768, ML-DSA-65 and BLAKE3._ and topics
@@ -89,9 +89,9 @@ shasum -a 256 -c docs/audit-snapshot.sha256
 - [ ] Release tags pushed with the commits.
 - [ ] twigpine mirror only when the tree is published there (not yet).
 
-The organisation is `dryptographi`. The git remote keeps the URL that resolves
-today; after an organisation rename on GitHub, the old URL redirects and the
-remote can be pointed at the new one.
+The organisation is `dryptographi` (GitHub login `dryptographic`). The git
+remote keeps the URL that resolves today; after an organisation rename on
+GitHub, the old URL redirects and the remote can be pointed at the new one.
 
 ## Audit engagement
 

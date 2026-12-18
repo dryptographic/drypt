@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security report
+    url: https://github.com/dryptographic/drypt/security/advisories/new
+    about: Report a vulnerability privately, never in a public issue.
+  - name: Read the manifest first
+    url: https://github.com/dryptographic/drypt/blob/main/docs/dryptographi-manifest.md
+    about: What drypt claims, and what it explicitly does not.
