@@ -1,6 +1,6 @@
 /**
  * The drypt mark: the official two-tone droplet from
- * `assets/icons/drypt_transparent_background_icon.svg`.
+ * `assets/icons/drypt_background_icon.svg`.
  *
  * Inline SVG rather than an image file, so it stays crisp at any size and
  * costs no request. The geometry and both fills are the official ones: the
@@ -12,17 +12,17 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 /** The official 768-unit artboard. */
 const VIEW = "0 0 768 768";
 
-/** The two official fills, dark then light. */
+/** The two official fills, dark then light, and the pink field behind them. */
 export const MARK_INK = "#6581b8";
 export const MARK_LIGHT = "#9baad1";
+export const MARK_PINK = "#f395be";
 
 /** The inner blade, filled with the darker of the two blues. */
 export const MARK_BLADE =
-  "M420.60789508566927,160 L534.9078950856693,487.74 L500.1978950856693,656.73 " +
-  "L398.52789508566923,682.89 C398.52789508566923,682.89 289.95789508566924,589.9300000000001 " +
-  "286.26789508566924,590.0500000000001 C282.57789508566924,590.1700000000001 " +
-  "279.99789508566926,390.4 279.99789508566926,390.4 L365.86789508566926,236.20999999999998 " +
-  "L420.60789508566927,160 Z";
+  "M387.739,280.945c-16.855,38.264-38.016,74.541-55.119,112.723 " +
+  "c-20.25,45.346-35.407,94.584-31.1,144.072c4.265,49.487,31.142,99.223,76.239,120.011" +
+  "c45.097,20.83,107.298,3.768,126.886-41.867c6.667-15.529,8.241-32.757,8.655-49.611 " +
+  "c3.023-116.16-42.737-227.351-87.71-334.483C412.545,200.73,387.864,280.572,387.739,280.945z";
 
 /** The outer droplet, filled with the lighter blue. */
 export const MARK_DROPLET =
@@ -72,6 +72,7 @@ export function dropletMark(size = 22, label?: string): SVGSVGElement {
     svg.setAttribute("aria-hidden", "true");
     svg.setAttribute("focusable", "false");
   }
-  svg.append(path(MARK_DROPLET, MARK_LIGHT), path(MARK_BLADE, MARK_INK));
+  // The official paint order: blade first, then the ring over it.
+  svg.append(path(MARK_BLADE, MARK_INK), path(MARK_DROPLET, MARK_LIGHT));
   return svg;
 }

@@ -30,7 +30,7 @@ import {
   span,
   spiralRadius,
 } from "./droplet-motion.ts";
-import { dropletMark, MARK_BLADE, MARK_DROPLET, MARK_INK, MARK_LIGHT } from "./mark.ts";
+import { dropletMark, MARK_BLADE, MARK_DROPLET, MARK_INK, MARK_LIGHT, MARK_PINK } from "./mark.ts";
 import { el } from "./ui.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -57,7 +57,7 @@ const MONO = "ui-monospace, SFMono-Regular, Menlo, monospace";
 /** Sprite colours: one cached glow per colour, alpha applied per draw. */
 const GLOW_AIR = "rgba(169,186,225,0.45)";
 const GLOW_BLUE = "rgba(107,132,189,0.5)";
-const GLOW_ROSE = "rgba(244,148,190,0.35)";
+const GLOW_ROSE = "rgba(243,149,190,0.35)";
 const GLOW_CYAN = "rgba(159,216,232,0.3)";
 const GLOW_LIGHT = "rgba(236,231,217,0.8)";
 const SHAFT = "rgba(169,186,225,0.10)";
@@ -854,6 +854,8 @@ export function mountDroplet(host: HTMLElement, options: DropletOptions = {}): (
     if (t < BEATS.absorbed + 0.02) {
       drawAtoms(t, anchor, atomAlpha);
       paintGoo(t, anchor, markAlpha);
+      // The icon's pink field, as the glory the mark is born inside.
+      glow(anchor.x, anchor.y, anchor.size * 0.82, GLOW_ROSE, 0.26 * markAlpha * anchor.opacity);
       drawReveal(anchor, markAlpha, bladeAlpha);
     } else {
       drawLens(anchor, anchor.opacity, anchor.opacity);
@@ -1459,10 +1461,19 @@ function staticCycle(): SVGSVGElement {
   });
 
   // The mark, mid-fall: the official paths in a 768-unit artboard, scaled down.
+  const glory = svgNode("radialGradient", { id: "dryp-glory" });
+  glory.append(
+    svgNode("stop", { offset: "0", "stop-color": MARK_PINK, "stop-opacity": "0.30" }),
+    svgNode("stop", { offset: "0.55", "stop-color": MARK_PINK, "stop-opacity": "0.12" }),
+    svgNode("stop", { offset: "1", "stop-color": MARK_PINK, "stop-opacity": "0" }),
+  );
+  defs.append(glory);
+  svg.append(svgNode("circle", { cx: 180, cy: 54, r: 26, fill: "url(#dryp-glory)" }));
+
   const mark = svgNode("g", { transform: "translate(162.7 36.7) scale(0.045)" });
   mark.append(
-    svgNode("path", { d: MARK_DROPLET, fill: MARK_LIGHT }),
     svgNode("path", { d: MARK_BLADE, fill: MARK_INK }),
+    svgNode("path", { d: MARK_DROPLET, fill: MARK_LIGHT }),
   );
   svg.append(mark);
 

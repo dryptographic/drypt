@@ -196,7 +196,7 @@ export const ROLES = {
   /** Specular light, the crown's near lip. */
   light: "236,241,251",
   /** The icon's pink, in the caustic and the capillary crests. */
-  rose: "244,148,190",
+  rose: "243,149,190",
   /** The icon's cyan, deep in the pool. */
   cyan: "159,216,232",
   /** Registry names. */
