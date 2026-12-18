@@ -50,8 +50,10 @@ ad-hoc signed at packaging time.
 `desktop/bundle.sh`: `dist/Drypt.dmg` on macOS (`bundle-macos.sh`),
 `dist/drypt_<version>_<arch>.deb` on Linux (`bundle-linux.sh`, which installs
 both binaries into `/usr/bin` beside the desktop entry, icon and AppStream
-metadata). Building the Linux shell needs Tauri's system libraries
-(libwebkit2gtk-4.1, libgtk-3-dev, librsvg2-dev, pkg-config).
+metadata). Building the Linux shell needs Tauri's system libraries and the
+Secret Service client library (libwebkit2gtk-4.1-dev, libgtk-3-dev,
+librsvg2-dev, libdbus-1-dev, pkg-config); at runtime it needs a Secret Service
+provider (GNOME Keyring or KWallet) to hold the vault's master key.
 
 `pnpm wasm` builds `drypt-wasm` for wasm32 and generates the glue in
 `portal/public/wasm/` (needs `rustup target add wasm32-unknown-unknown` and

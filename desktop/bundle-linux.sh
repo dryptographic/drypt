@@ -8,8 +8,11 @@
 # spawns `drypt-serve` from its own directory, so both binaries install into
 # /usr/bin and nothing else has to be on PATH.
 #
-# Building the shell needs Tauri's Linux system libraries: libwebkit2gtk-4.1,
-# libgtk-3-dev, librsvg2-dev and pkg-config (Ubuntu 24.04 / Debian 12 names).
+# Building the shell needs Tauri's Linux system libraries and the Secret
+# Service client library: libwebkit2gtk-4.1-dev, libgtk-3-dev, librsvg2-dev,
+# libdbus-1-dev and pkg-config (Ubuntu 24.04 / Debian 12 names). At runtime the
+# shell needs a Secret Service provider (GNOME Keyring or KWallet) to hold its
+# vault master key.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
@@ -48,7 +51,8 @@ Version: $VERSION
 Architecture: $ARCH
 Maintainer: drypt contributors <maintainers@drypt.network>
 Installed-Size: $SIZE
-Depends: libwebkit2gtk-4.1-0, libgtk-3-0, libglib2.0-0
+Depends: libwebkit2gtk-4.1-0, libgtk-3-0, libglib2.0-0, libdbus-1-3
+Recommends: gnome-keyring
 Section: net
 Priority: optional
 Homepage: https://github.com/dryptographic/drypt
