@@ -180,6 +180,12 @@ The shell embeds the portal, launches the node as a sidecar with a per-launch
 bearer token, keeps secrets in the OS keychain (macOS Keychain, Linux Secret
 Service) and auto-locks after five idle minutes.
 
+The shell in motion, captured from the macOS build:
+
+| [![the vault gate: unlocking the vault](docs/media/vault-unlock-poster.jpg)](docs/media/vault-unlock.mp4) | [![the Learn reference: the water-cycle lexicon](docs/media/learn-tour-poster.jpg)](docs/media/learn-tour.mp4) |
+| --- | --- |
+| Unlocking the vault (22 s) | The Learn reference (35 s) |
+
 ## Staking and the payout pool
 
 Staking is how a coin's holders share the fee its market pays. Notes are
@@ -304,13 +310,26 @@ the open on purpose; they are not user documentation.
 
 ## Built with Savant
 
-This repository is an entry for [SubQ's Context Max](https://subq.ai/contextmax),
-and essentially everything in it was built by **Savant**, SubQ's model: the Rust
-workspace (crypto, note, wallet, ledger, rpc, node, asset, stable, amm,
-connectors, agent, consensus, wasm and the CLI), the portal's eight screens, the
-Tauri desktop shell, the test suites, the documentation and the Hydrologic loop
-above. The human half was direction: the brief, the decisions, the gates, and
-the review of every claim.
+This repository is an entry for [Subquadratic's Contextmaxxing
+Competition](https://subq.ai/contextmax), and essentially everything in it was
+written by **Savant**, SubQ's long-context model: the Rust workspace (crypto,
+note, wallet, ledger, rpc, node, asset, stable, amm, connectors, agent,
+consensus, wasm and the CLI), the portal's eight screens, the Tauri desktop
+shell, the test suites, the documentation and the Hydrologic loop above. The
+human half was direction: the brief, the decisions, the gates, and the review
+of every claim.
+
+The long context is the method, not a detail. The tree is on the order of half
+a million tokens of Rust, TypeScript and documentation, and the build ran as a
+sequence of sessions, each one holding the whole workspace in context at once:
+no chunking, no retrieval, no summarised code. The money path needed exactly
+that. A change to the wire contract crosses `drypt-rpc`, the TypeScript mirror
+in `portal/src/wire.ts`, the golden fixtures, two test suites and the wire
+documentation in one move, and the model held every side of that surface in
+the same context when it moved. State passed between sessions through the open
+ledger (`HANDOFF.md`, `TODO.md`, `docs/plan-log.md`), which the next session
+read in full: thirty-seven logged closes and counting, each a fresh model
+arriving at the entire project rather than a fragment of it.
 
 ## Security
 
