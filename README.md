@@ -6,10 +6,11 @@ issuer-gated asset registry, a USD-denominated stable unit, an ownerless AMM,
 connectors, an agent runtime, a web portal and a Tauri desktop shell: on
 standardized post-quantum primitives.
 
-[![drypt · Hydrologic: the mark as a water vessel, an 18-second seamless loop](docs/media/hydrologic-poster.jpg)](docs/media/hydrologic-loop.mp4)
+[![drypt · Hydrologic: the mark as a water vessel, a seamless loop](docs/media/hydrologic-poster.jpg)](docs/media/hydrologic-loop.mp4)
 
 _The mark as a water vessel: vapour, a glass droplet, a waterline. Click the
-still for the 720p loop (18 s, 353 KB)._
+still for the 720p loop (24 s), or watch the [walkthrough preview](docs/media/walkthrough-preview.mp4)
+of the product itself._
 
 > **Status: devnet, unaudited.** Spend authorisation, range proofs and
 > value-conservation proofs are not implemented yet, so the ledger does not
