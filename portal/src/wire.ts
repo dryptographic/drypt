@@ -109,6 +109,22 @@ export type AssetView = {
   renounced: boolean;
 };
 
+/**
+ * One minted AMM pool. `reserve_a` and `reserve_b` are decimal strings: they
+ * are u128. `pair` is the canonical asset pair, so `reserve_a` belongs to
+ * `pair[0]`. A minted pool has no LP shares, so none are reported.
+ */
+export type PoolView = {
+  /** The pool program id. */
+  key: string;
+  pair: string[];
+  venue: string;
+  reserve_a: string;
+  reserve_b: string;
+  notes_a: number;
+  notes_b: number;
+};
+
 export type RpcError = { code: number; message: string };
 
 /**
@@ -126,6 +142,7 @@ export const RpcCode = {
 /** A request to a drypt node, tagged by `method` exactly like the Rust enum. */
 export type Request =
   | { method: "status" }
+  | { method: "pools" }
   | { method: "note"; params: { commitment: string } }
   | { method: "block"; params: { height: number } }
   | { method: "blocks"; params: { from: number; count: number } }
@@ -135,7 +152,13 @@ export type Request =
   | { method: "asset"; params: { id: string } }
   | {
       method: "draft";
-      params: { notes: string[]; nullifiers: string[]; mints: string[]; renounces: string[] };
+      params: {
+        notes: string[];
+        nullifiers: string[];
+        mints: string[];
+        renounces: string[];
+        amm: string[];
+      };
     }
   | { method: "submit"; params: { block: string } }
   | { method: "attest"; params: { attestation: string } }
@@ -152,6 +175,7 @@ export type Response =
   | { nullifier: NullifierView }
   | { assets: AssetView[] }
   | { asset: AssetView | null }
+  | { pools: PoolView[] }
   | { drafted: { block: string; height: number } }
   | { submitted: { block_id: string } }
   | { attested: { height: number; finalized_height: number | null } }
@@ -191,13 +215,18 @@ export function assetRequest(id: string): Request {
   return { method: "asset", params: { id } };
 }
 
+export function poolsRequest(): Request {
+  return { method: "pools" };
+}
+
 export function draftRequest(
   notes: string[],
   nullifiers: string[],
   mints: string[],
   renounces: string[] = [],
+  amm: string[] = [],
 ): Request {
-  return { method: "draft", params: { notes, nullifiers, mints, renounces } };
+  return { method: "draft", params: { notes, nullifiers, mints, renounces, amm } };
 }
 
 export function submitRequest(block: string): Request {
@@ -369,6 +398,30 @@ export function decodeAssetView(value: unknown): AssetView {
   };
 }
 
+const POOL_FIELDS = [
+  "key",
+  "pair",
+  "venue",
+  "reserve_a",
+  "reserve_b",
+  "notes_a",
+  "notes_b",
+] as const;
+
+export function decodePoolView(value: unknown): PoolView {
+  const pool = object(value, "pool");
+  exact(pool, "pool", POOL_FIELDS);
+  return {
+    key: text(pool.key, "pool.key"),
+    pair: strings(pool.pair, "pool.pair"),
+    venue: text(pool.venue, "pool.venue"),
+    reserve_a: wad(pool.reserve_a, "pool.reserve_a"),
+    reserve_b: wad(pool.reserve_b, "pool.reserve_b"),
+    notes_a: count(pool.notes_a, "pool.notes_a"),
+    notes_b: count(pool.notes_b, "pool.notes_b"),
+  };
+}
+
 export function decodeRpcError(value: unknown): RpcError {
   const error = object(value, "error");
   exact(error, "error", ["code", "message"]);
@@ -387,6 +440,7 @@ const RESPONSE_TAGS = [
   "nullifier",
   "assets",
   "asset",
+  "pools",
   "drafted",
   "submitted",
   "attested",
@@ -428,6 +482,10 @@ export function decodeResponse(value: unknown): Response {
     }
     case "asset":
       return { asset: envelope.asset === null ? null : decodeAssetView(envelope.asset) };
+    case "pools": {
+      if (!Array.isArray(envelope.pools)) malformed("pools", "an array");
+      return { pools: envelope.pools.map((entry) => decodePoolView(entry)) };
+    }
     case "drafted": {
       const drafted = object(envelope.drafted, "drafted");
       exact(drafted, "drafted", ["block", "height"]);

@@ -342,6 +342,7 @@ impl Sequencer {
                 nullifiers,
                 Vec::new(),
                 Vec::new(),
+                Vec::new(),
                 self.validator_changes(),
             )
             .expect("batch was pre-validated against the ledger");

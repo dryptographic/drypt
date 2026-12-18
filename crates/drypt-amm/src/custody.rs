@@ -321,7 +321,7 @@ pub struct SwapNotes {
 /// It has no LP shares: a minted pool has no owner who could redeem the
 /// supply. Liquidity only grows by fees and donations, which is the point
 /// (see `docs/adr/0006-minted-pools.md`).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MintedPool {
     program: Program,
     amm: Amm,

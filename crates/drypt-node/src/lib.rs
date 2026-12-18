@@ -8,13 +8,14 @@
 
 use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
+use drypt_amm::{AmmState, Side};
 use drypt_asset::{Asset, AssetError, AssetId, Mint, Registry, Renounce};
 use drypt_consensus::{Attestation, Finality, ValidatorSet, genesis_digest};
 use drypt_crypto::{Blake3Hasher, dsa_sign, dsa_verify, dsa_verifying_key};
 use drypt_ledger::{Block, Ledger, NodeHasher, ValidatorChange, network_id, validators_root};
 use drypt_rpc::{
     AssetSeries, AssetView, BlockHead, BlockView, BlockWindow, MAX_BLOCK_WINDOW, NoteView,
-    NullifierView, PROTOCOL_VERSION, Request, Response, RpcError, SeriesPoint, Status,
+    NullifierView, PROTOCOL_VERSION, PoolView, Request, Response, RpcError, SeriesPoint, Status,
     decode_request, encode_response,
 };
 
@@ -140,6 +141,48 @@ fn node(raw: &str, what: &str) -> Result<[u8; 32], RpcError> {
         .map_err(|_| RpcError::new(RpcError::PARSE_ERROR, format!("{what} must be 32 bytes")))
 }
 
+/// Enforces the AMM rule over a block's pool records.
+///
+/// Each record is applied to the prior state, and the note movement the rule
+/// derives must be the one the block carries: a created commitment has to be
+/// in the block's notes and a revealed nullifier in its nullifiers. A record
+/// therefore cannot move a note the block does not, and the note lists cannot
+/// hide a movement.
+fn apply_amm(
+    amm: &mut AmmState,
+    records: &[Vec<u8>],
+    notes: &[drypt_ledger::Node],
+    nullifiers: &[drypt_ledger::Node],
+) -> Result<(), String> {
+    if records.is_empty() {
+        return Ok(());
+    }
+    let notes: BTreeSet<[u8; 32]> = notes.iter().copied().collect();
+    let nullifiers: BTreeSet<[u8; 32]> = nullifiers.iter().copied().collect();
+    for (index, raw) in records.iter().enumerate() {
+        let effect = amm
+            .apply(raw)
+            .map_err(|error| format!("amm record {index}: {error}"))?;
+        for created in effect.created {
+            if !notes.contains(&created) {
+                return Err(format!(
+                    "amm record {index}: note {} is not in the block",
+                    hex::encode(created)
+                ));
+            }
+        }
+        for spent in effect.spent {
+            if !nullifiers.contains(&spent) {
+                return Err(format!(
+                    "amm record {index}: nullifier {} is not in the block",
+                    hex::encode(spent)
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Enforces the issuance rule over a block's mint records.
 ///
 /// Every record must decode, be authorised by the issuer named in its own
@@ -184,6 +227,10 @@ pub struct Node {
     /// block log on open. Descriptors and the native faucet total are devnet
     /// sandbox state, journaled separately.
     assets: Registry,
+    /// The minted AMM pools this chain holds. Like the registry it is
+    /// consensus state: every block's AMM records are applied here and the
+    /// whole thing is rebuilt from the block log on open.
+    amm: AmmState,
     /// The durable block log, when this node was opened on a data directory.
     store: Option<BlockLog>,
     /// Every applied block in order: the chain a client can browse.
@@ -229,6 +276,7 @@ impl Node {
             ledger: Ledger::with_chain(Blake3Hasher, chain_id),
             commitments: BTreeMap::new(),
             assets: Registry::new(),
+            amm: AmmState::new(),
             store: None,
             blocks: Vec::new(),
             seen_at: Vec::new(),
@@ -265,6 +313,7 @@ impl Node {
             ledger: Ledger::with_chain(Blake3Hasher, chain_id),
             commitments: BTreeMap::new(),
             assets: Registry::new(),
+            amm: AmmState::new(),
             store: Some(log),
             blocks: Vec::new(),
             seen_at: Vec::new(),
@@ -324,8 +373,11 @@ impl Node {
         let mut assets = self.assets.clone();
         apply_mints(&mut assets, &block.notes, &block.mints).map_err(|error| error.to_string())?;
         apply_renounces(&mut assets, &block.renounces).map_err(|error| error.to_string())?;
+        let mut amm = self.amm.clone();
+        apply_amm(&mut amm, &block.amm, &block.notes, &block.nullifiers)?;
         self.ledger.apply(block).map_err(|error| error.to_string())?;
         self.assets = assets;
+        self.amm = amm;
         self.index_notes(block, first);
         self.blocks.push(block.clone());
         self.seen_at.push(observed_at);
@@ -566,6 +618,30 @@ impl Node {
         &mut self.assets
     }
 
+    /// The minted AMM pools this chain holds.
+    pub fn amm(&self) -> &AmmState {
+        &self.amm
+    }
+
+    /// Every minted pool as the contract's client view, ordered by pair.
+    fn pools(&self) -> Vec<PoolView> {
+        self.amm
+            .list()
+            .map(|(key, pool)| PoolView {
+                key: hex::encode(pool.program().id()),
+                pair: vec![
+                    hex::encode(key.pair().first()),
+                    hex::encode(key.pair().second()),
+                ],
+                venue: hex::encode(key.venue()),
+                reserve_a: pool.total(Side::A).to_string(),
+                reserve_b: pool.total(Side::B).to_string(),
+                notes_a: pool.notes(Side::A).len() as u64,
+                notes_b: pool.notes(Side::B).len() as u64,
+            })
+            .collect()
+    }
+
     /// Forgets sandbox registrations and faucet totals, then re-derives what
     /// the chain proves. Issuance cannot be reset away.
     pub fn reset_assets(&mut self) {
@@ -592,12 +668,14 @@ impl Node {
             Request::Nullifier { nullifier } => self.nullifier(&nullifier),
             Request::Assets => Response::Assets(self.assets.list().map(asset_view).collect()),
             Request::Asset { id } => self.asset(&id),
+            Request::Pools => Response::Pools(self.pools()),
             Request::Draft {
                 notes,
                 nullifiers,
                 mints,
                 renounces,
-            } => self.draft(&notes, &nullifiers, &mints, &renounces),
+                amm,
+            } => self.draft(&notes, &nullifiers, &mints, &renounces, &amm),
             Request::Submit { block } => self.submit(&block),
             Request::Attest { attestation } => self.attestation(&attestation),
             Request::Witness => self.witness(),
@@ -747,6 +825,7 @@ impl Node {
         nullifiers: &[String],
         mints: &[String],
         renounces: &[String],
+        amm: &[String],
     ) -> Response {
         let mut parsed_notes = Vec::with_capacity(notes.len());
         for (index, raw) in notes.iter().enumerate() {
@@ -776,6 +855,13 @@ impl Node {
                 Err(error) => return Response::Error(error),
             }
         }
+        let mut parsed_amm = Vec::with_capacity(amm.len());
+        for (index, raw) in amm.iter().enumerate() {
+            match bytes(raw, &format!("amm record {index}")) {
+                Ok(raw) => parsed_amm.push(raw),
+                Err(error) => return Response::Error(error),
+            }
+        }
         // A draft is never a block this node would reject: run the issuance
         // rule before assembling it.
         let mut assets = self.assets.clone();
@@ -785,11 +871,17 @@ impl Node {
         if let Err(error) = apply_renounces(&mut assets, &parsed_renounces) {
             return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error.to_string()));
         }
+        let mut pools = self.amm.clone();
+        if let Err(error) = apply_amm(&mut pools, &parsed_amm, &parsed_notes, &parsed_nullifiers)
+        {
+            return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error));
+        }
         match self.ledger.draft_with(
             parsed_notes,
             parsed_nullifiers,
             parsed_mints,
             parsed_renounces,
+            parsed_amm,
             self.validator_changes(),
         ) {
             Ok(block) => match self.seal(block) {
@@ -917,6 +1009,10 @@ impl Node {
         if let Err(error) = apply_renounces(&mut assets, &block.renounces) {
             return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error.to_string()));
         }
+        let mut amm = self.amm.clone();
+        if let Err(error) = apply_amm(&mut amm, &block.amm, &block.notes, &block.nullifiers) {
+            return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error));
+        }
         let mut ledger = self.ledger.clone();
         if let Err(error) = ledger.apply(&block) {
             return Response::Error(RpcError::new(
@@ -932,6 +1028,7 @@ impl Node {
         }
         self.ledger = ledger;
         self.assets = assets;
+        self.amm = amm;
         self.index_notes(&block, first);
         self.blocks.push(block);
         self.seen_at.push(Some(observed_at));
@@ -1116,6 +1213,7 @@ mod tests {
             nullifiers: Vec::new(),
             mints: Vec::new(),
             renounces: Vec::new(),
+            amm: Vec::new(),
         }) {
             Response::Drafted { block, .. } => block,
             other => panic!("expected draft, got {other:?}"),
@@ -1152,7 +1250,7 @@ mod tests {
         // decides, and this node holds its keys.
         let block = node
             .ledger
-            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(other_key.clone())])
+            .draft_with(vec![], vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(other_key.clone())])
             .expect("draft");
         node.ledger.apply(&block).expect("apply");
         assert!(!node.active_validators().contains(&other));
@@ -1272,6 +1370,7 @@ mod tests {
                 nullifiers: Vec::new(),
                 mints: Vec::new(),
                 renounces: Vec::new(),
+                amm: Vec::new(),
             }),
             Response::Error(_)
         ));
@@ -1341,6 +1440,7 @@ mod tests {
             nullifiers: Vec::new(),
             mints: Vec::new(),
             renounces: Vec::new(),
+            amm: Vec::new(),
         });
         assert!(matches!(short, Response::Error(_)), "got {short:?}");
         let first_block = draft_raw(&mut high);
@@ -1359,6 +1459,7 @@ mod tests {
             nullifiers: Vec::new(),
             mints: Vec::new(),
             renounces: Vec::new(),
+            amm: Vec::new(),
         });
         assert!(matches!(short, Response::Error(_)), "got {short:?}");
         let _ = draft_raw(&mut low);
@@ -1409,6 +1510,7 @@ mod tests {
             nullifiers: vec![hex::encode(nullifier)],
             mints: Vec::new(),
             renounces: Vec::new(),
+            amm: Vec::new(),
         }) {
             Response::Drafted { block, .. } => block,
             other => panic!("expected draft, got {other:?}"),
@@ -1597,6 +1699,7 @@ mod tests {
             nullifiers: vec![hex::encode(nullifier)],
             mints: Vec::new(),
             renounces: Vec::new(),
+            amm: Vec::new(),
         }) {
             Response::Drafted { block, height } => {
                 assert_eq!(height, 1);
@@ -1626,6 +1729,7 @@ mod tests {
             nullifiers: vec![hex::encode(nullifier)],
             mints: Vec::new(),
             renounces: Vec::new(),
+            amm: Vec::new(),
         }) {
             Response::Error(err) => assert_eq!(err.code, RpcError::BLOCK_REJECTED),
             other => panic!("expected rejection, got {other:?}"),
@@ -1644,6 +1748,7 @@ mod tests {
                 nullifiers,
                 mints: Vec::new(),
                 renounces: Vec::new(),
+                amm: Vec::new(),
             }) {
                 Response::Error(err) => assert_eq!(err.code, RpcError::PARSE_ERROR),
                 other => panic!("expected parse error, got {other:?}"),
@@ -1870,6 +1975,7 @@ mod tests {
             nullifiers: Vec::new(),
             mints: vec![hex::encode(mint.encode())],
             renounces: Vec::new(),
+            amm: Vec::new(),
         }) {
             Response::Drafted { block, .. } => block,
             other => panic!("expected draft, got {other:?}"),
@@ -2051,6 +2157,7 @@ mod tests {
             nullifiers: Vec::new(),
             mints: Vec::new(),
             renounces: Vec::new(),
+            amm: Vec::new(),
         }) {
             Response::Drafted { block, .. } => block,
             other => panic!("expected draft, got {other:?}"),
@@ -2128,5 +2235,115 @@ mod tests {
         assert!(node.reorg(&same).unwrap_err().contains("not longer"));
         // And an empty branch forks at height 0, which finality refuses first.
         assert!(node.reorg(&[]).unwrap_err().contains("finalized"));
+    }
+
+    use drypt_amm::{Pair, PoolKey, PoolOp};
+
+    /// One unit in the AMM's fixed-point scale.
+    const WAD: u128 = 1_000_000_000_000_000_000;
+
+    fn amm_key() -> PoolKey {
+        PoolKey::sole(Pair::new(drypt_asset::NATIVE_ASSET, [7u8; 32]).expect("distinct"))
+    }
+
+    /// The records a genesis pool plus one buy would carry, with the notes and
+    /// nullifiers the rule derives for them.
+    fn amm_records() -> (Vec<String>, Vec<String>, Vec<String>, AmmState) {
+        let open = PoolOp::open(amm_key(), 10 * WAD, 100 * WAD);
+        let swap = PoolOp::Swap {
+            key: amm_key(),
+            side: Side::A,
+            amount_in: WAD,
+            min_out: 0,
+        };
+        let mut model = AmmState::new();
+        let opened = model.apply_op(&open).expect("open");
+        let swapped = model.apply_op(&swap).expect("swap");
+        let notes = opened
+            .created
+            .iter()
+            .chain(swapped.created.iter())
+            .map(hex::encode)
+            .collect();
+        let nullifiers = swapped.spent.iter().map(hex::encode).collect();
+        (
+            vec![hex::encode(open.encode()), hex::encode(swap.encode())],
+            notes,
+            nullifiers,
+            model,
+        )
+    }
+
+    #[test]
+    fn amm_pools_are_chain_state_and_replay_from_the_log() {
+        let dir = data_dir("amm");
+        let (records, notes, nullifiers, model) = amm_records();
+        {
+            let mut node = Node::open(&dir).expect("open");
+            let block = match node.handle(Request::Draft {
+                notes,
+                nullifiers,
+                mints: Vec::new(),
+                renounces: Vec::new(),
+                amm: records.clone(),
+            }) {
+                Response::Drafted { block, .. } => block,
+                other => panic!("expected draft, got {other:?}"),
+            };
+            assert!(matches!(
+                node.handle(Request::Submit { block }),
+                Response::Submitted { .. }
+            ));
+            let pools = match node.handle(Request::Pools) {
+                Response::Pools(pools) => pools,
+                other => panic!("expected pools, got {other:?}"),
+            };
+            assert_eq!(pools.len(), 1);
+            let pool = model.get(&amm_key()).expect("pool");
+            assert_eq!(pools[0].reserve_a, pool.total(Side::A).to_string());
+            assert_eq!(pools[0].reserve_b, pool.total(Side::B).to_string());
+            assert_eq!(pools[0].key, hex::encode(pool.program().id()));
+        }
+        // The pool is consensus state: a restart replays it from the log, and
+        // the same records yield exactly the same reserves.
+        let mut reopened = Node::open(&dir).expect("reopen");
+        let pools = match reopened.handle(Request::Pools) {
+            Response::Pools(pools) => pools,
+            other => panic!("expected pools, got {other:?}"),
+        };
+        assert_eq!(pools.len(), 1);
+        assert_eq!(pools[0].reserve_a, model.get(&amm_key()).expect("pool").total(Side::A).to_string());
+        // And the chain now refuses a second genesis for the same pair.
+        let again = match reopened.handle(Request::Draft {
+            notes: Vec::new(),
+            nullifiers: Vec::new(),
+            mints: Vec::new(),
+            renounces: Vec::new(),
+            amm: vec![hex::encode(PoolOp::open(amm_key(), 1, 1).encode())],
+        }) {
+            Response::Error(error) => error.message,
+            other => panic!("expected a rejection, got {other:?}"),
+        };
+        assert!(again.contains("already open"), "got {again}");
+    }
+
+    #[test]
+    fn an_amm_record_must_name_notes_the_block_carries() {
+        let mut node = Node::new();
+        let open = hex::encode(PoolOp::open(amm_key(), 10 * WAD, 100 * WAD).encode());
+        // The record derives a pool note, but the block carries none.
+        let error = match node.handle(Request::Draft {
+            notes: Vec::new(),
+            nullifiers: Vec::new(),
+            mints: Vec::new(),
+            renounces: Vec::new(),
+            amm: vec![open],
+        }) {
+            Response::Error(error) => error.message,
+            other => panic!("expected a rejection, got {other:?}"),
+        };
+        assert!(error.contains("amm record 0") && error.contains("not in the block"), "got {error}");
+        // Nothing moved: the refused draft left no pool behind.
+        assert!(matches!(node.handle(Request::Pools), Response::Pools(pools) if pools.is_empty()));
     }
 }

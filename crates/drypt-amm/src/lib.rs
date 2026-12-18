@@ -13,6 +13,9 @@
 
 /// Program-owned note custody for a minted pool.
 pub mod custody;
+pub mod state;
+
+pub use state::{AmmState, Effect, PoolOp, StateError};
 
 use std::collections::BTreeMap;
 
@@ -236,7 +239,7 @@ pub fn isqrt_wide(hi: u128, lo: u128) -> u128 {
 /// no note backs. A minted pool bootstraps that way, so its first buy already
 /// has a finite price without a patron choosing one (ADR 0006 Decision 2).
 /// Only the real reserves are custody; virtual depth is never paid out.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Amm {
     pool: Pool,
     virtual_a: u128,

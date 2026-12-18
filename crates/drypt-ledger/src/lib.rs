@@ -214,7 +214,7 @@ pub fn network_id<H: NodeHasher>(hasher: &H, name: &str) -> Node {
 
 /// Encoded header length: height, prev hash, four roots, chain id and the
 /// producer commitment.
-pub const HEADER_LEN: usize = 8 + 32 * 7;
+pub const HEADER_LEN: usize = 8 + 32 * 8;
 
 /// Block header: the ledger's entire public state commitment.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -226,6 +226,9 @@ pub struct Header {
     /// Commitment to this block's issuance records, so a relay cannot strip or
     /// rewrite them without changing the block id.
     pub issuance_root: Node,
+    /// Commitment to this block's AMM records: the pool transitions the node's
+    /// AMM state applies. Opaque here for the same reason as issuance.
+    pub amm_root: Node,
     /// Which network this block belongs to. Every header carries it, so two
     /// chains that start from the same empty genesis still reject each
     /// other's blocks instead of merging.
@@ -248,6 +251,7 @@ impl Header {
         out.extend_from_slice(&self.notes_root);
         out.extend_from_slice(&self.nullifier_root);
         out.extend_from_slice(&self.issuance_root);
+        out.extend_from_slice(&self.amm_root);
         out.extend_from_slice(&self.chain_id);
         out.extend_from_slice(&self.validators_root);
         out.extend_from_slice(&self.producer);
@@ -285,6 +289,9 @@ pub struct Block {
     pub mints: Vec<Vec<u8>>,
     /// Encoded issuer renunciations, opaque to the ledger.
     pub renounces: Vec<Vec<u8>>,
+    /// Encoded AMM records: pool transitions, opaque to the ledger and
+    /// interpreted by the node's AMM state.
+    pub amm: Vec<Vec<u8>>,
     /// Changes to the validator set this block declares; the header commits
     /// to the set they produce.
     pub validator_changes: Vec<ValidatorChange>,
@@ -415,7 +422,9 @@ impl Block {
                 + 4
                 + self.mints.iter().map(|m| 4 + m.len()).sum::<usize>()
                 + 4
-                + self.renounces.iter().map(|r| 4 + r.len()).sum::<usize>(),
+                + self.renounces.iter().map(|r| 4 + r.len()).sum::<usize>()
+                + 4
+                + self.amm.iter().map(|a| 4 + a.len()).sum::<usize>(),
         );
         out.extend_from_slice(&self.header.encode());
         out.extend_from_slice(&notes.to_le_bytes());
@@ -437,6 +446,13 @@ impl Block {
             let len: u32 = renounce.len().try_into().expect("renounce record fits u32");
             out.extend_from_slice(&len.to_le_bytes());
             out.extend_from_slice(renounce);
+        }
+        let amm: u32 = self.amm.len().try_into().expect("amm record count fits u32");
+        out.extend_from_slice(&amm.to_le_bytes());
+        for record in &self.amm {
+            let len: u32 = record.len().try_into().expect("amm record fits u32");
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(record);
         }
         let changes: u32 = self
             .validator_changes
@@ -463,6 +479,7 @@ impl Block {
         let notes_root = cursor.node()?;
         let nullifier_root = cursor.node()?;
         let issuance_root = cursor.node()?;
+        let amm_root = cursor.node()?;
         let chain_id = cursor.node()?;
         let validators_root = cursor.node()?;
         let producer = cursor.node()?;
@@ -470,6 +487,7 @@ impl Block {
         let nullifiers = cursor.nodes()?;
         let mints = cursor.records()?;
         let renounces = cursor.records()?;
+        let amm = cursor.records()?;
         let change_count = cursor.u32()?;
         let mut validator_changes = Vec::with_capacity((change_count as usize).min(1024));
         for _ in 0..change_count {
@@ -487,6 +505,7 @@ impl Block {
                 notes_root,
                 nullifier_root,
                 issuance_root,
+                amm_root,
                 chain_id,
                 validators_root,
                 producer,
@@ -495,6 +514,7 @@ impl Block {
             nullifiers,
             mints,
             renounces,
+            amm,
             validator_changes,
             producer_key,
             seal,
@@ -514,6 +534,7 @@ mod codec_tests {
                 notes_root: [2u8; 32],
                 nullifier_root: [3u8; 32],
                 issuance_root: [4u8; 32],
+                amm_root: [5u8; 32],
                 chain_id: [9u8; 32],
                 validators_root: [0u8; 32],
                 producer: [0u8; 32],
@@ -522,6 +543,7 @@ mod codec_tests {
             nullifiers: vec![[6u8; 32]],
             mints: vec![vec![7u8; 5], vec![8u8; 9]],
             renounces: vec![vec![6u8; 3]],
+            amm: vec![vec![9u8; 4]],
             validator_changes: vec![],
             producer_key: Vec::new(),
             seal: Vec::new(),
@@ -543,6 +565,7 @@ mod codec_tests {
                 notes_root: [0u8; 32],
                 nullifier_root: [0u8; 32],
                 issuance_root: [0u8; 32],
+                amm_root: [0u8; 32],
                 chain_id: [9u8; 32],
                 validators_root: [0u8; 32],
                 producer: [0u8; 32],
@@ -551,6 +574,7 @@ mod codec_tests {
             nullifiers: Vec::new(),
             mints: Vec::new(),
             renounces: Vec::new(),
+            amm: Vec::new(),
             validator_changes: Vec::new(),
             producer_key: Vec::new(),
             seal: Vec::new(),
@@ -578,6 +602,8 @@ pub enum LedgerError {
     NotesRoot { expected: Node, found: Node },
     NullifierRoot { expected: Node, found: Node },
     IssuanceRoot { expected: Node, found: Node },
+    /// The header's AMM commitment is not the one its records produce.
+    AmmRoot { expected: Node, found: Node },
     /// The block was produced on another network.
     Chain { expected: Node, found: Node },
     /// The header's validator commitment is not the one its changes produce.
@@ -638,6 +664,14 @@ impl fmt::Display for LedgerError {
                     hex32(expected)
                 )
             }
+            Self::AmmRoot { expected, found } => {
+                write!(
+                    f,
+                    "amm root {} does not match {}",
+                    hex32(found),
+                    hex32(expected)
+                )
+            }
             Self::ValidatorsRoot { expected, found } => {
                 write!(
                     f,
@@ -679,6 +713,15 @@ fn issuance_root<H: NodeHasher>(hasher: &H, mints: &[Vec<u8>], renounces: &[Vec<
     hasher.inner(
         &hasher.leaf(b"drypt/ledger/issuance/v0"),
         &hasher.inner(&mints, &renounces),
+    )
+}
+
+/// Commits to a block's AMM records, in block order. Domain-separated from
+/// issuance so a record cannot move between the two sections.
+fn amm_root<H: NodeHasher>(hasher: &H, records: &[Vec<u8>]) -> Node {
+    hasher.inner(
+        &hasher.leaf(b"drypt/ledger/amm/v0"),
+        &fold_records(hasher, records),
     )
 }
 
@@ -857,6 +900,7 @@ impl<H: NodeHasher> Ledger<H> {
             notes_root: hasher.empty(),
             nullifier_root: hasher.empty(),
             issuance_root: hasher.empty(),
+            amm_root: amm_root(&hasher, &[]),
             chain_id,
             validators_root: validators_root(&hasher, &validators),
             producer: hasher.empty(),
@@ -966,16 +1010,18 @@ impl<H: NodeHasher> Ledger<H> {
         mints: Vec<Vec<u8>>,
         renounces: Vec<Vec<u8>>,
     ) -> Result<Block, LedgerError> {
-        self.draft_with(notes, nullifiers, mints, renounces, Vec::new())
+        self.draft_with(notes, nullifiers, mints, renounces, Vec::new(), Vec::new())
     }
 
-    /// Like [`Self::draft`], and the block also declares validator changes.
+    /// Like [`Self::draft`], and the block also carries AMM records and
+    /// declares validator changes.
     pub fn draft_with(
         &self,
         notes: Vec<Node>,
         nullifiers: Vec<Node>,
         mints: Vec<Vec<u8>>,
         renounces: Vec<Vec<u8>>,
+        amm: Vec<Vec<u8>>,
         validator_changes: Vec<ValidatorChange>,
     ) -> Result<Block, LedgerError> {
         let validators =
@@ -997,6 +1043,7 @@ impl<H: NodeHasher> Ledger<H> {
                 notes_root: mmr.root(&self.hasher),
                 nullifier_root: fold_nullifiers(&self.hasher, &spent),
                 issuance_root: issuance_root(&self.hasher, &mints, &renounces),
+                amm_root: amm_root(&self.hasher, &amm),
                 chain_id: self.header.chain_id,
                 validators_root: validators_root(&self.hasher, &validators),
                 // The producer seals the block after it is assembled: the seal
@@ -1007,6 +1054,7 @@ impl<H: NodeHasher> Ledger<H> {
             nullifiers,
             mints,
             renounces,
+            amm,
             validator_changes,
             producer_key: Vec::new(),
             seal: Vec::new(),
@@ -1065,6 +1113,13 @@ impl<H: NodeHasher> Ledger<H> {
             return Err(LedgerError::IssuanceRoot {
                 expected: expected_issuance,
                 found: block.header.issuance_root,
+            });
+        }
+        let expected_amm = amm_root(&self.hasher, &block.amm);
+        if block.header.amm_root != expected_amm {
+            return Err(LedgerError::AmmRoot {
+                expected: expected_amm,
+                found: block.header.amm_root,
             });
         }
         let applied =
@@ -1261,6 +1316,16 @@ mod tests {
             Err(LedgerError::IssuanceRoot { .. })
         ));
 
+        // An AMM record that the header does not commit to is rejected.
+        let mut stripped = ledger
+            .draft_with(vec![], vec![], vec![], vec![], vec![vec![1, 2]], vec![])
+            .expect("valid draft");
+        stripped.amm.clear();
+        assert!(matches!(
+            ledger.apply(&stripped),
+            Err(LedgerError::AmmRoot { .. })
+        ));
+
         // The same holds for a renunciation moved out of its list.
         let mut moved = ledger
             .draft(vec![], vec![], vec![], vec![vec![8, 8]])
@@ -1285,7 +1350,7 @@ mod tests {
         assert!(ledger.validators().is_empty(), "a fresh chain declares no validators");
 
         let block = ledger
-            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(1))])
+            .draft_with(vec![], vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(1))])
             .expect("draft");
         ledger.apply(&block).expect("apply");
         assert!(ledger.validators().contains(&committed(1)));
@@ -1293,7 +1358,7 @@ mod tests {
         // The header is the commitment: a block that claims another set is
         // refused, and nothing moves.
         let mut lying = ledger
-            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(2))])
+            .draft_with(vec![], vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(2))])
             .expect("draft");
         lying.header.validators_root = [9u8; 32];
         assert!(matches!(
@@ -1304,7 +1369,7 @@ mod tests {
 
         // A change stripped from the body no longer reproduces the header.
         let mut stripped = ledger
-            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(3))])
+            .draft_with(vec![], vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(3))])
             .expect("draft");
         stripped.validator_changes.clear();
         assert!(matches!(
@@ -1315,13 +1380,13 @@ mod tests {
         // Ambiguous changes are refused when the block is built.
         assert_eq!(
             ledger
-                .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(1))])
+                .draft_with(vec![], vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(1))])
                 .expect_err("already a member"),
             LedgerError::ValidatorExists(committed(1))
         );
         assert_eq!(
             ledger
-                .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Remove([7u8; 32])])
+                .draft_with(vec![], vec![], vec![], vec![], vec![], vec![ValidatorChange::Remove([7u8; 32])])
                 .expect_err("not a member"),
             LedgerError::ValidatorUnknown([7u8; 32])
         );
@@ -1330,7 +1395,7 @@ mod tests {
         // be removed: an empty set disables the producer check entirely.
         assert_eq!(
             ledger
-                .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Remove(committed(1))])
+                .draft_with(vec![], vec![], vec![], vec![], vec![], vec![ValidatorChange::Remove(committed(1))])
                 .expect_err("the last validator stays"),
             LedgerError::ValidatorSetEmpty
         );
@@ -1341,7 +1406,7 @@ mod tests {
     fn a_removed_then_readded_validator_keeps_its_key() {
         let mut ledger = Ledger::new(TestHasher);
         let genesis = ledger
-            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(1))])
+            .draft_with(vec![], vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(1))])
             .expect("draft");
         ledger.apply(&genesis).expect("apply");
         assert_eq!(ledger.validator_key(&committed(1)), Some(key(1).as_slice()));
@@ -1350,6 +1415,7 @@ mod tests {
         // it started, so the key the re-add declared must not be forgotten.
         let block = ledger
             .draft_with(
+                vec![],
                 vec![],
                 vec![],
                 vec![],
@@ -1375,14 +1441,14 @@ mod tests {
         let mut ledger = Ledger::new(TestHasher);
         // The genesis block establishes the base set immediately.
         let block = ledger
-            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(1))])
+            .draft_with(vec![], vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(1))])
             .expect("draft");
         ledger.apply(&block).expect("apply");
         assert!(ledger.active_validators().contains(&committed(1)));
         // A later change is committed at once (the header sees it) and
         // effective only after the delay.
         let block = ledger
-            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(2))])
+            .draft_with(vec![], vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(2))])
             .expect("draft");
         ledger.apply(&block).expect("apply");
         assert!(ledger.validators().contains(&committed(2)));
@@ -1413,11 +1479,11 @@ mod tests {
     fn a_stripped_validator_change_is_refused() {
         let mut ledger = Ledger::new(TestHasher);
         let genesis = ledger
-            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(1))])
+            .draft_with(vec![], vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(1))])
             .expect("draft");
         ledger.apply(&genesis).expect("apply");
         let mut block = ledger
-            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(2))])
+            .draft_with(vec![], vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(2))])
             .expect("draft");
         // The header commits to the set this block produced, so a body that
         // lost its declared change no longer matches its own header.
@@ -1433,7 +1499,7 @@ mod tests {
     fn replay_reproduces_the_effective_set() {
         let mut ledger = Ledger::new(TestHasher);
         let mut blocks = vec![ledger
-            .draft_with(vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(1))])
+            .draft_with(vec![], vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(key(1))])
             .expect("draft")];
         ledger.apply(&blocks[0]).expect("apply");
         for _ in 0..VALIDATOR_DELAY + 2 {

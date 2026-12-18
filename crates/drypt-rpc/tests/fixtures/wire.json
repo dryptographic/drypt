@@ -27,6 +27,7 @@
     "draft": {
       "method": "draft",
       "params": {
+        "amm": [],
         "mints": [
           "33333333"
         ],
@@ -52,6 +53,9 @@
       "params": {
         "nullifier": "2222222222222222222222222222222222222222222222222222222222222222"
       }
+    },
+    "pools": {
+      "method": "pools"
     },
     "series": {
       "method": "series"
@@ -165,6 +169,25 @@
         "nullifier": "2222222222222222222222222222222222222222222222222222222222222222",
         "spent": true
       }
+    },
+    "pools_empty": {
+      "pools": []
+    },
+    "pools_some": {
+      "pools": [
+        {
+          "key": "1212121212121212121212121212121212121212121212121212121212121212",
+          "notes_a": 1,
+          "notes_b": 2,
+          "pair": [
+            "0000000000000000000000000000000000000000000000000000000000000000",
+            "abababababababababababababababababababababababababababababababab"
+          ],
+          "reserve_a": "1000",
+          "reserve_b": "2500",
+          "venue": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ]
     },
     "series": {
       "series": [

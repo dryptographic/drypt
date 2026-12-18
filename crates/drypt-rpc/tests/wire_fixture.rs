@@ -16,7 +16,7 @@ use std::path::PathBuf;
 
 use drypt_rpc::{
     AssetSeries, AssetView, BlockHead, BlockView, BlockWindow, NoteView, NullifierView,
-    PROTOCOL_VERSION, Request, Response, RpcError, SeriesPoint, Status,
+    PROTOCOL_VERSION, PoolView, Request, Response, RpcError, SeriesPoint, Status,
 };
 use serde_json::json;
 
@@ -39,11 +39,13 @@ fn render() -> String {
         .expect("request"),
         "assets": serde_json::to_value(Request::Assets).expect("request"),
         "asset": serde_json::to_value(Request::Asset { id: "00".repeat(32) }).expect("request"),
+        "pools": serde_json::to_value(Request::Pools).expect("request"),
         "draft": serde_json::to_value(Request::Draft {
             notes: vec!["11".repeat(32)],
             nullifiers: vec!["22".repeat(32)],
             mints: vec!["33".repeat(4)],
             renounces: vec!["44".repeat(5)],
+            amm: vec![],
         })
         .expect("request"),
         "submit": serde_json::to_value(Request::Submit { block: "0102".into() }).expect("request"),
@@ -130,6 +132,17 @@ fn render() -> String {
         }]))
         .expect("response"),
         "asset_none": serde_json::to_value(Response::Asset(None)).expect("response"),
+        "pools_empty": serde_json::to_value(Response::Pools(Vec::new())).expect("response"),
+        "pools_some": serde_json::to_value(Response::Pools(vec![PoolView {
+            key: "12".repeat(32),
+            pair: vec!["00".repeat(32), "ab".repeat(32)],
+            venue: "00".repeat(32),
+            reserve_a: "1000".into(),
+            reserve_b: "2500".into(),
+            notes_a: 1,
+            notes_b: 2,
+        }]))
+        .expect("response"),
         "asset_some": serde_json::to_value(Response::Asset(Some(AssetView {
             id: "ab".repeat(32),
             name: "Solar".into(),

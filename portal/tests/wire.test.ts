@@ -20,6 +20,7 @@ import {
   encodeRequest,
   noteRequest,
   nullifierRequest,
+  poolsRequest,
   seriesRequest,
   statusRequest,
   submitRequest,
@@ -49,6 +50,7 @@ test("request builders match the Rust contract", () => {
   );
   assert.deepEqual(JSON.parse(encodeRequest(seriesRequest())), fixture.requests.series);
   assert.deepEqual(JSON.parse(encodeRequest(assetsRequest())), fixture.requests.assets);
+  assert.deepEqual(JSON.parse(encodeRequest(poolsRequest())), fixture.requests.pools);
   assert.deepEqual(
     JSON.parse(encodeRequest(assetRequest("00".repeat(32)))),
     fixture.requests.asset,

@@ -101,7 +101,8 @@ pub fn receive_card_message(
 /// 4: the finalized head on status
 /// 5: the attest method
 /// 6: the witness method
-pub const API_LEVEL: u32 = 7;
+/// 8: the pools method
+pub const API_LEVEL: u32 = 8;
 
 /// A request from a client to a drypt node.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,6 +128,8 @@ pub enum Request {
     Assets,
     /// Look up one registered asset by its 32-byte hex id.
     Asset { id: String },
+    /// List every minted AMM pool, ordered by pair and venue.
+    Pools,
     /// Assemble the next block from note commitments, nullifiers and encoded
     /// issuance records, without applying it. A nullifier is only computable
     /// by the note's owner and the ledger rejects a repeat; a mint record is
@@ -136,6 +139,10 @@ pub enum Request {
         nullifiers: Vec<String>,
         mints: Vec<String>,
         renounces: Vec<String>,
+        /// Encoded AMM records (hex). Each is checked against the pool state
+        /// and must name notes and nullifiers already in these lists.
+        #[serde(default)]
+        amm: Vec<String>,
     },
     /// Submit an encoded block.
     Submit { block: String },
@@ -164,6 +171,7 @@ pub enum Response {
     Nullifier(NullifierView),
     Assets(Vec<AssetView>),
     Asset(Option<AssetView>),
+    Pools(Vec<PoolView>),
     Drafted { block: String, height: u64 },
     Submitted { block_id: String },
     /// An attestation was relayed. `height` is the block it names, and
@@ -208,6 +216,22 @@ pub struct Status {
 pub struct NoteView {
     pub commitment: String,
     pub index: u64,
+}
+
+/// One minted AMM pool as seen by a client.
+///
+/// The reserves are decimal strings because they are `u128`. `key` is the
+/// pool program id, and `pair` is the canonical asset pair: `reserve_a` is the
+/// first asset's reserve. A minted pool has no LP shares, so none are reported.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PoolView {
+    pub key: String,
+    pub pair: Vec<String>,
+    pub venue: String,
+    pub reserve_a: String,
+    pub reserve_b: String,
+    pub notes_a: u64,
+    pub notes_b: u64,
 }
 
 /// The maximum number of block summaries one `blocks` window returns.
@@ -392,6 +416,7 @@ mod tests {
                 nullifiers: vec!["bb".into()],
                 mints: vec!["cc".into()],
                 renounces: vec!["dd".into()],
+                amm: vec![],
             },
             Request::Submit {
                 block: "0102".into(),

@@ -493,6 +493,7 @@ mod tests {
             nullifiers: Vec::new(),
             mints: Vec::new(),
             renounces: Vec::new(),
+            amm: Vec::new(),
         }) {
             Response::Drafted { block, .. } => block,
             other => panic!("expected draft, got {other:?}"),

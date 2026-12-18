@@ -2275,6 +2275,7 @@ fn renounce_asset(state: &mut ServeState, request: &serde_json::Value) -> Result
         nullifiers: Vec::new(),
         mints: Vec::new(),
         renounces: vec![raw.to_owned()],
+            amm: Vec::new(),
     }) {
         Response::Drafted { block, .. } => block,
         Response::Error(error) => return Err(error.message),
@@ -2385,6 +2386,7 @@ fn mint_asset(
         nullifiers: Vec::new(),
         mints,
         renounces: Vec::new(),
+        amm: Vec::new(),
     }) {
         Response::Drafted { block, .. } => block,
         Response::Error(error) => return Err(error.message),
@@ -3492,6 +3494,7 @@ mod tests {
             nullifiers: Vec::new(),
             mints: Vec::new(),
             renounces: Vec::new(),
+            amm: Vec::new(),
         }) {
             Response::Drafted { block, .. } => block,
             other => panic!("expected draft, got {other:?}"),

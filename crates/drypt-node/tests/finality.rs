@@ -23,6 +23,7 @@ fn draft(node: &mut Node) -> String {
         nullifiers: Vec::new(),
         mints: Vec::new(),
         renounces: Vec::new(),
+        amm: Vec::new(),
     }) {
         Response::Drafted { block, .. } => block,
         other => panic!("a draft was expected, got {other:?}"),
