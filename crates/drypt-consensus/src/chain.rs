@@ -76,15 +76,27 @@ impl Default for Chain {
 impl Chain {
     /// A chain holding only the genesis tip.
     pub fn new() -> Self {
-        let best_ledger = Ledger::new(Blake3Hasher);
-        let genesis = best_ledger.tip();
+        Self::from_ledger(Ledger::new(Blake3Hasher))
+    }
+
+    /// A chain holding only the genesis tip of the network `chain_id` names.
+    pub fn with_chain(chain_id: Node) -> Self {
+        Self::from_ledger(Ledger::with_chain(Blake3Hasher, chain_id))
+    }
+
+    /// A chain rooted at `ledger`'s tip, which becomes its genesis.
+    ///
+    /// For a ledger that is not the default devnet genesis: another chain id,
+    /// or a genesis ceremony that already names a validator set.
+    pub fn from_ledger(ledger: Ledger<Blake3Hasher>) -> Self {
+        let genesis = ledger.tip();
         Self {
             hasher: Blake3Hasher,
             genesis,
             blocks: BTreeMap::new(),
             children: BTreeMap::new(),
             best: genesis,
-            best_ledger,
+            best_ledger: ledger,
             finalized: None,
         }
     }

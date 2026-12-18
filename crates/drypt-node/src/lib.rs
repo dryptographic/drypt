@@ -10,7 +10,7 @@ use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
 use drypt_amm::{AmmState, Side};
 use drypt_asset::{Asset, AssetError, AssetId, Mint, Registry, Renounce};
-use drypt_consensus::{Attestation, Finality, ValidatorSet, genesis_digest};
+use drypt_consensus::{Attestation, Chain, Finality, Insert, ValidatorSet, genesis_digest};
 use drypt_crypto::{Blake3Hasher, dsa_sign, dsa_verify, dsa_verifying_key};
 use drypt_ledger::{Block, Ledger, NodeHasher, ValidatorChange, network_id, validators_root};
 use drypt_rpc::{
@@ -219,7 +219,9 @@ fn apply_renounces(assets: &mut Registry, records: &[Vec<u8>]) -> Result<(), Ass
 /// A running node: chain state plus the commitment index clients query.
 #[derive(Clone, Debug)]
 pub struct Node {
-    ledger: Ledger<Blake3Hasher>,
+    /// Every block this node has accepted, as a parent-linked tree with one
+    /// canonical tip: fork choice and the finalized checkpoint live here.
+    chain: Chain,
     commitments: BTreeMap<[u8; 32], u64>,
     /// The fungible asset registry this node serves. The native unit is always
     /// present. Issuance is consensus state: every mint record in a block is
@@ -233,11 +235,11 @@ pub struct Node {
     amm: AmmState,
     /// The durable block log, when this node was opened on a data directory.
     store: Option<BlockLog>,
-    /// Every applied block in order: the chain a client can browse.
-    blocks: Vec<Block>,
-    /// When each block in `blocks` was first seen, Unix ms, parallel to it.
-    /// None is a legacy log line written before arrival times were recorded.
-    seen_at: Vec<Option<u64>>,
+    /// When each block was first seen, Unix ms, keyed by block id. A block
+    /// off the canonical branch keeps its time too, so a reorg back to it
+    /// does not invent a new one. None is a legacy log line written before
+    /// arrival times were recorded.
+    seen_at: BTreeMap<[u8; 32], Option<u64>>,
     /// The validator set a restricted network accepts blocks from, as key
     /// commitments. Empty is the open devnet, where anyone may extend.
     producers: BTreeSet<[u8; 32]>,
@@ -273,13 +275,12 @@ impl Node {
     /// Fresh in-memory node at genesis on the network `chain_id` names.
     pub fn new_with_chain(chain_id: [u8; 32]) -> Self {
         Self {
-            ledger: Ledger::with_chain(Blake3Hasher, chain_id),
+            chain: Chain::with_chain(chain_id),
             commitments: BTreeMap::new(),
             assets: Registry::new(),
             amm: AmmState::new(),
             store: None,
-            blocks: Vec::new(),
-            seen_at: Vec::new(),
+            seen_at: BTreeMap::new(),
             producers: BTreeSet::new(),
             producer_seed: None,
             validators: ValidatorSet::new(Vec::new()),
@@ -310,13 +311,12 @@ impl Node {
         let path = log.path().to_path_buf();
         let (head, finalized_head) = FinalizedHead::open(dir.as_ref())?;
         let mut node = Self {
-            ledger: Ledger::with_chain(Blake3Hasher, chain_id),
+            chain: Chain::with_chain(chain_id),
             commitments: BTreeMap::new(),
             assets: Registry::new(),
             amm: AmmState::new(),
             store: Some(log),
-            blocks: Vec::new(),
-            seen_at: Vec::new(),
+            seen_at: BTreeMap::new(),
             producers: BTreeSet::new(),
             producer_seed: None,
             validators: ValidatorSet::new(Vec::new()),
@@ -338,24 +338,28 @@ impl Node {
         // certificate. It is only usable if it still names a block on the
         // replayed chain; anything else is corruption, reported not ignored.
         if let Some((block, height)) = head {
-            let on_chain = height
-                .checked_sub(1)
-                .and_then(|index| usize::try_from(index).ok())
-                .and_then(|index| blocks.get(index))
-                .map(|(stored, _)| stored.header.id(&Blake3Hasher));
+            let corrupt = |reason: String| StoreError::Corrupt {
+                path: node
+                    .finalized_head
+                    .as_ref()
+                    .expect("just set")
+                    .path()
+                    .to_path_buf(),
+                line: 1,
+                reason,
+            };
+            let on_chain = node.block_at(height).map(|stored| stored.header.id(&Blake3Hasher));
             if on_chain != Some(block) {
-                return Err(StoreError::Corrupt {
-                    path: node
-                        .finalized_head
-                        .as_ref()
-                        .expect("just set")
-                        .path()
-                        .to_path_buf(),
-                    line: 1,
-                    reason: "the finalized head is not a block on this chain".to_owned(),
-                });
+                return Err(corrupt(
+                    "the finalized head is not a block on this chain".to_owned(),
+                ));
             }
             node.finality.restore(block, height);
+            // The checkpoint is the tree's finality too: no later insert may
+            // reorg away from it.
+            node.chain
+                .finalize(block)
+                .map_err(|error| corrupt(error.to_string()))?;
         }
         Ok(node)
     }
@@ -369,18 +373,23 @@ impl Node {
         // still be self-consistent, but membership is checked later by
         // [`Self::verify_producers`] once the set is configured.
         self.check_seal(block)?;
-        let first = self.ledger.note_count();
+        let first = self.chain.ledger().note_count();
         let mut assets = self.assets.clone();
         apply_mints(&mut assets, &block.notes, &block.mints).map_err(|error| error.to_string())?;
         apply_renounces(&mut assets, &block.renounces).map_err(|error| error.to_string())?;
         let mut amm = self.amm.clone();
         apply_amm(&mut amm, &block.amm, &block.notes, &block.nullifiers)?;
-        self.ledger.apply(block).map_err(|error| error.to_string())?;
+        let id = block.header.id(&Blake3Hasher);
+        match self.chain.insert(block.clone()).map_err(|error| error.to_string())? {
+            // Replay and submission walk one chain: a stored block that is
+            // already known, or joins another branch, is corruption.
+            Insert::Best { reorg: false, .. } => {}
+            other => return Err(format!("stored block does not extend the chain: {other}")),
+        }
         self.assets = assets;
         self.amm = amm;
         self.index_notes(block, first);
-        self.blocks.push(block.clone());
-        self.seen_at.push(observed_at);
+        self.seen_at.insert(id, observed_at);
         Ok(())
     }
 
@@ -497,8 +506,8 @@ impl Node {
     /// checking every block against the tip's set would be wrong after a
     /// rotation.
     pub fn verify_producers(&self) -> Result<(), String> {
-        let mut ledger = Ledger::with_chain(Blake3Hasher, self.ledger.chain_id());
-        for block in &self.blocks {
+        let mut ledger = Ledger::with_chain(Blake3Hasher, self.chain.ledger().chain_id());
+        for block in self.chain.canonical() {
             self.check_producer_against(block, ledger.active_validators())?;
             ledger.apply(block).map_err(|error| error.to_string())?;
         }
@@ -514,7 +523,13 @@ impl Node {
             return Vec::new();
         }
         let start = usize::try_from(from - 1).unwrap_or(usize::MAX);
-        self.blocks.iter().skip(start).take(count).cloned().collect()
+        self.chain
+            .canonical()
+            .into_iter()
+            .skip(start)
+            .take(count)
+            .cloned()
+            .collect()
     }
 
     /// Replaces this chain's tip with `branch`, a longer chain that shares a
@@ -530,8 +545,8 @@ impl Node {
     /// A reorg is a follower operation: it does not attest the new tip, and a
     /// witness collected on the old branch is dropped, never relayed.
     pub fn reorg(&mut self, branch: &[Block]) -> Result<u64, String> {
-        let fork = self
-            .blocks
+        let canonical: Vec<Block> = self.chain.canonical().into_iter().cloned().collect();
+        let fork = canonical
             .iter()
             .zip(branch)
             .take_while(|(held, incoming)| {
@@ -547,19 +562,24 @@ impl Node {
                 ));
             }
         }
-        if branch.len() <= self.blocks.len() {
+        if branch.len() <= canonical.len() {
             return Err("the branch is not longer than this chain".to_owned());
         }
         // Rebuild on a scratch node: the shared prefix replays as stored blocks
         // do, and the branch above it takes the full submission checks.
-        let mut rebuilt = Self::new_with_chain(self.ledger.chain_id());
+        let mut rebuilt = Self::new_with_chain(self.chain.ledger().chain_id());
         rebuilt.producers = self.producers.clone();
         rebuilt.validators = self.validators.clone();
         rebuilt.producer_seed = self.producer_seed;
         rebuilt.finality = self.finality.clone();
-        for (index, block) in self.blocks[..fork].iter().enumerate() {
+        for block in &canonical[..fork] {
+            let at = self
+                .seen_at
+                .get(&block.header.id(&Blake3Hasher))
+                .copied()
+                .flatten();
             rebuilt
-                .apply(block, self.seen_at[index])
+                .apply(block, at)
                 .map_err(|error| format!("replaying the shared prefix: {error}"))?;
         }
         for block in &branch[fork..] {
@@ -573,18 +593,13 @@ impl Node {
         // Persist before committing to memory: a restart can never see a log
         // that disagrees with what this node reported.
         if let Some(log) = &self.store {
-            let entries: Vec<(Block, Option<u64>)> = rebuilt
-                .blocks
-                .iter()
-                .cloned()
-                .zip(rebuilt.seen_at.iter().cloned())
-                .collect();
-            log.rewrite(&entries).map_err(|error| error.to_string())?;
+            log.rewrite(&rebuilt.log_entries())
+                .map_err(|error| error.to_string())?;
         }
-        self.ledger = rebuilt.ledger;
+        self.chain = rebuilt.chain;
         self.commitments = rebuilt.commitments;
         self.assets = rebuilt.assets;
-        self.blocks = rebuilt.blocks;
+        self.amm = rebuilt.amm;
         self.seen_at = rebuilt.seen_at;
         self.last_attestation = None;
         Ok(self.height())
@@ -592,18 +607,84 @@ impl Node {
 
     /// The chain state.
     pub fn ledger(&self) -> &Ledger<Blake3Hasher> {
-        &self.ledger
+        self.chain.ledger()
     }
 
     /// The current chain height.
     pub fn height(&self) -> u64 {
-        self.ledger.header().height
+        self.chain.best_height()
     }
 
     /// When this node first saw the tip block, Unix milliseconds. None at
     /// genesis, or when the tip came from a legacy log line with no time.
     pub fn tip_observed_at(&self) -> Option<u64> {
-        self.seen_at.last().copied().flatten()
+        self.seen_at.get(&self.chain.best()).copied().flatten()
+    }
+
+    /// The canonical block at `height` (1-based), if the chain reaches it.
+    fn block_at(&self, height: u64) -> Option<&Block> {
+        let index = usize::try_from(height.checked_sub(1)?).ok()?;
+        self.chain.canonical().get(index).copied()
+    }
+
+    /// The canonical chain and arrival times, as the durable log stores them.
+    fn log_entries(&self) -> Vec<(Block, Option<u64>)> {
+        Self::log_entries_for(&self.chain, &self.seen_at)
+    }
+
+    /// [`Self::log_entries`] for a chain that is not installed yet: a rewrite
+    /// must be built from the branch being adopted, not the one being left.
+    fn log_entries_for(
+        chain: &Chain,
+        seen_at: &BTreeMap<[u8; 32], Option<u64>>,
+    ) -> Vec<(Block, Option<u64>)> {
+        chain
+            .canonical()
+            .into_iter()
+            .map(|block| {
+                let at = seen_at
+                    .get(&block.header.id(&Blake3Hasher))
+                    .copied()
+                    .flatten();
+                (block.clone(), at)
+            })
+            .collect()
+    }
+
+    /// Replaces the derived state with the canonical branch's.
+    ///
+    /// The commitment index, the asset registry and the AMM pools are all a
+    /// pure function of the canonical blocks, so a reorg can never leave one
+    /// branch's mints or pools behind.
+    fn rebuild(&mut self) -> Result<(), String> {
+        let (commitments, assets, amm) = Self::derive(&self.chain)?;
+        self.commitments = commitments;
+        self.assets = assets;
+        self.amm = amm;
+        Ok(())
+    }
+
+    /// Derives the commitment index and the consensus registries by replaying
+    /// a chain's canonical branch.
+    #[allow(clippy::type_complexity)]
+    fn derive(
+        chain: &Chain,
+    ) -> Result<(BTreeMap<[u8; 32], u64>, Registry, AmmState), String> {
+        let mut commitments = BTreeMap::new();
+        let mut assets = Registry::new();
+        let mut amm = AmmState::new();
+        let mut index = 0u64;
+        for block in chain.canonical() {
+            apply_mints(&mut assets, &block.notes, &block.mints)
+                .map_err(|error| error.to_string())?;
+            apply_renounces(&mut assets, &block.renounces).map_err(|error| error.to_string())?;
+            apply_amm(&mut amm, &block.amm, &block.notes, &block.nullifiers)?;
+            for note in &block.notes {
+                commitments.entry(*note).or_insert(index);
+                index += 1;
+            }
+        }
+        Ok((commitments, assets, amm))
     }
 
     /// The asset registry this node serves.
@@ -646,7 +727,7 @@ impl Node {
     /// the chain proves. Issuance cannot be reset away.
     pub fn reset_assets(&mut self) {
         let mut assets = Registry::new();
-        for block in &self.blocks {
+        for block in self.chain.canonical() {
             // Stored blocks passed this rule when they were applied.
             if apply_mints(&mut assets, &block.notes, &block.mints).is_err()
                 || apply_renounces(&mut assets, &block.renounces).is_err()
@@ -703,12 +784,12 @@ impl Node {
         Status {
             protocol: PROTOCOL_VERSION.into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            height: self.ledger.header().height,
-            notes: self.ledger.note_count(),
-            notes_root: hex::encode(self.ledger.notes_root()),
-            nullifier_root: hex::encode(self.ledger.nullifier_root()),
-            tip: hex::encode(self.ledger.tip()),
-            chain_id: hex::encode(self.ledger.chain_id()),
+            height: self.chain.ledger().header().height,
+            notes: self.chain.ledger().note_count(),
+            notes_root: hex::encode(self.chain.ledger().notes_root()),
+            nullifier_root: hex::encode(self.chain.ledger().nullifier_root()),
+            tip: hex::encode(self.chain.ledger().tip()),
+            chain_id: hex::encode(self.chain.ledger().chain_id()),
             finalized_height: finalized.map(|(_, height)| height),
             finalized_block: finalized.map(|(block, _)| hex::encode(block)),
         }
@@ -736,23 +817,29 @@ impl Node {
     /// One block by height. Height 0 is the empty genesis state; no block
     /// exists there; and a height past the tip is `None`.
     fn block(&self, height: u64) -> Option<BlockView> {
-        let index = usize::try_from(height.checked_sub(1)?).ok()?;
-        self.blocks.get(index).map(block_view)
+        self.block_at(height).map(block_view)
     }
 
     /// A window of block summaries, oldest first, capped at the contract's
     /// [`MAX_BLOCK_WINDOW`]. `from` is clamped to the first real height and
     /// echoed back, so a client can page with `last height + 1`.
     fn blocks_window(&self, from: u64, count: u64) -> BlockWindow {
-        let tip = self.ledger.header().height;
+        let tip = self.chain.ledger().header().height;
         let from = from.max(1);
         let blocks = self
-            .blocks
-            .iter()
-            .enumerate()
-            .filter(|(_, block)| block.header.height >= from)
+            .chain
+            .canonical()
+            .into_iter()
+            .filter(|block| block.header.height >= from)
             .take(count.min(MAX_BLOCK_WINDOW) as usize)
-            .map(|(index, block)| block_head(block, self.seen_at.get(index).copied().flatten()))
+            .map(|block| {
+                let at = self
+                    .seen_at
+                    .get(&block.header.id(&Blake3Hasher))
+                    .copied()
+                    .flatten();
+                block_head(block, at)
+            })
             .collect();
         BlockWindow { from, tip, blocks }
     }
@@ -766,8 +853,12 @@ impl Node {
     fn asset_series(&self) -> Vec<AssetSeries> {
         let mut totals: BTreeMap<AssetId, u128> = BTreeMap::new();
         let mut points: BTreeMap<AssetId, Vec<SeriesPoint>> = BTreeMap::new();
-        for (index, block) in self.blocks.iter().enumerate() {
-            let observed_at = self.seen_at.get(index).copied().flatten();
+        for block in self.chain.canonical() {
+            let observed_at = self
+                .seen_at
+                .get(&block.header.id(&Blake3Hasher))
+                .copied()
+                .flatten();
             for raw in &block.mints {
                 let Ok(mint) = Mint::decode(raw) else {
                     debug_assert!(false, "a stored block carried an undecodable mint");
@@ -784,7 +875,16 @@ impl Node {
         }
         // The zero total held from the first block this node saw until the
         // first mint, so the genesis point carries that first known time.
-        let first_seen = self.seen_at.iter().flatten().next().copied();
+        let first_seen = self
+            .chain
+            .canonical()
+            .into_iter()
+            .find_map(|block| {
+                self.seen_at
+                    .get(&block.header.id(&Blake3Hasher))
+                    .copied()
+                    .flatten()
+            });
         self.assets
             .list()
             .filter(|asset| asset.id != drypt_asset::NATIVE_ASSET)
@@ -811,7 +911,7 @@ impl Node {
         match node(raw, "nullifier") {
             Ok(nullifier) => Response::Nullifier(NullifierView {
                 nullifier: hex::encode(nullifier),
-                spent: self.ledger.is_spent(&nullifier),
+                spent: self.chain.ledger().is_spent(&nullifier),
             }),
             Err(error) => Response::Error(error),
         }
@@ -876,7 +976,7 @@ impl Node {
         {
             return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error));
         }
-        match self.ledger.draft_with(
+        match self.chain.ledger().draft_with(
             parsed_notes,
             parsed_nullifiers,
             parsed_mints,
@@ -917,7 +1017,7 @@ impl Node {
     /// The set that governs production: the chain's own effective set, else
     /// this node's configured policy while the chain has none (open devnet).
     fn active_validators(&self) -> &BTreeSet<[u8; 32]> {
-        let active = self.ledger.active_validators();
+        let active = self.chain.ledger().active_validators();
         if active.is_empty() {
             &self.producers
         } else {
@@ -935,7 +1035,7 @@ impl Node {
         }
         // The chain carries every key: a node that has the blocks needs no
         // configuration to verify a rotation (ADR 0021).
-        let keys = self.ledger.active_validator_keys()?;
+        let keys = self.chain.ledger().active_validator_keys()?;
         let set = ValidatorSet::new(keys);
         (set.root() == validators_root(&Blake3Hasher, active)).then_some(set)
     }
@@ -944,7 +1044,9 @@ impl Node {
     /// is written to the chain, so every later block reads consensus state
     /// rather than local configuration.
     fn validator_changes(&self) -> Vec<ValidatorChange> {
-        if self.ledger.header().height != 0 || !self.ledger.validators().is_empty() {
+        if self.chain.ledger().header().height != 0
+            || !self.chain.ledger().validators().is_empty()
+        {
             return Vec::new();
         }
         self.validators
@@ -999,9 +1101,17 @@ impl Node {
         let id = block.header.id(&Blake3Hasher);
         let block_id = hex::encode(id);
         let height = block.header.height;
+        // The durable log stores one chain: a submitted block must extend the
+        // canonical tip, never dangle off a side branch.
+        if block.header.prev != self.chain.best() {
+            return Response::Error(RpcError::new(
+                RpcError::BLOCK_REJECTED,
+                "the block does not extend the canonical tip",
+            ));
+        }
         // Validate on copies and persist before committing: memory can never
         // run ahead of the log, so a restart cannot lose an acknowledged block.
-        let first = self.ledger.note_count();
+        let first = self.chain.ledger().note_count();
         let mut assets = self.assets.clone();
         if let Err(error) = apply_mints(&mut assets, &block.notes, &block.mints) {
             return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error.to_string()));
@@ -1013,12 +1123,21 @@ impl Node {
         if let Err(error) = apply_amm(&mut amm, &block.amm, &block.notes, &block.nullifiers) {
             return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error));
         }
-        let mut ledger = self.ledger.clone();
-        if let Err(error) = ledger.apply(&block) {
-            return Response::Error(RpcError::new(
-                RpcError::BLOCK_REJECTED,
-                error.to_string(),
-            ));
+        let mut chain = self.chain.clone();
+        match chain.insert(block.clone()) {
+            Ok(Insert::Best { reorg: false, .. }) => {}
+            Ok(other) => {
+                return Response::Error(RpcError::new(
+                    RpcError::BLOCK_REJECTED,
+                    format!("the block is not a new tip: {other}"),
+                ));
+            }
+            Err(error) => {
+                return Response::Error(RpcError::new(
+                    RpcError::BLOCK_REJECTED,
+                    error.to_string(),
+                ));
+            }
         }
         let observed_at = now_ms();
         if let Some(log) = &mut self.store {
@@ -1026,12 +1145,11 @@ impl Node {
                 return Response::Error(RpcError::new(RpcError::INTERNAL, error.to_string()));
             }
         }
-        self.ledger = ledger;
+        self.chain = chain;
         self.assets = assets;
         self.amm = amm;
         self.index_notes(&block, first);
-        self.blocks.push(block);
-        self.seen_at.push(Some(observed_at));
+        self.seen_at.insert(id, Some(observed_at));
         if let Err(error) = self.attest(id, height) {
             return Response::Error(RpcError::new(
                 RpcError::INTERNAL,
@@ -1056,11 +1174,7 @@ impl Node {
                 block.header.height
             ));
         }
-        let stored = height
-            .checked_sub(1)
-            .and_then(|index| usize::try_from(index).ok())
-            .and_then(|index| self.blocks.get(index))
-            .map(|block| block.header.id(&Blake3Hasher));
+        let stored = self.block_at(height).map(|block| block.header.id(&Blake3Hasher));
         if stored != Some(finalized) {
             return Err("this chain does not hold the finalized block".to_owned());
         }
@@ -1075,7 +1189,7 @@ impl Node {
         if self.validators.is_empty() {
             return Ok(());
         }
-        let attestation = Attestation::sign(self.ledger.chain_id(), block, height, &seed);
+        let attestation = Attestation::sign(self.chain.ledger().chain_id(), block, height, &seed);
         self.last_attestation = Some(hex::encode(attestation.encode()));
         self.record_attestation(attestation)
     }
@@ -1087,11 +1201,8 @@ impl Node {
         if self.validators.is_empty() {
             return Ok(());
         }
-        let known = attestation
-            .height
-            .checked_sub(1)
-            .and_then(|index| usize::try_from(index).ok())
-            .and_then(|index| self.blocks.get(index))
+        let known = self
+            .block_at(attestation.height)
             .is_some_and(|block| block.header.id(&Blake3Hasher) == attestation.block);
         if !known {
             return Ok(());
@@ -1101,7 +1212,7 @@ impl Node {
         };
         let Some(certificate) =
             self.finality
-                .observe(attestation, &validators, &self.ledger.chain_id())
+                .observe(attestation, &validators, &self.chain.ledger().chain_id())
         else {
             return Ok(());
         };
@@ -1109,6 +1220,18 @@ impl Node {
         let Some((block, height)) = self.finality.finalized() else {
             return Ok(());
         };
+        // The tracker's head is the tree's finality too. In a linear node this
+        // never moves the tip (the head is always on the canonical branch),
+        // but the tree, not the caller, now enforces that.
+        let mut chain = self.chain.clone();
+        if chain.finalize(block).map_err(|error| error.to_string())? {
+            if let Some(log) = &self.store {
+                let entries = Self::log_entries_for(&chain, &self.seen_at);
+                log.rewrite(&entries).map_err(|error| error.to_string())?;
+            }
+            self.chain = chain;
+            self.rebuild()?;
+        }
         match &mut self.finalized_head {
             Some(head) => head.store(block, height).map_err(|error| error.to_string()),
             None => Ok(()),
@@ -1122,12 +1245,13 @@ impl Node {
         // with different key files agree on the network (ADR 0021). Before
         // any block, the configured set is the prospective genesis.
         let from_chain = self
-            .ledger
+            .chain
+            .ledger()
             .genesis_keys()
             .filter(|keys| !keys.is_empty())
             .map(ValidatorSet::new);
         genesis_digest(
-            self.ledger.chain_id(),
+            self.chain.ledger().chain_id(),
             &from_chain.unwrap_or_else(|| self.validators.clone()),
         )
     }
@@ -1249,10 +1373,11 @@ mod tests {
         // A rotation is committed at once but delayed: the old set still
         // decides, and this node holds its keys.
         let block = node
-            .ledger
+            .chain
+            .ledger()
             .draft_with(vec![], vec![], vec![], vec![], vec![], vec![ValidatorChange::Add(other_key.clone())])
             .expect("draft");
-        node.ledger.apply(&block).expect("apply");
+        node.chain.insert(block).expect("apply");
         assert!(!node.active_validators().contains(&other));
         assert!(node.active_validator_set().is_some());
 
@@ -1260,8 +1385,12 @@ mod tests {
         // key it declared on chain is what this node verifies with: the
         // rotation needed no out-of-band configuration (ADR 0021).
         for _ in 0..drypt_ledger::VALIDATOR_DELAY {
-            let block = node.ledger.draft(vec![], vec![], vec![], vec![]).expect("draft");
-            node.ledger.apply(&block).expect("apply");
+            let block = node
+                .chain
+                .ledger()
+                .draft(vec![], vec![], vec![], vec![])
+                .expect("draft");
+            node.chain.insert(block).expect("apply");
         }
         assert!(node.active_validators().contains(&other));
         let set = node.active_validator_set().expect("the chain carries every key");
@@ -1275,12 +1404,12 @@ mod tests {
         // A genesis ceremony names a validator in the header, but no block
         // ever declared its key (a chain from before ADR 0021): the node must
         // pause rather than verify against a set it cannot rebuild.
-        let chain = node.ledger.chain_id();
-        node.ledger = Ledger::with_genesis(
+        let chain = node.chain.ledger().chain_id();
+        node.chain = Chain::from_ledger(Ledger::with_genesis(
             Blake3Hasher,
             chain,
             BTreeSet::from([producer_commitment(&key)]),
-        );
+        ));
         node.set_producers(vec![key]);
         node.set_producer_seed(Some([3u8; 32]));
         assert!(
@@ -1952,7 +2081,7 @@ mod tests {
         match Node::open(&dir) {
             Err(StoreError::Corrupt { line, reason, .. }) => {
                 assert_eq!(line, 1);
-                assert!(reason.contains("prev"), "{reason}");
+                assert!(reason.contains("parent"), "{reason}");
             }
             other => panic!("expected replay corruption, got {other:?}"),
         }
@@ -2131,7 +2260,7 @@ mod tests {
         ));
         let head = status(&mut node);
         assert_eq!(head.finalized_height, Some(1));
-        let id = hex::encode(node.blocks[0].header.id(&Blake3Hasher));
+        let id = hex::encode(node.block_at(1).expect("block 1").header.id(&Blake3Hasher));
         assert_eq!(head.finalized_block.as_deref(), Some(id.as_str()));
 
         // The same block again is refused by finality, before the ledger sees it.
@@ -2325,6 +2454,34 @@ mod tests {
             other => panic!("expected a rejection, got {other:?}"),
         };
         assert!(again.contains("already open"), "got {again}");
+    }
+
+    #[test]
+    fn a_reorg_rebuilds_the_amm_pools_from_the_adopted_branch() {
+        let (records, notes, nullifiers, _) = amm_records();
+        let mut held = Node::new();
+        let block = match held.handle(Request::Draft {
+            notes,
+            nullifiers,
+            mints: Vec::new(),
+            renounces: Vec::new(),
+            amm: records,
+        }) {
+            Response::Drafted { block, .. } => block,
+            other => panic!("expected draft, got {other:?}"),
+        };
+        submit_ok(&mut held, &block);
+        assert_eq!(held.amm().list().count(), 1);
+
+        // A longer branch that carries no AMM records: after the reorg the
+        // pools are the branch's (none), never the abandoned chain's.
+        let mut branch = Node::new();
+        for note in [31u8, 32] {
+            let block = draft_note(&mut branch, note);
+            submit_ok(&mut branch, &block);
+        }
+        held.reorg(&branch.blocks_from(1, 10)).expect("reorg");
+        assert_eq!(held.amm().list().count(), 0);
     }
 
     #[test]
