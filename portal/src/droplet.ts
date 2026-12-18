@@ -547,14 +547,15 @@ export function mountDroplet(host: HTMLElement, options: DropletOptions = {}): (
     const size = Math.min(width * 0.19, height * 0.4) * (0.25 + 0.75 * form) * (1 + breath);
     const startY = height * 0.19;
     const contactY = horizon - MARK_TIP * size;
-    const stretch = 1 + 0.35 * Math.pow(speed, 1.6);
     return {
       x: centerX + Math.sin(t * TAU * 2) * 4 * unit * (1 - fall),
       y: startY + (contactY - startY) * fall,
       size,
       opacity: smoothstep(0.09, 0.13, t) * (1 - smoothstep(IMPACT_T - 0.004, IMPACT_T, t)),
-      stretch,
-      squash: 1 / Math.sqrt(stretch),
+      // The mark keeps its iconic proportions all the way down: speed reads
+      // as light and echo, never as a stretched body.
+      stretch: 1,
+      squash: 1,
       fall,
       speed,
     };
@@ -700,6 +701,20 @@ export function mountDroplet(host: HTMLElement, options: DropletOptions = {}): (
   /** The lens: a dark back face, a lit front, one refraction band. */
   function drawLens(anchor: Anchor, outerAlpha: number, bladeAlpha: number): void {
     if (outerAlpha <= 0.004) return;
+    // A fast fall leaves echoes: the same mark, uniformly scaled and lifted,
+    // so the body itself is never deformed to suggest speed.
+    if (anchor.speed > 0.05) {
+      for (let echo = 3; echo >= 1; echo -= 1) {
+        ctx.save();
+        ctx.globalAlpha = outerAlpha * 0.045 * anchor.speed * (4 - echo);
+        paintMark({ outer: MARK_LIGHT, blade: MARK_LIGHT }, {
+          ...anchor,
+          y: anchor.y - anchor.size * 0.24 * anchor.speed * echo,
+          size: anchor.size * (1 - echo * 0.035),
+        });
+        ctx.restore();
+      }
+    }
     glow(anchor.x, anchor.y, anchor.size * 0.95, GLOW_BLUE, outerAlpha * 0.55);
     ctx.save();
     ctx.globalAlpha = outerAlpha * 0.55;

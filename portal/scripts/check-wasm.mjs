@@ -123,7 +123,7 @@ const mint = JSON.parse(
     }),
   ),
 );
-if (!/^[0-9a-f]+$/.test(mint.mint ?? "") || mint.issuer_key !== issuer.verifying_key) {
+if (!/^[0-9a-f]+$/.test(mint.mint ?? "") || mint.approvals?.[0]?.key !== issuer.verifying_key) {
   fail("the mint was not signed for the issuer:", mint);
 }
 const wrongMint = JSON.parse(
@@ -138,6 +138,34 @@ const wrongMint = JSON.parse(
 );
 if (typeof wrongMint.error !== "string") {
   fail("a mint signed by another key was not refused:", wrongMint);
+}
+
+// The multi-key form the Create flow uses: an array of seeds signs the same
+// record, and the renunciation that ends the mint is signed in the page too.
+const multiMint = JSON.parse(
+  glue.sign_mint(
+    JSON.stringify({
+      seeds: ["03".repeat(32)],
+      descriptor,
+      amount: "40",
+      commitment: sealed.output.commitment,
+    }),
+  ),
+);
+if (multiMint.mint !== mint.mint) {
+  fail("one seed in the multi-seed form signs the same record:", { multiMint, mint });
+}
+const renounce = JSON.parse(
+  glue.sign_renounce(JSON.stringify({ seeds: ["03".repeat(32)], descriptor })),
+);
+if (!/^[0-9a-f]+$/.test(renounce.renounce ?? "") || renounce.asset !== mint.asset) {
+  fail("the renounce was not signed for the minted asset:", renounce);
+}
+const badRenounce = JSON.parse(
+  glue.sign_renounce(JSON.stringify({ seeds: ["zz"], descriptor })),
+);
+if (typeof badRenounce.error !== "string") {
+  fail("a malformed seed in the multi-seed form was not refused:", badRenounce);
 }
 
 // A handle claim is signed for this wallet's receiving address, in the page.

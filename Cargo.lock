@@ -338,6 +338,7 @@ dependencies = [
  "drypt-ledger",
  "drypt-rpc",
  "hex",
+ "js-sys",
  "thiserror",
 ]
 

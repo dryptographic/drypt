@@ -162,16 +162,27 @@
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   gap: 12px;
   margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .wl-molecule {
   position: relative;
   display: grid;
-  gap: 10px;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 10px 14px;
+  align-items: center;
+  width: 100%;
+  height: 100%;
   min-width: 0;
   padding: 18px 18px 20px;
   border: 1px solid var(--hairline);
   background: rgba(8, 7, 18, 0.78);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  appearance: none;
+  cursor: pointer;
   transition: background var(--base) var(--ease), border-color var(--base) var(--ease);
 }
 
@@ -201,13 +212,6 @@
 .wl-molecule:focus-visible {
   outline: none;
   box-shadow: inset 0 0 0 1px var(--accent);
-}
-
-.wl-molecule dt {
-  display: grid;
-  grid-template-columns: 56px minmax(0, 1fr);
-  gap: 14px;
-  align-items: center;
 }
 
 .wl-molecule-art {
@@ -257,11 +261,141 @@
   color: var(--text);
 }
 
-.wl-molecule dd {
-  margin: 0 0 0 70px;
+.wl-molecule-line {
+  grid-column: 1 / -1;
   color: var(--muted);
   font-size: 0.84rem;
   line-height: 1.55;
+}
+
+/* ---- the primer's long form: one dialog, the same mark enlarged ---- */
+
+.wl-dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(82vh, 720px);
+  padding: 0;
+  border: 1px solid var(--hairline-strong);
+  background: #0b0a16;
+  color: var(--text);
+  overflow: auto;
+}
+
+.wl-dialog::backdrop {
+  background: rgba(3, 3, 9, 0.74);
+  backdrop-filter: blur(6px);
+}
+
+.wl-dialog-panel {
+  display: grid;
+  gap: 22px;
+  padding: 28px;
+}
+
+.wl-dialog-glyph {
+  display: grid;
+  place-items: center;
+  width: 88px;
+  height: 88px;
+  border: 1px solid var(--hairline);
+  background: radial-gradient(circle at 50% 42%, rgba(107, 132, 189, 0.22), transparent 72%);
+}
+
+.wl-dialog-glyph .molecule-glyph {
+  width: 72px;
+  height: 72px;
+}
+
+.wl-dialog-copy {
+  display: grid;
+  gap: 10px;
+}
+
+.wl-dialog-copy h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.5rem, 1.2rem + 1vw, 2rem);
+  font-weight: 400;
+  line-height: 1.1;
+}
+
+.wl-dialog-line {
+  margin: 0;
+  color: var(--text);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+.wl-dialog-depth {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.65;
+}
+
+.wl-dialog-phase {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent-bright);
+}
+
+.wl-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ---- the glossary: an engraved lexicon, not a wall of text ---- */
+
+.wl-glossary {
+  counter-reset: term;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1px;
+  margin: 0;
+  border: 1px solid var(--hairline);
+  background: var(--hairline);
+}
+
+.wl-term {
+  counter-increment: term;
+  position: relative;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 8px;
+  min-width: 0;
+  padding: 20px 20px 22px;
+  background: #0a0914;
+  transition: background var(--base) var(--ease);
+}
+
+.wl-term:hover {
+  background: #0e0d1c;
+}
+
+.wl-term dt {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  line-height: 1.15;
+  color: var(--text);
+}
+
+.wl-term dt::before {
+  content: counter(term, decimal-leading-zero);
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.12em;
+  color: var(--accent-bright);
+}
+
+.wl-term dd {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.6;
 }
 
 /* The glyphs' own motion: one moving element each, slow enough to be weather. */
@@ -303,12 +437,9 @@
 }
 
 @container (max-width: 420px) {
-  .wl-molecule dd {
-    margin-left: 0;
-  }
-
-  .wl-molecule dt {
+  .wl-molecule {
     grid-template-columns: 46px minmax(0, 1fr);
+    padding: 16px;
   }
 
   .wl-molecule-art {
@@ -319,6 +450,10 @@
   .molecule-glyph {
     width: 40px;
     height: 40px;
+  }
+
+  .wl-dialog-panel {
+    padding: 20px;
   }
 }
 

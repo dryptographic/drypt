@@ -1,5 +1,6 @@
-import { shortHex } from "../format";
+import { formatWad, parseWad, shortHex } from "../format";
 import {
+  amm,
   asset,
   draftBlock,
   fetchNote,
@@ -47,6 +48,16 @@ import {
 import { subscribeSession, unlockSession, walletSession } from "../session.ts";
 
 const ISSUER_KEY = "drypt.issuers";
+
+/** The native unit, the quote side of every new coin's first pool. */
+const NATIVE = "00".repeat(32);
+/** The original venue of a pair, matching `drypt-amm`'s default. */
+const VENUE_DEFAULT = "00".repeat(32);
+
+/** Canonical pair order: the smaller id first, matching the pool key. */
+function canonical(a: string, b: string): { a: string; b: string } {
+  return a.toLowerCase() <= b.toLowerCase() ? { a, b } : { a: b, b: a };
+}
 
 /** Issuer seeds by issuer commitment. The node never sees them at rest. */
 type IssuerStore = Record<string, string>;
@@ -111,6 +122,14 @@ function seedsFor(entry: AssetView): string[] {
     .filter((seed): seed is string => seed !== undefined);
 }
 
+/** The pool's opening price, in drypt per whole coin, or an en dash. */
+function poolPrice(supply: string, collateral: string, symbol: string): string {
+  const whole = /^[1-9][0-9]*$/.test(supply) ? BigInt(supply) : null;
+  const backing = parseWad(collateral);
+  if (whole === null || backing === null) return "–";
+  return `1 ${symbol || "coin"} = ${formatWad(BigInt(backing) / whole)} drypt`;
+}
+
 /** Minted against the cap, or the plain total when there is no cap. */
 function capLine(entry: AssetView): string {
   return entry.cap === null
@@ -129,6 +148,72 @@ function descriptorRequest(entry: AssetView): DescriptorRequest {
     ...(entry.cap === null ? {} : { cap: entry.cap }),
     ...(entry.mint_limit === null ? {} : { mint_limit: entry.mint_limit }),
   };
+}
+
+const POOLS_KEY = "drypt.pool-positions";
+
+/**
+ * The LP position a mint created, by asset id. The pool sandbox keeps shares
+ * as a number, not a capability, so this record is the only receipt a minter
+ * has: it is written to custody and shown with the mint result.
+ */
+type PoolPosition = {
+  asset: string;
+  quote: string;
+  shares: string;
+  amount_coin: string;
+  amount_quote: string;
+  at: number;
+};
+
+type PoolPositions = Record<string, PoolPosition>;
+
+function readPoolPositions(): PoolPositions {
+  try {
+    const parsed: unknown = JSON.parse(
+      custodyValue("pool-positions") ?? localStorage.getItem(POOLS_KEY) ?? "{}",
+    );
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    const out: PoolPositions = {};
+    for (const [id, entry] of Object.entries(parsed)) {
+      if (!/^[0-9a-f]{64}$/.test(id) || typeof entry !== "object" || entry === null) continue;
+      const value = entry as Record<string, unknown>;
+      const decimal = (raw: unknown): raw is string => typeof raw === "string" && /^[0-9]+$/.test(raw);
+      if (!decimal(value.shares) || !decimal(value.amount_coin) || !decimal(value.amount_quote)) continue;
+      if (typeof value.quote !== "string" || !/^[0-9a-f]{64}$/.test(value.quote)) continue;
+      out[id] = {
+        asset: id,
+        quote: value.quote,
+        shares: value.shares,
+        amount_coin: value.amount_coin,
+        amount_quote: value.amount_quote,
+        at: typeof value.at === "number" ? value.at : 0,
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writePoolPositions(raw: string): void {
+  if (setCustodyValue("pool-positions", raw)) return;
+  localStorage.setItem(POOLS_KEY, raw);
+}
+
+function savePoolPosition(position: PoolPosition): void {
+  writePoolPositions(JSON.stringify({ ...readPoolPositions(), [position.asset]: position }));
+}
+
+function forgetPoolPosition(assetId: string): void {
+  const positions = readPoolPositions();
+  if (!(assetId in positions)) return;
+  delete positions[assetId];
+  try {
+    writePoolPositions(JSON.stringify(positions));
+  } catch {
+    // A stale receipt is harmless; the shares still live in the node's pool.
+  }
 }
 
 const MARKS_KEY = "drypt.pending-marks";
@@ -221,17 +306,28 @@ type Draft = {
   logo: MarkImage | null;
   gated: boolean;
   supply: string;
+  /** Pool collateral in drypt, a WAD decimal string. */
+  collateral: string;
 };
 
 type Result = {
   view: AssetView;
   mark: boolean;
   warnings: string[];
+  pool: PoolPosition | null;
 };
 
 export function mountAssets(root: HTMLElement): () => void {
   let step: 1 | 2 | 3 | 4 = 1;
-  let draft: Draft = { name: "", symbol: "", decimals: 0, logo: null, gated: true, supply: "1000" };
+  let draft: Draft = {
+    name: "",
+    symbol: "",
+    decimals: 0,
+    logo: null,
+    gated: true,
+    supply: "1000",
+    collateral: "100",
+  };
   let result: Result | null = null;
   let registry: AssetState["assets"] = [];
   let busy = false;
@@ -427,10 +523,30 @@ export function mountAssets(root: HTMLElement): () => void {
       inputmode: "numeric",
       "aria-label": "Initial supply",
     });
+    const collateral = el("input", {
+      name: "collateral",
+      value: draft.collateral,
+      inputmode: "decimal",
+      "aria-label": "Pool collateral in drypt",
+    });
     const supplyNote = el("p", { class: "card-note" }, decimalsHelp(draft.decimals, supply.value));
+    const priceLine = el("p", { class: "mint-price", "aria-live": "polite" });
+    const paintPrice = (): void => {
+      const price = poolPrice(supply.value.trim(), collateral.value, draft.symbol);
+      if (price === "–") {
+        priceLine.textContent = "Enter an opening holding and collateral to see the pool's opening price.";
+        delete priceLine.dataset.tone;
+        return;
+      }
+      priceLine.textContent = `${price} · the pool holds both sides and issues you the shares.`;
+      priceLine.dataset.tone = "ok";
+    };
     supply.addEventListener("input", () => {
       supplyNote.textContent = decimalsHelp(draft.decimals, supply.value);
+      paintPrice();
     });
+    collateral.addEventListener("input", paintPrice);
+    paintPrice();
 
     const sessionRow = el("div", { class: "slot" });
     const paintSession = (): void => {
@@ -527,7 +643,22 @@ export function mountAssets(root: HTMLElement): () => void {
       if (openingUnits(draft.decimals, supply.value.trim()) > 18_446_744_073_709_551_615n) {
         return say("Your opening holding in base units must fit in 64 bits. Lower it or use fewer decimals.", "error");
       }
-      draft = { ...draft, gated: gated.checked, supply: supply.value.trim() };
+      const backing = parseWad(collateral.value);
+      if (backing === null) {
+        return say("Collateral is a drypt amount with up to 18 decimals.", "error");
+      }
+      if (backing === "0") {
+        return say("The pool needs collateral: a mint cannot hand out shares for nothing.", "error");
+      }
+      if (parseWad(supply.value.trim()) === null) {
+        return say("Your opening holding is too large to price against the pool.", "error");
+      }
+      draft = {
+        ...draft,
+        gated: gated.checked,
+        supply: supply.value.trim(),
+        collateral: collateral.value.trim(),
+      };
       step = 3;
       say("");
       render();
@@ -535,48 +666,70 @@ export function mountAssets(root: HTMLElement): () => void {
 
     return el(
       "section",
-      { class: "card form" },
-      el("h2", {}, "Mint authority"),
+      { class: "card form control-card" },
       el(
-        "div",
-        { class: "choice" },
+        "header",
+        { class: "control-head" },
+        el("p", { class: "eyebrow" }, "step 2 · control"),
+        el("h2", {}, "Who can mint it, and what backs it"),
         el(
-          "label",
-          { class: "choice-option" },
-          gated,
+          "p",
+          { class: "card-note" },
+          "One authority, one opening holding, one collateral deposit. The pool gets both sides; you get its shares.",
+        ),
+      ),
+      el(
+        "fieldset",
+        { class: "authority" },
+        el("legend", { class: "eyebrow" }, "Mint authority"),
+        el(
+          "div",
+          { class: "authority-grid" },
           el(
-            "span",
-            {},
-            el("strong", {}, "This wallet, then burned"),
+            "label",
+            { class: "authority-option" },
+            gated,
             el(
               "span",
-              { class: "card-note" },
-              "You get the opening holding. At genesis the mint is renounced, so nobody, including you, can create more.",
+              { class: "authority-body" },
+              el(
+                "span",
+                { class: "authority-title" },
+                "This wallet, then burned",
+                el("span", { class: "chip" }, "recommended"),
+              ),
+              el(
+                "span",
+                { class: "authority-note" },
+                "You get the opening holding. At genesis the mint is renounced, so nobody, including you, can create more.",
+              ),
             ),
           ),
-        ),
-        el(
-          "label",
-          { class: "choice-option" },
-          open,
           el(
-            "span",
-            {},
-            el("strong", {}, "Nobody · display only"),
+            "label",
+            { class: "authority-option" },
+            open,
             el(
               "span",
-              { class: "card-note" },
-              "The name and ticker are registered, but no official mint or mark is possible, and the devnet faucet stays its only source.",
+              { class: "authority-body" },
+              el("span", { class: "authority-title" }, "Nobody · display only"),
+              el(
+                "span",
+                { class: "authority-note" },
+                "The name and ticker are registered, but no official mint or mark is possible, and the devnet faucet stays its only source.",
+              ),
             ),
           ),
         ),
       ),
       el(
         "div",
-        { class: "form-row" },
-        el("label", { class: "field" }, el("span", {}, "Your opening holding"), supply),
+        { class: "mint-economics" },
+        el("label", { class: "field" }, el("span", {}, "Opening holding · coins"), supply),
+        el("label", { class: "field" }, el("span", {}, "Pool collateral · drypt"), collateral),
       ),
       supplyNote,
+      priceLine,
       sessionRow,
       el("div", { class: "actions" }, back, next),
     );
@@ -597,6 +750,9 @@ export function mountAssets(root: HTMLElement): () => void {
         "your opening holding",
         `${draft.supply} ${draft.symbol} · ${group(openingUnits(draft.decimals, draft.supply))} base units`,
       ],
+      ["pool collateral", `${draft.collateral} drypt`],
+      ["pool price", poolPrice(draft.supply, draft.collateral, draft.symbol)],
+      ["you receive", `${draft.symbol}/drypt LP shares`],
       ["mint authority", draft.gated ? "burned at genesis" : "none (display only)"],
       [
         "mint mark",
@@ -634,6 +790,7 @@ export function mountAssets(root: HTMLElement): () => void {
   function resultStep(): HTMLElement {
     const view = result?.view;
     if (!view) return el("section", { class: "card" }, el("p", {}, "Nothing minted yet."));
+    const position = result?.pool ?? readPoolPositions()[view.id] ?? null;
     const mark = mintMarkSvg({
       link: assetLink(view.id),
       scan: assetScanText(view.id),
@@ -659,7 +816,15 @@ export function mountAssets(root: HTMLElement): () => void {
     again.addEventListener("click", () => {
       step = 1;
       result = null;
-      draft = { name: "", symbol: "", decimals: 0, logo: null, gated: true, supply: "1000" };
+      draft = {
+        name: "",
+        symbol: "",
+        decimals: 0,
+        logo: null,
+        gated: true,
+        supply: "1000",
+        collateral: "100",
+      };
       render();
     });
     const warnings = (result?.warnings ?? []).map((warning) =>
@@ -675,7 +840,9 @@ export function mountAssets(root: HTMLElement): () => void {
         { class: "card-note" },
         result?.mark
           ? "Scan the mark to read the coin's id: the code is plain text, so any camera can show it."
-          : "Your coin is live. The mark could not be published (see below).",
+          : draft.logo
+            ? "Your coin is live. The mark could not be published (see below)."
+            : "Your coin is live, and its mint is fixed. No mark was chosen.",
       ),
       el("div", { class: "mint-mark" }, mark),
       el(
@@ -685,6 +852,35 @@ export function mountAssets(root: HTMLElement): () => void {
         copyControl(assetLink(view.id), "Copy the asset link"),
         copyControl(inAppLink(view.id), "Copy the in-app link"),
       ),
+      position
+        ? el(
+            "div",
+            { class: "pool-receipt" },
+            el("p", { class: "eyebrow" }, "Pool position"),
+            el(
+              "dl",
+              { class: "stats" },
+              el("div", { class: "pair" }, el("dt", {}, "pool"), el("dd", {}, `${view.symbol} / drypt`)),
+              el("div", { class: "pair" }, el("dt", {}, "shares"), el("dd", {}, formatWad(position.shares))),
+              el(
+                "div",
+                { class: "pair" },
+                el("dt", {}, "reserves"),
+                el(
+                  "dd",
+                  {},
+                  `${formatWad(position.amount_quote)} drypt · ${formatWad(position.amount_coin)} ${view.symbol}`,
+                ),
+              ),
+            ),
+            copyControl(formatWad(position.shares), "Copy the share amount"),
+            el(
+              "p",
+              { class: "card-note" },
+              "The shares are the receipt: the devnet pool keeps them by amount, so copy this line before you close the page.",
+            ),
+          )
+        : "",
       el("div", { class: "actions" }, download, openMarket, openCoin, again),
       ...warnings,
     );
@@ -694,6 +890,11 @@ export function mountAssets(root: HTMLElement): () => void {
     if (busy) return;
     const session = walletSession();
     if (session?.mode !== "full") return say("Unlock a full wallet first.", "error");
+    const poolA = parseWad(draft.supply);
+    const poolB = parseWad(draft.collateral);
+    if (poolA === null || poolB === null || poolB === "0") {
+      return say("The pool needs a holding and a collateral amount.", "error");
+    }
     busy = true;
     button.disabled = true;
     // One conversion: everything downstream (the signed mint and the faucet)
@@ -701,6 +902,8 @@ export function mountAssets(root: HTMLElement): () => void {
     const units = openingUnits(draft.decimals, draft.supply).toString();
     let created: AssetView | null = null;
     let markPublished = false;
+    let noteMinted = false;
+    let position: PoolPosition | null = null;
     const warnings: string[] = [];
     try {
       let issuer: string | undefined;
@@ -759,6 +962,10 @@ export function mountAssets(root: HTMLElement): () => void {
         }
       }
 
+      say("Seeding the pool with your holding and collateral…");
+      position = await seedPool(created, poolA, poolB);
+      savePoolPosition(position);
+
       say(`Minting ${draft.supply} ${draft.symbol} (${group(BigInt(units))} base units)…`);
       if (created.policy.length > 0 && seed) {
         // Every approval this browser can sign, in policy order. The wasm
@@ -771,6 +978,7 @@ export function mountAssets(root: HTMLElement): () => void {
           );
         }
         const minted = await mintIssued(session.wallet, created, seeds, units);
+        noteMinted = true;
         if (minted.warning) warnings.push(minted.warning);
         if (readPendingMarks()[created.id]) {
           // The key can still publish the mark, so the mint stays open:
@@ -790,20 +998,35 @@ export function mountAssets(root: HTMLElement): () => void {
           address: session.address,
         });
         if (minted.error) throw new Error(minted.error);
+        noteMinted = true;
         if (minted.minted) {
           const warning = trackMinted(minted.minted);
           if (warning) warnings.push(warning);
         }
       }
 
-      result = { view: created, mark: markPublished, warnings };
+      result = { view: created, mark: markPublished, warnings, pool: position };
       step = 4;
-      say("Minted. Your mark is ready.", "ok");
+      say(
+        position ? `Minted. ${formatWad(position.shares)} pool shares are yours.` : "Minted. Your mark is ready.",
+        "ok",
+      );
       void loadRegistry();
     } catch (error) {
       if (created) {
+        if (position && !noteMinted) {
+          // No note was minted, so the pool deposit is the only record of a
+          // holding that never existed: undo it rather than leave phantom shares.
+          try {
+            await amm({ action: "reset", asset_a: created.id, asset_b: NATIVE });
+            forgetPoolPosition(created.id);
+            position = null;
+          } catch {
+            // The receipt still names the shares; keep it rather than lose it.
+          }
+        }
         // The mark may already be published: the failure is the step after it.
-        result = { view: created, mark: markPublished, warnings: [...warnings, message(error)] };
+        result = { view: created, mark: markPublished, warnings: [...warnings, message(error)], pool: position };
         step = 4;
         say("The coin exists, but the last step failed.", "error");
         void loadRegistry();
@@ -815,6 +1038,43 @@ export function mountAssets(root: HTMLElement): () => void {
       button.disabled = false;
       render();
     }
+  }
+
+  /**
+   * Deposits the opening holding and its collateral into the coin's first
+   * pool, and returns the LP position. The pool sandbox keeps the two sides;
+   * the shares are the minter's receipt.
+   */
+  async function seedPool(
+    entry: AssetView,
+    amountCoin: string,
+    amountCollateral: string,
+  ): Promise<PoolPosition> {
+    const pair = canonical(entry.id, NATIVE);
+    const coinFirst = pair.a === entry.id;
+    const state = await amm({
+      action: "add",
+      asset_a: pair.a,
+      asset_b: pair.b,
+      amount_a: coinFirst ? amountCoin : amountCollateral,
+      amount_b: coinFirst ? amountCollateral : amountCoin,
+    });
+    if (state.error) throw new Error(state.error);
+    const pool =
+      state.pools.find(
+        (candidate) =>
+          candidate.pair.a === pair.a && candidate.pair.b === pair.b && candidate.venue === VENUE_DEFAULT,
+      ) ?? state.pools.find((candidate) => candidate.pair.a === pair.a && candidate.pair.b === pair.b);
+    if (!pool) throw new Error("The node accepted the deposit but returned no pool.");
+    if (pool.pool.shares === "0") throw new Error("The pool issued no shares: the deposit was empty.");
+    return {
+      asset: entry.id,
+      quote: NATIVE,
+      shares: pool.pool.shares,
+      amount_coin: coinFirst ? pool.pool.a : pool.pool.b,
+      amount_quote: coinFirst ? pool.pool.b : pool.pool.a,
+      at: Date.now(),
+    };
   }
 
   /** Seals one note, signs the mint in the page, and submits the block. */

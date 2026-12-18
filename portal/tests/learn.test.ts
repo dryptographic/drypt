@@ -25,9 +25,21 @@ test("Learn is the whole reference: every molecule, every pool, every word", () 
         assert.ok(row, `row: ${molecule.term}`);
         assert.equal(row.querySelector(".wl-molecule-image")?.textContent, molecule.image, `image: ${molecule.image}`);
         assert.equal(row.querySelector(".wl-molecule-term")?.textContent, molecule.term, `term: ${molecule.term}`);
-        assert.equal(row.querySelector("dd")?.textContent, molecule.line, `line: ${molecule.term}`);
+        assert.equal(row.querySelector(".wl-molecule-line")?.textContent, molecule.line, `line: ${molecule.term}`);
         assert.ok(row.querySelector("svg.molecule-glyph"), `glyph: ${molecule.term}`);
       }
+
+      // Every card opens its long form, and closing returns to the card.
+      const first = rows[0] as HTMLElement;
+      first.click();
+      const dialog = primer.querySelector<HTMLDialogElement>("dialog.wl-dialog");
+      assert.ok(dialog, "the primer carries its dialog");
+      assert.equal(dialog.open, true, "the dialog is open");
+      assert.equal(dialog.querySelector("#wl-dialog-term")?.textContent, MOLECULES[0].term);
+      assert.equal(dialog.querySelector(".wl-dialog-depth")?.textContent, MOLECULES[0].depth);
+      assert.ok((MOLECULES[0].depth ?? "").length > (MOLECULES[0].line ?? "").length, "the detail is deeper than the line");
+      dialog.querySelector<HTMLButtonElement>("button")?.click();
+      assert.equal(dialog.open, false, "the dialog closes");
 
       // The three pools are compared, not conflated.
       const pools = root.querySelector("#learn-pools");
@@ -40,8 +52,12 @@ test("Learn is the whole reference: every molecule, every pool, every word", () 
       // The glossary is the shared one, in full.
       const glossary = root.querySelector("#learn-glossary");
       assert.ok(glossary, "the glossary is on the page");
-      for (const entry of GLOSSARY) {
+      const cells = [...(glossary.querySelectorAll(".wl-term") ?? [])];
+      assert.equal(cells.length, GLOSSARY.length, "one engraved cell per word");
+      for (const [index, entry] of GLOSSARY.entries()) {
         assert.ok(glossary.textContent?.includes(entry.term), `glossary: ${entry.term}`);
+        assert.equal(cells[index]?.querySelector("dt")?.textContent, entry.term, `term: ${entry.term}`);
+        assert.equal(cells[index]?.querySelector("dd")?.textContent, entry.definition, `definition: ${entry.term}`);
       }
     } finally {
       stop();

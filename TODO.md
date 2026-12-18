@@ -4,6 +4,15 @@ _Updated 2026-12-17._
 
 ## Done and verified
 
+- **Create, Learn and the water: the SubQ polish pass (2026-12-18)**
+  - Create's Control step is rebuilt as a compact authority pair plus a two-field economics grid (opening holding, drypt collateral) with a live pool price; the two full-width boxes and their right-jammed copy are gone.
+  - Minting is LP-backed: the opening holding and the collateral are deposited into the coin/drypt pool in the same mint, and the shares are written to custody and shown with a copyable receipt. A mint refuses to start without collateral, and a failed note mint rolls the pool deposit back.
+  - The minted result no longer claims a mark failed when none was chosen.
+  - Learn's chemistry cards open a dialog with a long-form explanation for each molecule; the glossary is an engraved lexicon grid with numbered cells instead of an unstyled list.
+  - The falling droplet keeps the iconic mark's proportions: the non-uniform fall stretch is gone, and speed reads as a shape-preserving echo trail.
+  - Rebuilt the local wasm bundle (the stale one could not sign the multi-seed mint; `portal/public/wasm` is gitignored); `wasm:check` now covers a multi-seed mint, a renounce and a bad seed; `drypt-node`'s clock uses the JS clock on wasm32 so the in-page node no longer panics on `status`.
+  - Verified: portal typecheck + 169 tests; `drypt-node` tests + clippy `-D warnings`; `pnpm wasm:check` on the rebuilt bundle; a live headless walk (vault, handle, mint 10 coins + 100 drypt collateral → 31.622776601683793319 shares, renounce) with zero console errors; Home's fall and splash captured frame-exact.
+
 - **Public release prep: Linux .deb, examples, CI (2026-12-18)**
   - `pnpm dist` now dispatches by platform (`desktop/bundle.sh`): the DMG on macOS, a `.deb` on Linux (`desktop/bundle-linux.sh`). The package installs `drypt-desktop` and the `drypt-serve` sidecar into `/usr/bin` (the shell finds the sidecar next to its own executable) beside the desktop entry, the 1024px icon and AppStream metadata; `dpkg-deb` is used when present and a portable `ar` assembly otherwise.
   - Verified off Debian by packing the real release binaries: ar members in dpkg order (`debian-binary`, `control.tar.gz`, `data.tar.gz`), the payload tree, and every control field; `ar rcS` avoids BSD ar's `__.SYMDEF` member. Building the shell itself still needs Tauri's Linux libraries and a Linux machine (not verifiable here).

@@ -2153,15 +2153,45 @@ summary:focus-visible {
   color: #0a0e1c;
 }
 
-.choice {
+/* ---- Create, step 2: authority, economics, session ---- */
+
+.control-card {
   display: grid;
+  gap: 26px;
+}
+
+.control-head {
+  display: grid;
+  gap: 8px;
+}
+
+.control-head h2 {
+  margin: 0;
+}
+
+.authority {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.authority legend {
+  padding: 0 0 2px;
+}
+
+.authority-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   gap: 10px;
 }
 
-.choice-option {
-  display: flex;
-  gap: 12px;
-  align-items: flex-start;
+.authority-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
   padding: 14px 16px;
   border: 1px solid var(--hairline);
   background: rgba(13, 16, 32, 0.35);
@@ -2169,22 +2199,70 @@ summary:focus-visible {
   transition: border-color 140ms ease, background 140ms ease;
 }
 
-.choice-option:hover {
+.authority-option:hover {
   border-color: rgba(169, 186, 225, 0.4);
 }
 
-.choice-option:has(input:checked) {
+.authority-option:has(input:checked) {
   border-color: var(--accent);
   background: rgba(107, 132, 189, 0.12);
 }
 
-.choice-option input {
-  margin-top: 3px;
+.authority-option input {
+  margin: 3px 0 0;
 }
 
-.choice-option span {
+.authority-body {
   display: grid;
-  gap: 4px;
+  gap: 5px;
+  min-width: 0;
+}
+
+.authority-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--text);
+  font-size: 0.95rem;
+}
+
+.authority-note {
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.mint-economics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.mint-price {
+  margin: 0;
+  padding: 10px 12px;
+  border-left: 2px solid var(--hairline);
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.mint-price[data-tone="ok"] {
+  border-left-color: var(--accent-bright);
+  color: var(--text);
+}
+
+.pool-receipt {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--hairline);
+  background: rgba(13, 16, 32, 0.35);
+}
+
+.pool-receipt .stats {
+  margin: 0;
 }
 
 .mark-picker {

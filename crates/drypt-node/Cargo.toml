@@ -14,3 +14,6 @@ drypt-ledger.workspace = true
 drypt-rpc.workspace = true
 hex.workspace = true
 thiserror.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"

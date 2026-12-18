@@ -64,6 +64,16 @@ fn block_head(block: &Block, observed_at: Option<u64>) -> BlockHead {
 pub const MAX_SERIES_POINTS: usize = 128;
 
 /// Wall clock in Unix milliseconds, the unit every observed-at value uses.
+///
+/// std's clock panics on wasm32-unknown-unknown, so the in-page node reads
+/// the JavaScript clock there; the native build keeps the system clock.
+#[cfg(target_arch = "wasm32")]
+fn now_ms() -> u64 {
+    js_sys::Date::now() as u64
+}
+
+/// Wall clock in Unix milliseconds, the unit every observed-at value uses.
+#[cfg(not(target_arch = "wasm32"))]
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

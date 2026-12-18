@@ -15,7 +15,7 @@ import { mountCaustic } from "../caustic.ts";
 import { mountDroplet } from "../droplet.ts";
 import { GLOSSARY } from "../glossary.ts";
 import { dropletMark } from "../mark.ts";
-import { MOLECULES } from "../molecules.ts";
+import { MOLECULES, type Molecule } from "../molecules.ts";
 import { moleculeGlyph } from "../molecule-art.ts";
 import { el } from "../ui.ts";
 
@@ -292,44 +292,81 @@ function staking(): HTMLElement {
 
 /**
  * The molecular primer: the image, the word it stands for, and the one line
- * that keeps the metaphor honest. Every row names the product term.
+ * that keeps the metaphor honest. Every card opens the long form in a dialog.
  */
 function primer(): HTMLElement {
+  const glyph = el("div", { class: "wl-dialog-glyph", "aria-hidden": "true" });
+  const image = el("p", { class: "eyebrow" });
+  const term = el("h3", { id: "wl-dialog-term" });
+  const line = el("p", { class: "wl-dialog-line" });
+  const depth = el("p", { class: "wl-dialog-depth" });
+  const phase = el("p", { class: "wl-dialog-phase" });
+  const close = el("button", { class: "button ghost", type: "button" }, "Close");
+  const dialog = el(
+    "dialog",
+    { class: "wl-dialog", "aria-labelledby": "wl-dialog-term" },
+    el(
+      "div",
+      { class: "wl-dialog-panel" },
+      glyph,
+      el("div", { class: "wl-dialog-copy" }, image, term, line, depth, phase),
+      el("div", { class: "wl-dialog-actions" }, close),
+    ),
+  );
+
+  let opener: HTMLElement | null = null;
+  const closeDialog = (): void => {
+    if (dialog.open && typeof dialog.close === "function") dialog.close();
+    else dialog.removeAttribute("open");
+  };
+  close.addEventListener("click", closeDialog);
+  // A click on the backdrop is a click on the dialog itself, not its panel.
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog) closeDialog();
+  });
+  dialog.addEventListener("close", () => opener?.focus());
+
+  function openMolecule(molecule: Molecule, trigger: HTMLElement): void {
+    opener = trigger;
+    glyph.replaceChildren(moleculeGlyph(molecule.image));
+    image.textContent = molecule.image;
+    term.textContent = molecule.term;
+    line.textContent = molecule.line;
+    depth.textContent = molecule.depth;
+    phase.textContent = molecule.phase ? `stage · ${molecule.phase}` : "";
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+    close.focus();
+  }
+
+  const cards = MOLECULES.map((molecule) => {
+    const card = el(
+      "button",
+      { class: "wl-molecule wl-reveal", type: "button", "aria-haspopup": "dialog" },
+      el("span", { class: "wl-molecule-art", "aria-hidden": "true" }, moleculeGlyph(molecule.image)),
+      el(
+        "span",
+        { class: "wl-molecule-words" },
+        el("span", { class: "wl-molecule-image" }, molecule.image),
+        el("span", { class: "wl-molecule-term" }, molecule.term),
+      ),
+      el("span", { class: "wl-molecule-line" }, molecule.line),
+    );
+    card.addEventListener("click", () => openMolecule(molecule, card));
+    return el("li", {}, card);
+  });
+
   return el(
     "section",
-    { class: "wl-section", id: "learn-primer", "aria-labelledby": "learn-primer-title" },
+    { class: "wl-section wl-primer", id: "learn-primer", "aria-labelledby": "learn-primer-title" },
     sectionHead(
       "the primer",
       "learn-primer-title",
       "the chemistry of the money",
-      "the image is a handle, never a definition: each row names the product word beside it.",
+      "the image is a handle, never a definition: each card names the product word beside it, and opens the long form.",
     ),
-    el(
-      "dl",
-      { class: "wl-molecules" },
-      ...MOLECULES.map((molecule) =>
-        el(
-          "div",
-          { class: "wl-molecule wl-reveal", tabindex: "0" },
-          el(
-            "dt",
-            {},
-            el(
-              "span",
-              { class: "wl-molecule-art", "aria-hidden": "true" },
-              moleculeGlyph(molecule.image),
-            ),
-            el(
-              "span",
-              { class: "wl-molecule-words" },
-              el("span", { class: "wl-molecule-image" }, molecule.image),
-              el("span", { class: "wl-molecule-term" }, molecule.term),
-            ),
-          ),
-          el("dd", {}, molecule.line),
-        ),
-      ),
-    ),
+    el("ul", { class: "wl-molecules" }, ...cards),
+    dialog,
   );
 }
 
@@ -394,7 +431,12 @@ function glossarySection(): HTMLElement {
       "dl",
       { class: "wl-glossary" },
       ...GLOSSARY.map((entry) =>
-        el("div", { class: "wl-term" }, el("dt", {}, entry.term), el("dd", {}, entry.definition)),
+        el(
+          "div",
+          { class: "wl-term" },
+          el("dt", {}, el("span", { class: "wl-term-word" }, entry.term)),
+          el("dd", {}, entry.definition),
+        ),
       ),
     ),
   );
