@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 17/292 tasks open · updated 2026-12-18T11:15:13.527Z
+> dabba perpetual ledger — 23/305 tasks open · updated 2026-12-18T20:51:34.985Z
 
 ## Goal
 
@@ -304,6 +304,19 @@ the protocol underneath it.
 - [ ] Edit the screen recording into a promo cut with no sensitive info
 - [ ] Verify: typecheck green, tests, renders
 - [ ] Commit locally (no remote push; repo is local-only)
+- [x] Linux .deb pipeline: bundle-linux.sh + dist dispatcher + desktop entry/icon/metainfo (packed and inspected with the real
+- [x] Linux keyring backend: Secret Service + crypto-rust, resolved in desktop/Cargo.lock; macOS 27 tests still green
+- [x] Runnable Cargo examples (note round trip, pool lifecycle) + examples/README recipes
+- [x] CONTRIBUTING: fmt gate dropped, formatting policy stated
+- [x] Public repo hygiene: CI workflow, issue/PR templates
+- [x] GitHub org profile + About text prepared in deploy/github/ (metadata write refused by the gh lane; owner applies)
+- [x] Final audit: all gates green, five commits, main fast-forwarded; push handed off (403 from this sandbox)
+- [~] Shielded AMM as chain state: block section + root, node state, registry
+- [ ] Genesis split wired into mint/renounce
+- [ ] Attestation finality node half: fork-aware Node over Chain
+- [ ] Attestation wire message + drypt serve plumbing
+- [ ] Open validator set: joining, leaving, stake accounting
+- [ ] Full gate (cargo test, clippy, portal, wasm) and commit
 
 ## State
 
@@ -671,9 +684,49 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 17/292 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
+/daloop continue the HANDOFF.md ledger in this repo — 23/305 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
 
 ## Log
+
+### 2026-12-18T20:51:34.985Z — session close (write)
+- closed by: done · tasks 282/305 done
+- Push remains blocked in this sandbox: re-attempting `git push origin feat/molecular-network` returned 403 "Write access to repository not granted", and the lane's account switch (`dabba gh use`) can't
+
+### 2026-12-18T20:51:04.781Z — session close (write)
+- closed by: pause · tasks 282/305 done
+- paused after 7 iterations
+
+### 2026-12-18T20:46:21.031Z — session close (write)
+- closed by: prose · tasks 282/305 done
+- Still open on that TODO item, recorded in `TODO.md`: splitting the asset registry into chain-issued vs sandbox entries (a reorg still drops sandbox registrations), and making the store hold every bran
+
+### 2026-12-18T20:26:57.012Z — session close (write)
+- closed by: prose · tasks 282/305 done
+- Short version of what I said above: explain drypt as **cash, not an account** (the unit is the note, there's no user table), then three pieces in plain words — the network sees a sealed envelope with 
+
+### 2026-12-18T20:26:55.387Z — session close (write)
+- closed by: prose · tasks 282/305 done
+- > drypt, branch feat/molecular-network, commit 5633bda: the AMM is consensus state (block `amm` section + `amm_root`, `drypt-amm::state` with `AmmState`/`PoolOp`, node apply/replay/reorg, `pools` RPC 
+
+### 2026-12-18T20:21:26.310Z — session close (think)
+- closed by: prose · tasks 282/299 done
+- A post shape that fits: hook on "run your own node" → one sentence on what drypt is → the notes-not-accounts idea → post-quantum primitives named → the honest "devnet, unaudited" line → link to the re
+
+### 2026-12-18T19:58:00.424Z — session close (write)
+- closed by: prose · tasks 282/299 done
+- So for the contest entry: push from your shell, flip the repo, paste About/topics, and it's public-ready as an honest devnet. The AMM-as-chain-state and attestation-node items are the next implementat
+
+### 2026-12-18T19:56:42.643Z — session close (write)
+- closed by: prose · tasks 282/299 done
+- - **Screenshots, read:** glossary as an undifferentiated text wall; the 3-column chemistry primer with one-liners only; the Review box with fields squeezed into slivers; and the Control step's two pag
+
+### 2026-12-18T19:29:38.646Z — session close (write)
+- closed by: prose · tasks 282/299 done
+- - The X post can't be made from here. - The pool side of the mint is the node's devnet sandbox (as is Market/Stable); program-owned pool notes remain ADR 0006's remaining work, and the receipt copy sa
+
+### 2026-12-18T17:06:38.944Z — session close (write)
+- closed by: prose · tasks 282/299 done
+- Next session's first move: push, then confirm `pnpm dist` builds on Linux and the installed app launches with a Secret Service provider running. The ledger's remaining design items (smoothed-dryplet r
 
 ### 2026-12-18T11:15:13.527Z — session close (write)
 - closed by: done · tasks 275/292 done
@@ -813,43 +866,3 @@ audit and a push (no remote in this sandbox).
 ### 2026-12-17T15:11:15.324Z — session close (write)
 - closed by: prose · tasks 229/255 done
 - - Everything else is done: commit `60c3cc4` (the final-decisions docs wave) is on `feat/molecular-network`, waiting for that push, and the tree holds no other work.
-
-### 2026-12-17T15:09:58.038Z — session close (write)
-- closed by: prose · tasks 229/255 done
-- Everything else this session is complete: all sixteen ADR decisions are locked in the records, the margin model, governance bridge, multi-key minting and price provenance shipped with green gates, and
-
-### 2026-12-17T15:05:44.702Z — session close (write)
-- closed by: done · tasks 229/255 done
-- Locked the six final decisions (O0, O3, O4, O5, and G0's prover and block budget) in one questionnaire, every recommendation accepted. - Recorded them in the new docs/adr/0018-final-decisions.md and u
-
-### 2026-12-17T14:47:45.953Z — session close (write)
-- closed by: done · tasks 229/255 done
-- Shipped and pushed the locked-decisions wave. - Commit 0814e4d on feat/molecular-network (8 files, +182/-19): ADR 0016 (margin model: 150% initial / 120% maintenance, read-only margin_ratio), ADR 0017
-
-### 2026-12-17T14:46:23.186Z — session close (write)
-- closed by: prose · tasks 229/255 done
-- - **Margin (your question 1)** — the two ratios are now named initial (150%) and maintenance (120%) margin, and the engine exposes a read-only `margin_ratio(owner, price) -> (ratio, Margin)` with `Hea
-
-### 2026-12-17T09:53:29.503Z — session close (write)
-- closed by: prose · tasks 229/255 done
-- The shortest honest path: G0 and O0 can run in parallel (they touch different subsystems); O3 must precede O4; O5 is independent. Typecheck gate re-run for this message: `tsc --noEmit`, exit 0.
-
-### 2026-12-17T09:33:31.096Z — session close (write)
-- closed by: prose · tasks 229/255 done
-- What remains of the plan cannot be honestly completed without you: **G0** (binding the public mint amount to the hidden note amount) needs the range/conservation proof system, which the tree does not 
-
-### 2026-12-17T09:18:48.812Z — session close (write)
-- closed by: prose · tasks 229/255 done
-- - **Commit**: `992560e` on `feat/molecular-network` — 50 files, +4086/−450, including the new `drypt-oracle` and `drypt-governance` crates, ADRs 0010–0015, and the 0009→0010 rename. - **Push**: to `or
-
-### 2026-12-17T09:16:24.013Z — session close (write)
-- closed by: done · tasks 229/255 done
-- Closed the virtual-reserve item from the handoff, end to end and verified. - Amm now carries virtual depth: open_with_virtual prices against reserve + virtual, every payout is capped at the real reser
-
-### 2026-12-17T02:03:25.878Z — session close (write)
-- closed by: done · tasks 229/255 done
-- Implemented the whole plan and verified it: issuance is now a policy quorum with supply caps and per-mint limits (signed final mint included); AMM pools are keyed by pair and venue with venue-scoped p
-
-### 2026-12-16T23:52:11.394Z — session close (think)
-- closed by: prose · tasks 227/239 done
-- - **[now]** Fix the ADR numbering collision first: two files claim 0009 (`docs/adr/0009-molecular-language-and-staking-lanes.md` and `docs/adr/0009-no-protocol-mint-fee.md`). Rename the molecular one
