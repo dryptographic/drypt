@@ -42,7 +42,7 @@ one that decides whether the testnet is real.
 ## Push from your own shell
 
 ```bash
-cd /Volumes/stalphXO/2026/thaypley-workspaces/drypt
+cd drypt  # the repository clone
 git push origin feat/molecular-network
 gh pr create --repo dryptographic/drypt --head feat/molecular-network --fill
 ```

@@ -60,6 +60,6 @@ Read `docs/plan-state.md` for the loop state; nothing here is pushed.
 - Nothing is pushed: this sandbox cannot push. From your shell:
 
 ```bash
-cd /Volumes/stalphXO/2026/thaypley-workspaces/drypt
+cd drypt  # the repository clone
 git push origin feat/molecular-network
 ```

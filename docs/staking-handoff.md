@@ -4,7 +4,7 @@ Paste this into a fresh session.
 
 ## State
 
-- Workspace: `/Volumes/stalphXO/2026/thaypley-workspaces/drypt` (the repo moved; the old `/Users/thaywer/...` path is gone).
+- Workspace: a clone of the drypt repository.
 - Branch `main` at `64389f5`, three local commits not yet pushed (`60ab592` portal fixes, `c3362c2` dash cleanup, `64389f5` the staking design doc). Push first: `git push origin main` (the sandbox had no git credential; a real shell or a token is needed).
 - Working tree also has `M HANDOFF.md` (auto-ledger header) and untracked `assets/assets/`. Do not commit them by accident.
 - Design and plan: `docs/holder-rewards.md`. Read it before anything else.

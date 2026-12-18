@@ -28,7 +28,7 @@ Open:
 ## Copy/paste prompt for a fresh session
 
 ```
-Continue drypt's molecular pass in /Volumes/stalphXO/2026/thaypley-workspaces/drypt on
+Continue drypt's molecular pass in the drypt repository on
 branch feat/molecular-network (commit 44f2daa). Read docs/plan-state.md, the last entry of
 docs/plan-log.md and docs/adr/0010-molecular-language-and-staking-lanes.md first.
 Two things remain: (1) a visual pass of the always-open water-cycle network view on Home,

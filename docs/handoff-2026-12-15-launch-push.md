@@ -22,7 +22,7 @@
 ## Copy/paste (on a machine with a GitHub login)
 
 ```sh
-cd /Volumes/stalphXO/2026/thaypley-workspaces/drypt
+cd drypt  # the repository clone
 git push origin main
 ```
 

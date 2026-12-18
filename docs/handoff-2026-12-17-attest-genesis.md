@@ -70,7 +70,7 @@ push (see below).
 ## Copy/paste (your shell)
 
 ```bash
-cd /Volumes/stalphXO/2026/thaypley-workspaces/drypt
+cd drypt  # the repository clone
 git log --oneline -5
 git push origin feat/molecular-network
 ```

@@ -34,7 +34,7 @@ State as of the last loop, branch `feat/molecular-network`.
 ## Verify
 
 ```bash
-cd /Volumes/stalphXO/2026/thaypley-workspaces/drypt
+cd drypt  # the repository clone
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 git push origin feat/molecular-network   # from a shell that can push
