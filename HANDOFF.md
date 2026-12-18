@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 11/286 tasks open · updated 2026-12-17T23:03:03.169Z
+> dabba perpetual ledger — 17/292 tasks open · updated 2026-12-18T11:15:13.527Z
 
 ## Goal
 
@@ -298,6 +298,12 @@ the protocol underneath it.
 - [x] Item 1: repo-wide floating-dash prose cleanup (scan via read, edit via write) (duplicate of loop 3's completed sweep: 62 markdown prose files read end to end, zero in-prose occurrences; loop 5's docs reads (AGENT.md, docs/network.md, ADR 0014/0018, plan-state, both READMEs) found none either.)
 - [x] Item 2: welcome 'the well' text fit (render check if file:// works in browse) (loop 5: verified at source: `portal/src/screens/learn.css:706-709` wraps runbook lines at the box and :634-641 clamps the notes track to `min(300px, 100%)`, exactly loop 3's measured fix.)
 - [x] Update HANDOFF.md (tasks, State, Resume, Log) and report
+- [~] Replace mark geometry with the new smoothed dryplet (mark.ts + favicon + savant canvases)
+- [ ] Recreate the jagged-layer reveal animations with the smoothed two-layer dryplet
+- [ ] Retune the home droplet animation to the new dryplet + design language
+- [ ] Edit the screen recording into a promo cut with no sensitive info
+- [ ] Verify: typecheck green, tests, renders
+- [ ] Commit locally (no remote push; repo is local-only)
 
 ## State
 
@@ -665,9 +671,33 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 11/286 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
+/daloop continue the HANDOFF.md ledger in this repo — 17/292 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
 
 ## Log
+
+### 2026-12-18T11:15:13.527Z — session close (write)
+- closed by: done · tasks 275/292 done
+- The dryplet is rebuilt from the new smoothed icon and every animation re-rendered and verified. - mark.ts: smoothed MARK_BLADE from drypt_background_icon.svg, official paint order (blade then ring), M
+
+### 2026-12-18T10:20:12.983Z — session close (think)
+- closed by: pause · tasks 275/286 done
+- paused after 15 iterations
+
+### 2026-12-18T02:08:49.544Z — session close (write)
+- closed by: prose · tasks 275/286 done
+- git push origin feat/molecular-network
+
+### 2026-12-18T02:00:04.476Z — session close (write)
+- closed by: done · tasks 275/286 done
+- The intro is re-cut around one continuous body of water: molecules gather from vapour, bond into the mark, the drop falls as a lens, the splash sends real ripple trains, and those rings shear into the
+
+### 2026-12-18T01:19:50.150Z — session close (think)
+- closed by: prose · tasks 275/286 done
+- - Add the Act II state machine to `droplet.ts`: six molecule records with target points on the mark's belly-to-point axis, stagger table, and bond-closure ordering. - Implement the goo mask (`blur(8px
+
+### 2026-12-17T23:31:36.260Z — session close (write)
+- closed by: done · tasks 275/286 done
+- Resumed the in-flight ADR 0021 option-B work (validator verifying keys on chain), finished the missing tests, and committed it in three slices on `feat/molecular-network`. - **Code** — `6c10b20` `vali
 
 ### 2026-12-17T23:03:03.169Z — session close (write)
 - closed by: prose · tasks 275/286 done
@@ -822,24 +852,4 @@ audit and a push (no remote in this sandbox).
 
 ### 2026-12-16T23:52:11.394Z — session close (think)
 - closed by: prose · tasks 227/239 done
-- - **[now]** Fix the ADR numbering collision first: two files claim 0009 (`docs/adr/0009-molecular-language-and-staking-lanes.md` and `docs/adr/0009-no-protocol-mint-fee.md`). Rename the molecular one 
-
-### 2026-12-16T23:46:47.683Z — session close (write)
-- closed by: done · tasks 227/239 done
-- The molecular pass is finished and committed on `feat/molecular-network` (4 commits on top of `7e2f55b`), with every runnable gate green. - **Network** — `portal/src/droplet.ts` is now the always-open
-
-### 2026-12-16T19:56:03.593Z — session close (think)
-- closed by: prose · tasks 227/239 done
-- - **Baseline** — From `drypt/`, create `feat/molecular-network`; run `cargo test --workspace`, `pnpm -C portal typecheck`, `pnpm -C portal test`, `pnpm -C portal build`; record the result in `docs/pla
-
-### 2026-12-16T15:38:05.230Z — session close (write)
-- closed by: done · tasks 227/239 done
-- Every implementable item of the plan is finished and verified. - This session closed the last three: item 17, a typed bridge over Tauri's injected `__TAURI_INTERNALS__.invoke` (what the official API w
-
-### 2026-12-16T15:10:55.874Z — session close (write)
-- closed by: pause · tasks 227/239 done
-- paused after 3 iterations
-
-### 2026-12-16T15:04:39.497Z — session close (write)
-- closed by: prose · tasks 227/239 done
-- - **Node** — `handle_directory` now journals only `register`, and the replay-only `reset` wipe is gone, so neither a new nor a pre-existing journal can erase the directory; `a_refused_directory_reset_
+- - **[now]** Fix the ADR numbering collision first: two files claim 0009 (`docs/adr/0009-molecular-language-and-staking-lanes.md` and `docs/adr/0009-no-protocol-mint-fee.md`). Rename the molecular one
