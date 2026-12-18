@@ -736,8 +736,22 @@ export function mountAssets(root: HTMLElement): () => void {
   }
 
   function reviewStep(): HTMLElement {
-    const stats = el("dl", { class: "stats" });
-    for (const [label, value] of [
+    // Grouped rows, not an auto-fit grid: at desktop width every value keeps a
+    // full line instead of wrapping into a sliver under its label.
+    const groupBlock = (title: string, pairs: [string, string][]): HTMLElement =>
+      el(
+        "div",
+        { class: "review-group" },
+        el("p", { class: "eyebrow" }, title),
+        el(
+          "dl",
+          { class: "stats review" },
+          ...pairs.map(([label, value]) =>
+            el("div", { class: "pair" }, el("dt", {}, label), el("dd", {}, value)),
+          ),
+        ),
+      );
+    const identity: [string, string][] = [
       ["name", draft.name],
       ["ticker", draft.symbol],
       [
@@ -746,6 +760,8 @@ export function mountAssets(root: HTMLElement): () => void {
           ? "0 · whole units"
           : `${draft.decimals} · ${group(10n ** BigInt(draft.decimals))} base units per coin`,
       ],
+    ];
+    const genesis: [string, string][] = [
       [
         "your opening holding",
         `${draft.supply} ${draft.symbol} · ${group(openingUnits(draft.decimals, draft.supply))} base units`,
@@ -753,6 +769,8 @@ export function mountAssets(root: HTMLElement): () => void {
       ["pool collateral", `${draft.collateral} drypt`],
       ["pool price", poolPrice(draft.supply, draft.collateral, draft.symbol)],
       ["you receive", `${draft.symbol}/drypt LP shares`],
+    ];
+    const authority: [string, string][] = [
       ["mint authority", draft.gated ? "burned at genesis" : "none (display only)"],
       [
         "mint mark",
@@ -762,9 +780,7 @@ export function mountAssets(root: HTMLElement): () => void {
             : "none: a display-only coin cannot sign a mark"
           : "none",
       ],
-    ]) {
-      stats.append(el("div", { class: "pair" }, el("dt", {}, label), el("dd", {}, value)));
-    }
+    ];
     const back = el("button", { class: "button ghost", type: "button" }, "Back");
     back.addEventListener("click", () => {
       step = 2;
@@ -775,14 +791,26 @@ export function mountAssets(root: HTMLElement): () => void {
     return el(
       "section",
       { class: "card form" },
-      el("h2", {}, "One last look"),
       el(
-        "p",
-        { class: "card-note" },
-        "The id is derived from these fields, so it cannot be renamed later. Minting registers the coin, creates your opening notes, and burns the mint authority.",
+        "div",
+        { class: "review-head" },
+        draft.logo
+          ? el("img", { class: "mark-thumb", src: draft.logo.dataUrl, alt: "Your mint mark" })
+          : el("div", { class: "mark-thumb empty-mark", "aria-hidden": "true" }),
+        el(
+          "div",
+          {},
+          el("h2", {}, "One last look"),
+          el(
+            "p",
+            { class: "card-note" },
+            "The id is derived from these fields, so it cannot be renamed later. Minting registers the coin, creates your opening notes, and burns the mint authority.",
+          ),
+        ),
       ),
-      draft.logo ? el("img", { class: "mark-large", src: draft.logo.dataUrl, alt: "Your mint mark" }) : "",
-      stats,
+      groupBlock("identity", identity),
+      groupBlock("genesis", genesis),
+      groupBlock("authority", authority),
       el("div", { class: "actions" }, back, mint),
     );
   }
