@@ -45,9 +45,13 @@ existing build exactly. Rust embeds the source path in codegen hashes, so this
 checks determinism at a fixed path, not path-independence; the shipped app is
 ad-hoc signed at packaging time.
 
-On macOS, `pnpm dist` from the repository root builds both release binaries
-(root `drypt` and `desktop/drypt-desktop`) and packages them into
-`dist/Drypt.dmg` via `desktop/bundle-macos.sh`.
+`pnpm dist` from the repository root builds both release binaries (root
+`drypt` and `desktop/drypt-desktop`) and packages them for this machine via
+`desktop/bundle.sh`: `dist/Drypt.dmg` on macOS (`bundle-macos.sh`),
+`dist/drypt_<version>_<arch>.deb` on Linux (`bundle-linux.sh`, which installs
+both binaries into `/usr/bin` beside the desktop entry, icon and AppStream
+metadata). Building the Linux shell needs Tauri's system libraries
+(libwebkit2gtk-4.1, libgtk-3-dev, librsvg2-dev, pkg-config).
 
 `pnpm wasm` builds `drypt-wasm` for wasm32 and generates the glue in
 `portal/public/wasm/` (needs `rustup target add wasm32-unknown-unknown` and

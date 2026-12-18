@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=drypt
+GenericName=Post-quantum wallet
+Comment=Post-quantum money built from notes and hashes
+Exec=drypt-desktop
+Icon=drypt
+Terminal=false
+Categories=Finance;Network;
+Keywords=drypt;post-quantum;wallet;cryptography;
+StartupWMClass=drypt

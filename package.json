@@ -6,6 +6,6 @@
     "build": "pnpm -C portal build",
     "preview": "pnpm -C portal preview",
     "typecheck": "pnpm -C portal typecheck",
-    "dist": "./desktop/bundle-macos.sh"
+    "dist": "./desktop/bundle.sh"
   }
 }

@@ -16,9 +16,6 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-build = "2.7.6"
 
 [dependencies]
-# The shipped bundle is macOS (`bundle-macos.sh`); `apple-native` selects the
-# Keychain backend there and is a no-op on other platforms.
-keyring = { version = "3.6", features = ["apple-native"] }
 chacha20poly1305 = "0.10"
 getrandom = { version = "0.4", features = ["sys_rng"] }
 hex = "0.4"
@@ -28,3 +25,16 @@ serde_json = "1"
 # the shipped release bundle cannot be driven from a console.
 tauri = { version = "2.12.7" }
 thiserror = "2"
+
+# One keychain per platform, selected at the target level: the macOS Keychain,
+# the Linux Secret Service (GNOME Keyring / KWallet) and the Windows Credential
+# Manager. Without a backend the shell's vault has nowhere to keep its master
+# key.
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6", features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6", features = ["sync-secret-service", "crypto-rust"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3.6", features = ["windows-native"] }

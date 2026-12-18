@@ -168,15 +168,17 @@ VITE_DRYPT_TRANSPORT=wasm pnpm -C portal dev
 
 ## Walkthrough: the desktop app
 
-On macOS:
+`pnpm dist` builds both release binaries and packages them for this machine:
+`dist/Drypt.dmg` on macOS, `dist/drypt_<version>_<arch>.deb` on Linux.
 
 ```sh
-pnpm dist    # builds both binaries and packages dist/Drypt.dmg
+pnpm dist                                        # DMG on macOS, .deb on Linux
+sudo apt install ./dist/drypt_0.0.1_amd64.deb    # Linux install
 ```
 
 The shell embeds the portal, launches the node as a sidecar with a per-launch
-bearer token, keeps secrets in the OS keychain and auto-locks after five idle
-minutes.
+bearer token, keeps secrets in the OS keychain (macOS Keychain, Linux Secret
+Service) and auto-locks after five idle minutes.
 
 ## Staking and the payout pool
 
@@ -261,7 +263,7 @@ deposited = claimed + parked + remainder + dust / WAD
   asset, stable, amm, connectors, agent, consensus, wasm, research prototypes,
   and the `drypt` CLI.
 - `portal/`: the Vite + TypeScript portal.
-- `desktop/`: the Tauri 2 macOS shell.
+- `desktop/`: the Tauri 2 desktop shell (macOS DMG, Linux .deb).
 - `deploy/testnet/`: the testnet runbook and systemd unit.
 - `docs/`: the manifest, audit scope, ADRs, network design and research notes.
 

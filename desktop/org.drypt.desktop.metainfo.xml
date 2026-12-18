@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.drypt.desktop</id>
+  <name>drypt</name>
+  <summary>Post-quantum money built from notes and hashes</summary>
+  <description>
+    <p>
+      drypt is a post-quantum monetary substrate: an append-only commitment
+      ledger, shielded notes, an issuer-gated asset registry, a stable unit and
+      an ownerless AMM, with a local node bundled as a sidecar.
+    </p>
+    <p>
+      This is devnet software. It is unaudited and must not hold real funds.
+    </p>
+  </description>
+  <launchable type="desktop-id">drypt.desktop</launchable>
+  <url type="homepage">https://github.com/dryptographic/drypt</url>
+  <developer id="org.drypt">
+    <name>drypt contributors</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.0.1" date="2026-12-18"/>
+  </releases>
+</component>
