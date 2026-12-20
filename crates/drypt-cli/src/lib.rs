@@ -11,21 +11,22 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
 use std::time::{Duration, Instant};
 
 use drypt_agent::{
     Agent, Capability, Keychain, MemoryKeychain, Outcome, ProviderConfig, Tool, redact,
 };
 use drypt_amm::{Amm, Pair, PoolKey, Pools, Quote, Side, min_out as amm_min_out};
-use drypt_oracle::{PriceProof, Quorum, Quote as PriceQuote};
 use drypt_asset::{
     AssetId, Descriptor, IssuanceRule, Mint, NATIVE_ASSET, Policy, Registry as AssetRegistry,
-    Renounce, issuer_key,
-    mark_message,
+    Renounce, issuer_key, mark_message,
 };
 use drypt_connectors::{Claim, Registry, challenge, thaypley};
 use drypt_consensus::{Beacon, beacon_commitment};
@@ -36,6 +37,7 @@ use drypt_crypto::{
 use drypt_ledger::{Ledger, Mmr, network_id, verify as verify_inclusion};
 use drypt_node::Node as RpcNode;
 use drypt_note::{Address, Kem};
+use drypt_oracle::{PriceProof, Quorum, Quote as PriceQuote};
 use drypt_rpc::{
     API_LEVEL, PROTOCOL_VERSION, Request, Response, handle_claim_message, normalize_handle,
 };
@@ -83,18 +85,16 @@ pub fn run() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Some("producer") => {
-            match producer_key(args.next().as_deref()) {
-                Ok(text) => {
-                    print!("{text}");
-                    ExitCode::SUCCESS
-                }
-                Err(error) => {
-                    eprintln!("drypt: {error}");
-                    ExitCode::FAILURE
-                }
+        Some("producer") => match producer_key(args.next().as_deref()) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
             }
-        }
+            Err(error) => {
+                eprintln!("drypt: {error}");
+                ExitCode::FAILURE
+            }
+        },
         Some("bench") => match run_bench() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -1055,14 +1055,27 @@ fn bearer(header: &str) -> Option<&str> {
 }
 
 /// Equality that does not short-circuit on the first differing byte.
+///
+/// Both sides are hashed first so the comparison runs over fixed-width
+/// digests: even the length check leaks nothing.
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
+    use subtle::ConstantTimeEq;
+    let left = blake3::hash(a);
+    let right = blake3::hash(b);
+    left.as_bytes().ct_eq(right.as_bytes()).into()
+}
+
+/// Refuses a listener another host can reach when the stateful routes have
+/// no token: the bearer token is their only gate, so an open bind would be an
+/// unauthenticated API.
+fn check_exposure(local: SocketAddr, token: Option<&str>) -> Result<(), String> {
+    if !local.ip().is_loopback() && token.is_none() {
+        return Err(format!(
+            "refusing to serve {local} without DRYPT_SERVE_TOKEN: \
+             bind a loopback address or set the token"
+        ));
     }
-    a.iter()
-        .zip(b)
-        .fold(0u8, |difference, (left, right)| difference | (left ^ right))
-        == 0
+    Ok(())
 }
 
 /// Reads a WAD amount from a JSON field, rejecting anything that is not a
@@ -1448,7 +1461,7 @@ pub fn handle_staking(state: &mut ServeState, body: &str) -> String {
     let request: serde_json::Value = match serde_json::from_str(body) {
         Ok(request) => request,
         Err(error) => {
-            return staking_state(&state.staking, NATIVE_ASSET, None, Some(error.to_string()))
+            return staking_state(&state.staking, NATIVE_ASSET, None, Some(error.to_string()));
         }
     };
     let asset = match staking_asset(&request) {
@@ -1972,7 +1985,12 @@ fn set_mark(state: &mut ServeState, request: &serde_json::Value) -> Result<Strin
         .node
         .assets()
         .get(&asset)
-        .map(|entry| (entry.descriptor.symbol.clone(), entry.descriptor.policy.clone()))
+        .map(|entry| {
+            (
+                entry.descriptor.symbol.clone(),
+                entry.descriptor.policy.clone(),
+            )
+        })
         .ok_or_else(|| format!("asset {} is not registered", hex::encode(asset)))?;
     let policy = policy.ok_or("only an issued asset can carry an official mark")?;
     let sealed = request["sealed"].as_str().ok_or("sealed is required")?;
@@ -2581,6 +2599,7 @@ fn run_serve(options: ServeOptions) -> Result<(), String> {
     let token = std::env::var("DRYPT_SERVE_TOKEN")
         .ok()
         .filter(|token| !token.is_empty());
+    check_exposure(local, token.as_deref())?;
     println!("drypt · serving the node contract on http://{local}/rpc");
     println!("  POST /rpc     the drypt-rpc JSON contract");
     println!("  POST /vault   the stable unit sandbox");
@@ -2634,9 +2653,9 @@ fn run_serve(options: ServeOptions) -> Result<(), String> {
     // The peer listener is optional; the book persists beside the chain and is
     // seeded from DNS names, so a network needs no hard-coded addresses.
     let peer_listener = match &p2p {
-        Some(addr) => Some(
-            TcpListener::bind(addr).map_err(|error| format!("bind p2p {addr}: {error}"))?,
-        ),
+        Some(addr) => {
+            Some(TcpListener::bind(addr).map_err(|error| format!("bind p2p {addr}: {error}"))?)
+        }
         None => None,
     };
     let book_path = data_dir.as_ref().map(|dir| dir.join(p2p::PEERS_FILE));
@@ -2655,17 +2674,38 @@ fn run_serve(options: ServeOptions) -> Result<(), String> {
         }
     }
     if let Some(peer_listener) = &peer_listener {
-        let local = peer_listener.local_addr().map_err(|error| error.to_string())?;
-        println!("  p2p           {local} · {} known peer(s)", book.list().len());
+        let local = peer_listener
+            .local_addr()
+            .map_err(|error| error.to_string())?;
+        println!(
+            "  p2p           {local} · {} known peer(s)",
+            book.list().len()
+        );
     }
-    p2p::spawn(peer_listener, Arc::clone(&state), Arc::new(Mutex::new(book)));
+    p2p::spawn(
+        peer_listener,
+        Arc::clone(&state),
+        Arc::new(Mutex::new(book)),
+    );
     if !peers.is_empty() {
         spawn_peer_sync(peers, Arc::clone(&state));
     }
-    for stream in listener.incoming() {
-        let stream = stream.map_err(|error| error.to_string())?;
+    let connections = Connections::default();
+    for incoming in listener.incoming() {
+        let mut stream = incoming.map_err(|error| error.to_string())?;
+        let Some(slot) = connections.enter() else {
+            let _ = respond(
+                &mut stream,
+                None,
+                "503 Service Unavailable",
+                "text/plain",
+                "too many connections",
+            );
+            continue;
+        };
         let state = Arc::clone(&state);
         std::thread::spawn(move || {
+            let _slot = slot;
             if let Err(error) = handle_connection(stream, state) {
                 eprintln!("drypt: connection: {error}");
             }
@@ -2788,6 +2828,34 @@ fn read_head_line(
     Ok(read)
 }
 
+/// Most connections served at once: past this a new one is refused instead
+/// of growing a thread per peer.
+const MAX_CONNECTIONS: usize = 128;
+
+/// Counts live connections so a flood cannot spawn unbounded threads.
+#[derive(Clone, Default)]
+struct Connections(Arc<AtomicUsize>);
+
+impl Connections {
+    /// Takes a slot, or `None` when the node is already at capacity.
+    fn enter(&self) -> Option<ConnectionSlot> {
+        if self.0.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(ConnectionSlot(Arc::clone(&self.0)))
+    }
+}
+
+/// One connection's slot; released when the connection ends.
+struct ConnectionSlot(Arc<AtomicUsize>);
+
+impl Drop for ConnectionSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// Reads one HTTP/1.1 request, answers it, then closes the connection.
 fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result<(), String> {
     stream
@@ -2854,21 +2922,6 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
             }
         }
     }
-    if content_length > MAX_BODY {
-        return respond(
-            reader.get_mut(),
-            None,
-            "413 Payload Too Large",
-            "text/plain",
-            "request body too large",
-        );
-    }
-    let mut body = vec![0u8; content_length];
-    reader
-        .read_exact(&mut body)
-        .map_err(|error| error.to_string())?;
-    let body = String::from_utf8(body).map_err(|_| "request body is not utf-8".to_owned())?;
-
     // Only the portal's own origins (and any the operator configured) are
     // echoed; a foreign origin gets no CORS grant, and its preflight is
     // refused below.
@@ -2903,6 +2956,22 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
             );
         }
     }
+    // The body is read only once the request is authorized: an unauthenticated
+    // client must not be able to make the node buffer a megabyte per connection.
+    if content_length > MAX_BODY {
+        return respond(
+            reader.get_mut(),
+            None,
+            "413 Payload Too Large",
+            "text/plain",
+            "request body too large",
+        );
+    }
+    let mut body = vec![0u8; content_length];
+    reader
+        .read_exact(&mut body)
+        .map_err(|error| error.to_string())?;
+    let body = String::from_utf8(body).map_err(|_| "request body is not utf-8".to_owned())?;
 
     match (method.as_str(), path.as_str()) {
         ("OPTIONS", _) => {
@@ -3299,6 +3368,82 @@ mod tests {
         assert_eq!(wad(0), "0");
         assert_eq!(percent(3 * WAD / 2), "150.00%");
         assert_eq!(percent(WAD * 7 / 6), "116.66%");
+    }
+
+    #[test]
+    fn secrets_compare_without_early_exit() {
+        assert!(constant_time_eq(b"token", b"token"));
+        assert!(!constant_time_eq(b"token", b"tokeN"));
+        assert!(
+            !constant_time_eq(b"token", b"token "),
+            "length is no oracle"
+        );
+        assert!(constant_time_eq(b"", b""));
+    }
+
+    #[test]
+    fn a_public_bind_needs_a_token() {
+        let loopback: SocketAddr = "127.0.0.1:8787".parse().expect("address");
+        let public: SocketAddr = "0.0.0.0:8787".parse().expect("address");
+        assert!(
+            check_exposure(loopback, None).is_ok(),
+            "loopback is the default"
+        );
+        assert!(
+            check_exposure(public, None).is_err(),
+            "an unauthenticated public API is refused"
+        );
+        assert!(
+            check_exposure(public, Some("token")).is_ok(),
+            "a token is the gate"
+        );
+    }
+
+    #[test]
+    fn connections_are_capped() {
+        let connections = Connections::default();
+        let held: Vec<_> = (0..MAX_CONNECTIONS)
+            .map(|_| connections.enter().expect("slot"))
+            .collect();
+        assert!(
+            connections.enter().is_none(),
+            "past the cap a connection is refused"
+        );
+        drop(held);
+        assert!(
+            connections.enter().is_some(),
+            "a finished connection frees its slot"
+        );
+    }
+
+    #[test]
+    fn an_unauthorized_request_is_refused_before_its_body_is_read() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let state = Arc::new(Mutex::new(
+            serve_state(None, Some("secret".to_owned())).expect("state"),
+        ));
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("accept");
+            handle_connection(stream, state).expect("connection");
+        });
+        let mut client = TcpStream::connect(addr).expect("connect");
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        // The head promises a body that is never sent: a server that reads the
+        // body first would block until its own timeout, one that authorizes
+        // first answers immediately.
+        client
+            .write_all(b"POST /vault HTTP/1.1\r\nHost: drypt\r\nContent-Length: 1024\r\n\r\n")
+            .expect("write");
+        let mut response = String::new();
+        client.read_to_string(&mut response).expect("read");
+        assert!(
+            response.starts_with("HTTP/1.1 401 Unauthorized"),
+            "{response}"
+        );
+        server.join().expect("server");
     }
 
     /// One HTTP exchange against a fresh node on an ephemeral port.

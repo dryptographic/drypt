@@ -260,6 +260,7 @@ dependencies = [
 name = "drypt-cli"
 version = "0.0.1"
 dependencies = [
+ "blake3",
  "drypt-agent",
  "drypt-amm",
  "drypt-asset",
@@ -277,6 +278,7 @@ dependencies = [
  "hex",
  "libc",
  "serde_json",
+ "subtle",
 ]
 
 [[package]]
