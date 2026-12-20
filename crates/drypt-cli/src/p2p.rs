@@ -18,7 +18,7 @@
 use std::{
     collections::BTreeSet,
     fs,
-    net::{SocketAddr, TcpListener},
+    net::{IpAddr, SocketAddr, TcpListener},
     path::PathBuf,
     sync::{Arc, Mutex, mpsc},
     thread,
@@ -26,6 +26,7 @@ use std::{
 };
 
 use drypt_consensus::{Certificate, Connection, MAX_SYNC_BATCH, Message, Sync, SyncAction};
+use drypt_ledger::Block;
 use drypt_rpc::{Request, Response};
 
 use crate::ServeState;
@@ -69,6 +70,13 @@ impl Relay {
 /// book and the dialers it feeds are bounded: past this, suggestions are
 /// ignored. It is generous for a testnet and small enough to dial.
 pub const MAX_PEERS: usize = 256;
+
+/// Most blocks one branch adoption may buffer. A peer serves the branch, so
+/// memory must not follow its answer: past this the adoption is refused.
+const MAX_BRANCH_BLOCKS: u64 = 1024;
+
+/// Most encoded bytes one branch adoption may buffer, for the same reason.
+const MAX_BRANCH_BYTES: usize = 64 * 1024 * 1024;
 
 /// An idle link waits this long before announcing our tip again; a read that
 /// takes longer than twice this drops the link.
@@ -138,6 +146,60 @@ impl PeerBook {
         fs::write(&tmp, text).map_err(|error| format!("{}: {error}", tmp.display()))?;
         fs::rename(&tmp, path).map_err(|error| format!("{}: {error}", path.display()))?;
         Ok(true)
+    }
+}
+
+/// Whether this node may dial an address a peer suggested.
+///
+/// A suggestion is untrusted input: dialing loopback, private, link-local or
+/// otherwise local ranges would turn the peer book into a probe of the node's
+/// own host and network, so only a globally routable address is dialed.
+fn dialable(address: SocketAddr) -> bool {
+    match address.ip() {
+        IpAddr::V4(ip) => {
+            !(ip.is_loopback()
+                || ip.is_private()
+                || ip.is_link_local()
+                || ip.is_multicast()
+                || ip.is_unspecified()
+                || ip.is_broadcast())
+        }
+        IpAddr::V6(ip) => {
+            !(ip.is_loopback()
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local()
+                || ip.is_multicast()
+                || ip.is_unspecified())
+        }
+    }
+}
+
+/// The block and byte budget one branch adoption may buffer.
+#[derive(Default)]
+struct BranchBudget {
+    blocks: u64,
+    bytes: usize,
+}
+
+impl BranchBudget {
+    /// Folds one served batch in, refusing a branch past the budget.
+    fn take(&mut self, blocks: &[Block], local: u64) -> Result<(), String> {
+        self.blocks += blocks.len() as u64;
+        self.bytes += blocks
+            .iter()
+            .map(|block| block.encode().len())
+            .sum::<usize>();
+        if self.blocks > local.saturating_add(MAX_BRANCH_BLOCKS) {
+            return Err(format!(
+                "the peer's branch is longer than {MAX_BRANCH_BLOCKS} blocks past the local tip"
+            ));
+        }
+        if self.bytes > MAX_BRANCH_BYTES {
+            return Err(format!(
+                "the peer's branch is larger than {MAX_BRANCH_BYTES} bytes"
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -230,9 +292,13 @@ fn chain_id(state: &Shared) -> [u8; 32] {
 ///
 /// The peer's whole branch is fetched by height (the first block is height 1)
 /// and handed to the node's `reorg`, which re-checks every block and refuses
-/// to orphan the finalized head: a peer is heard, never trusted. Returns the
-/// new height, or the reason the branch was refused.
+/// to orphan the finalized head: a peer is heard, never trusted. The branch
+/// is buffered under a fixed budget, so a peer that never stops serving
+/// exhausts the budget, not this process. Returns the new height, or the
+/// reason the branch was refused.
 fn adopt_longer_branch(state: &Shared, conn: &mut Connection) -> Result<u64, String> {
+    let local = local_head(state).height;
+    let mut budget = BranchBudget::default();
     let mut branch = Vec::new();
     loop {
         conn.send(&Message::GetBlocks {
@@ -243,6 +309,7 @@ fn adopt_longer_branch(state: &Shared, conn: &mut Connection) -> Result<u64, Str
             match conn.recv().map_err(|error| error.to_string())? {
                 Some(Message::Blocks(blocks)) => {
                     let served = blocks.len();
+                    budget.take(&blocks, local)?;
                     branch.extend(blocks);
                     break served;
                 }
@@ -322,9 +389,9 @@ fn link(mut conn: Connection, net: Net) -> Result<(), String> {
         }
         for action in sync.on_message(message, local_head(&net.state)) {
             match action {
-                SyncAction::Send(message) => conn
-                    .send(&message)
-                    .map_err(|error| error.to_string())?,
+                SyncAction::Send(message) => {
+                    conn.send(&message).map_err(|error| error.to_string())?
+                }
                 SyncAction::Drop(fault) => return Err(fault.to_string()),
                 SyncAction::Apply(block) => {
                     let raw = hex::encode(block.encode());
@@ -365,10 +432,11 @@ fn link(mut conn: Connection, net: Net) -> Result<(), String> {
                 // A peer's attestation goes to the node, which verifies it
                 // like any other: a relay is never trusted.
                 SyncAction::Attest(raw) => {
-                    let _ = net
-                        .state
-                        .lock()
-                        .map(|mut state| state.node.handle(Request::Attest { attestation: raw.clone() }));
+                    let _ = net.state.lock().map(|mut state| {
+                        state.node.handle(Request::Attest {
+                            attestation: raw.clone(),
+                        })
+                    });
                     // Heard here, spread by every link: never trusted, only carried.
                     net.relay.record(&raw);
                 }
@@ -400,10 +468,16 @@ fn link(mut conn: Connection, net: Net) -> Result<(), String> {
 
 /// Accepts links forever on `listener`.
 fn accept(listener: TcpListener, net: Net) {
-    for stream in listener.incoming() {
-        let Ok(stream) = stream else { continue };
+    let connections = crate::Connections::default();
+    for incoming in listener.incoming() {
+        let Ok(stream) = incoming else { continue };
+        // Past the cap a link is refused instead of growing a thread per peer.
+        let Some(slot) = connections.enter() else {
+            continue;
+        };
         let net = net.clone();
         thread::spawn(move || {
+            let _slot = slot;
             if let Ok(conn) = Connection::new(stream) {
                 let _ = link(conn, net);
             }
@@ -433,6 +507,11 @@ fn supervise(
     mut dial: impl FnMut(SocketAddr),
 ) {
     for address in queue {
+        // A suggestion is untrusted: a local address would turn the dialer
+        // into a probe of this node's own host and network.
+        if !dialable(address) {
+            continue;
+        }
         let fresh = book
             .lock()
             .map(|mut book| book.add(address).unwrap_or(false))
@@ -547,8 +626,10 @@ mod tests {
             });
         });
 
-        let first: SocketAddr = "127.0.0.1:9100".parse().expect("address");
-        let second: SocketAddr = "127.0.0.1:9200".parse().expect("address");
+        // Benchmarking range: routable enough to pass the dial filter, and the
+        // dial closure records instead of connecting.
+        let first: SocketAddr = "198.18.0.10:9100".parse().expect("address");
+        let second: SocketAddr = "198.18.0.11:9200".parse().expect("address");
         dials.send(first).expect("send");
         dials.send(first).expect("send again");
         dials.send(second).expect("send");
@@ -562,6 +643,74 @@ mod tests {
             "the book persisted both"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_peer_cannot_suggest_a_local_address() {
+        let (dials, queue) = mpsc::channel();
+        let book = Arc::new(Mutex::new(PeerBook::default()));
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&recorded);
+        let supervised = Arc::clone(&book);
+        let supervisor = std::thread::spawn(move || {
+            supervise(queue, supervised, move |address| {
+                kept.lock().expect("record").push(address);
+            });
+        });
+        for suggested in [
+            "127.0.0.1:8787",
+            "10.0.0.5:22",
+            "169.254.169.254:80",
+            "[::1]:9000",
+            "[fd00::1]:9000",
+        ] {
+            dials
+                .send(suggested.parse().expect("address"))
+                .expect("send");
+        }
+        let public: SocketAddr = "198.18.0.10:9100".parse().expect("address");
+        dials.send(public).expect("send");
+        drop(dials);
+        supervisor.join().expect("supervisor");
+        assert_eq!(
+            *recorded.lock().expect("read"),
+            vec![public],
+            "only a routable address is dialed"
+        );
+        assert_eq!(
+            *book.lock().expect("book").list(),
+            vec![public],
+            "and only it is persisted"
+        );
+    }
+
+    #[test]
+    fn a_branch_adoption_is_bounded() {
+        use drypt_crypto::Blake3Hasher;
+        use drypt_ledger::Ledger;
+
+        let mut ledger = Ledger::new(Blake3Hasher);
+        let blocks: Vec<Block> = (0..=MAX_BRANCH_BLOCKS)
+            .map(|_| {
+                let block = ledger
+                    .draft(Vec::new(), Vec::new(), Vec::new(), Vec::new())
+                    .expect("draft");
+                ledger.apply(&block).expect("apply");
+                block
+            })
+            .collect();
+        let mut budget = BranchBudget::default();
+        assert!(
+            budget
+                .take(&blocks[..MAX_BRANCH_BLOCKS as usize], 0)
+                .is_ok()
+        );
+        assert!(
+            budget
+                .take(&blocks[MAX_BRANCH_BLOCKS as usize..], 0)
+                .is_err(),
+            "a peer cannot grow the branch past its budget"
+        );
     }
 
     #[test]
@@ -632,7 +781,9 @@ mod tests {
                     SyncAction::Attest(raw) => {
                         follower
                             .lock()
-                            .map(|mut state| state.node.handle(Request::Attest { attestation: raw }))
+                            .map(|mut state| {
+                                state.node.handle(Request::Attest { attestation: raw })
+                            })
                             .expect("attest");
                     }
                 }

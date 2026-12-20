@@ -33,6 +33,8 @@ pub struct Sync {
     waiting: Option<u64>,
     /// Addresses the peer told us about, drained by the transport.
     learned: Vec<SocketAddr>,
+    /// True once the peer answered the chain-id handshake.
+    exchanged: bool,
 }
 
 impl Sync {
@@ -42,6 +44,7 @@ impl Sync {
             remote: None,
             waiting: None,
             learned: Vec::new(),
+            exchanged: false,
         }
     }
 
@@ -55,6 +58,11 @@ impl Sync {
 
     /// Handles one message from the peer, given our head at this moment.
     pub fn on_message(&mut self, message: Message, local: Head) -> Vec<SyncAction> {
+        // The handshake is the only message heard before it: an unsolicited
+        // peer must not move the head, the block pull or the peer book.
+        if !self.exchanged && !matches!(message, Message::Hello { .. }) {
+            return Vec::new();
+        }
         match message {
             Message::Hello { chain_id, head } => {
                 if chain_id != self.chain_id {
@@ -63,6 +71,7 @@ impl Sync {
                         found: chain_id,
                     })];
                 }
+                self.exchanged = true;
                 self.remote = Some(head);
                 self.catch_up(local)
             }
@@ -71,7 +80,11 @@ impl Sync {
                 self.catch_up(local)
             }
             Message::Blocks(blocks) => {
-                self.waiting = None;
+                // Blocks answer a range this link asked for; an unasked push
+                // is ignored rather than applied.
+                if self.waiting.take().is_none() {
+                    return Vec::new();
+                }
                 blocks.into_iter().map(SyncAction::Apply).collect()
             }
             Message::Peers(addresses) => {
@@ -224,6 +237,13 @@ mod tests {
     #[test]
     fn an_attestation_is_relayed_and_never_trusted_here() {
         let mut sync = Sync::new(CHAIN);
+        sync.on_message(
+            Message::Hello {
+                chain_id: CHAIN,
+                head: head(0),
+            },
+            head(0),
+        );
         // The brain only forwards it: verification is the node's job.
         assert_eq!(
             sync.on_message(Message::Attestation("ab".into()), head(0)),
@@ -236,9 +256,56 @@ mod tests {
     #[test]
     fn learned_addresses_drain_once() {
         let mut sync = Sync::new(CHAIN);
+        sync.on_message(
+            Message::Hello {
+                chain_id: CHAIN,
+                head: head(0),
+            },
+            head(0),
+        );
         let addresses = vec!["127.0.0.1:8787".parse().expect("address")];
         sync.on_message(Message::Peers(addresses.clone()), head(0));
         assert_eq!(sync.take_learned(), addresses);
         assert_eq!(sync.take_learned(), Vec::new());
+    }
+
+    #[test]
+    fn nothing_is_heard_before_the_handshake() {
+        let mut sync = Sync::new(CHAIN);
+        assert_eq!(sync.on_message(Message::Head(head(9)), head(0)), Vec::new());
+        assert_eq!(
+            sync.on_message(Message::Blocks(Vec::new()), head(0)),
+            Vec::new()
+        );
+        assert_eq!(
+            sync.on_message(Message::Attestation("ab".into()), head(0)),
+            Vec::new()
+        );
+        let addresses = vec!["127.0.0.1:8787".parse().expect("address")];
+        sync.on_message(Message::Peers(addresses), head(0));
+        assert_eq!(
+            sync.take_learned(),
+            Vec::new(),
+            "the peer book is closed until hello"
+        );
+    }
+
+    #[test]
+    fn blocks_nobody_asked_for_are_ignored() {
+        let mut ledger = Ledger::new(Blake3Hasher);
+        let blocks: Vec<Block> = (0..2).map(|_| block(&mut ledger)).collect();
+        let mut sync = Sync::new(CHAIN);
+        // A handshake from a peer that is behind asks for nothing.
+        sync.on_message(
+            Message::Hello {
+                chain_id: CHAIN,
+                head: head(0),
+            },
+            head(0),
+        );
+        assert_eq!(
+            sync.on_message(Message::Blocks(blocks), head(0)),
+            Vec::new()
+        );
     }
 }
