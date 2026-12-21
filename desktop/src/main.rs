@@ -207,7 +207,7 @@ fn node_healthy(endpoint: &str) -> bool {
 ///
 /// Kept in step with `drypt_rpc::API_LEVEL`; the shell does not depend on the
 /// rpc crate, and a node that does not advertise this level is not reused.
-const REQUIRED_API: u64 = 3;
+const REQUIRED_API: u64 = 8;
 
 /// What an already-running node on the configured endpoint can offer.
 #[derive(Debug, PartialEq, Eq)]
@@ -231,8 +231,18 @@ fn probe_node(endpoint: &str) -> NodeProbe {
     if status != 200 {
         return NodeProbe::Incompatible(format!("/health answered {status}"));
     }
-    let api = serde_json::from_str::<serde_json::Value>(&health)
-        .ok()
+    let document = serde_json::from_str::<serde_json::Value>(&health).ok();
+    let protocol = document
+        .as_ref()
+        .and_then(|value| value["protocol"].as_str())
+        .unwrap_or("");
+    if protocol != "drypt/0" {
+        return NodeProbe::Incompatible(format!(
+            "it speaks protocol {protocol:?}, this app needs \"drypt/0\""
+        ));
+    }
+    let api = document
+        .as_ref()
         .and_then(|value| value["api"].as_u64())
         .unwrap_or(0);
     if api < REQUIRED_API {
@@ -814,6 +824,28 @@ fn main() {
 mod tests {
     use super::*;
 
+    /// Reads one HTTP request head from a fake node's stream. The client may
+    /// write the head in pieces, so a single read can be partial; read until
+    /// the blank line that ends the head (bounded, so a stuck client cannot
+    /// hang the test).
+    fn read_request(stream: &mut TcpStream) -> String {
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while head.len() < 8192 {
+            match stream.read(&mut byte) {
+                Ok(1) => {
+                    head.push(byte[0]);
+                    if head.ends_with(b"\r\n\r\n") || head.ends_with(b"\n\n") {
+                        break;
+                    }
+                }
+                _ => break,
+            }
+        }
+        String::from_utf8_lossy(&head).into_owned()
+    }
+
     #[test]
     fn endpoints_split_into_host_and_port() {
         assert_eq!(
@@ -979,9 +1011,10 @@ mod tests {
             while served < 4 && Instant::now() < deadline {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
-                        let mut buffer = [0u8; 4096];
-                        let read = stream.read(&mut buffer).unwrap_or(0);
-                        let request = String::from_utf8_lossy(&buffer[..read]);
+                        // On macOS an accepted socket inherits the listener's
+                        // non-blocking mode: make it blocking before reading.
+                        let _ = stream.set_nonblocking(false);
+                        let request = read_request(&mut stream);
                         let body = if request.starts_with("GET /health") {
                             format!(
                                 "{{\"status\":\"ok\",\"protocol\":\"drypt/0\",\"api\":{REQUIRED_API}}}"
@@ -1005,6 +1038,57 @@ mod tests {
         server.join().unwrap();
         assert_eq!(resolved, endpoint);
         assert!(log.is_empty());
+    }
+
+    #[test]
+    fn an_incompatible_protocol_is_not_reused() {
+        // A node advertising a protocol other than drypt/0 is refused at the
+        // health check, before any contract call. The listener stays bound
+        // until the resolve finishes so the original port is never seen free.
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let server_stop = Arc::clone(&stop);
+        let server = std::thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !server_stop.load(Ordering::SeqCst) && Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        // On macOS an accepted socket inherits the listener's
+                        // non-blocking mode: make it blocking before reading.
+                        let _ = stream.set_nonblocking(false);
+                        let request = read_request(&mut stream);
+                        let body = if request.starts_with("GET /health") {
+                            format!(
+                                "{{\"status\":\"ok\",\"protocol\":\"drypt/9\",\"api\":{REQUIRED_API}}}"
+                            )
+                        } else {
+                            "{}".to_owned()
+                        };
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = stream.write_all(response.as_bytes());
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(5)),
+                }
+            }
+        });
+        let endpoint = format!("http://127.0.0.1:{port}");
+        let (resolved, log) = resolve_endpoint(&endpoint);
+        stop.store(true, Ordering::SeqCst);
+        server.join().unwrap();
+        assert_ne!(
+            resolved, endpoint,
+            "an incompatible node is not reused: the bundled node moves to a free port"
+        );
+        assert!(resolved.starts_with("http://127.0.0.1:"), "{resolved}");
+        assert!(
+            log.iter().any(|line| line.contains("drypt/9")),
+            "the log names the protocol it saw: {log:?}"
+        );
     }
 
     #[test]

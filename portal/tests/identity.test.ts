@@ -59,6 +59,7 @@ test("a handle normalizes to the node's canonical form", () => {
   assert.equal(normalizeHandle("a"), null, "too short");
   assert.equal(normalizeHandle("1alice"), null, "must start with a letter");
   assert.equal(normalizeHandle("alice!"), null, "punctuation is not allowed");
+  assert.equal(normalizeHandle("@@alice"), null, "only one leading @ is dropped, like the node");
   assert.equal(normalizeHandle("a".repeat(21)), null, "too long");
 });
 

@@ -128,19 +128,29 @@ export async function ensureHoldings(): Promise<void> {
   if (!session || session.mode !== "full") return;
   const entries: Holding[] = [];
   for (const note of loadNotes()) {
+    let read;
     try {
-      const read = openedNote(session.wallet.open_note(JSON.stringify(note.sealed)));
-      if (read.commitment !== note.commitment) continue;
-      entries.push({
-        commitment: read.commitment,
-        asset: read.asset,
-        amount: read.amount,
-        nullifier: read.nullifier,
-        onChain: (await fetchNote(note.commitment)) !== null,
-      });
+      read = openedNote(session.wallet.open_note(JSON.stringify(note.sealed)));
     } catch {
       // A note that does not open is not ours to list.
+      continue;
     }
+    if (read.commitment !== note.commitment) continue;
+    // A node outage is not proof the note is gone: list it as off-chain
+    // instead of silently dropping it from the holdings.
+    let onChain = false;
+    try {
+      onChain = (await fetchNote(note.commitment)) !== null;
+    } catch {
+      onChain = false;
+    }
+    entries.push({
+      commitment: read.commitment,
+      asset: read.asset,
+      amount: read.amount,
+      nullifier: read.nullifier,
+      onChain,
+    });
   }
   publishHoldings(entries);
 }

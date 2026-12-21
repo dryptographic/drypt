@@ -10,7 +10,7 @@
 import { formatUnits, formatWad, policyLabel, shortHex } from "../format";
 import { dropletMark } from "../mark";
 import { assetLink, openMark } from "../mint-mark";
-import { amm, asset, fetchAssets, fetchSeries } from "../rpc";
+import { amm, asset, fetchAssets, fetchPools, fetchSeries } from "../rpc";
 import { copyControl, el, message, nodeProblem, problem, screenHead, spinner } from "../ui";
 import { supplySeries } from "../wave-data";
 import { waveElement } from "../wave";
@@ -41,12 +41,14 @@ export function mountCoin(root: HTMLElement, id: string): () => void {
   async function load(): Promise<void> {
     head.replaceChildren(spinner("Reading the coin…"));
     body.replaceChildren();
-    const [assetsResult, poolsResult, seriesResult, marksResult] = await Promise.allSettled([
-      fetchAssets(),
-      amm({ action: "status" }),
-      fetchSeries(),
-      asset({ action: "status" }),
-    ]);
+    const [assetsResult, poolsResult, seriesResult, marksResult, chainPoolsResult] =
+      await Promise.allSettled([
+        fetchAssets(),
+        amm({ action: "status" }),
+        fetchSeries(),
+        asset({ action: "status" }),
+        fetchPools(),
+      ]);
     if (disposed) return;
 
     if (assetsResult.status === "rejected") {
@@ -71,6 +73,8 @@ export function mountCoin(root: HTMLElement, id: string): () => void {
     const symbols = new Map(assets.map((entry) => [entry.id, entry.symbol]));
     const symbolOf = (assetId: string): string =>
       symbols.get(assetId) ?? shortHex(assetId);
+    const decimalsOf = (assetId: string): number =>
+      assets.find((entry) => entry.id === assetId)?.decimals ?? 0;
     const pools =
       poolsResult.status === "fulfilled"
         ? poolsResult.value.pools.filter(
@@ -208,7 +212,48 @@ export function mountCoin(root: HTMLElement, id: string): () => void {
       }
     }
 
-    body.replaceChildren(waveCard, poolsCard);
+    const chainPools =
+      chainPoolsResult.status === "fulfilled"
+        ? chainPoolsResult.value.filter((pool) => pool.pair.includes(id))
+        : [];
+    const chainCard = el("section", { class: "card" }, el("h2", {}, "Chain pools"));
+    if (chainPoolsResult.status === "rejected") {
+      chainCard.append(
+        el(
+          "p",
+          { class: "card-note" },
+          `The chain's pools did not answer: ${message(chainPoolsResult.reason)}`,
+        ),
+      );
+    } else if (chainPools.length === 0) {
+      chainCard.append(
+        el(
+          "p",
+          { class: "card-note" },
+          "No pool in a block holds this coin yet. The markets above are the local node's sandbox.",
+        ),
+      );
+    } else {
+      for (const pool of chainPools) {
+        const other = pool.pair.find((side) => side !== id) ?? pool.pair[0];
+        const mine = pool.pair[0] === id ? pool.reserve_a : pool.reserve_b;
+        const theirs = pool.pair[0] === id ? pool.reserve_b : pool.reserve_a;
+        chainCard.append(
+          el(
+            "div",
+            { class: "pair" },
+            el("dt", {}, `against ${symbolOf(other)}`),
+            el(
+              "dd",
+              {},
+              `${formatUnits(BigInt(mine), view.decimals)} ${view.symbol} · ${formatUnits(BigInt(theirs), decimalsOf(other))} ${symbolOf(other)}`,
+            ),
+          ),
+        );
+      }
+    }
+
+    body.replaceChildren(waveCard, poolsCard, chainCard);
   }
 
   return () => {

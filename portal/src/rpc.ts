@@ -38,6 +38,7 @@ import {
   draftRequest,
   noteRequest,
   nullifierRequest,
+  poolsRequest,
   seriesRequest,
   statusRequest,
   submitRequest,
@@ -49,6 +50,7 @@ import type {
   BlockWindow,
   NoteView,
   NullifierView,
+  PoolView,
   RpcError,
   Status,
 } from "./wire";
@@ -60,6 +62,7 @@ export type {
   BlockWindow,
   NoteView,
   NullifierView,
+  PoolView,
   RpcError,
   Status,
 } from "./wire";
@@ -141,7 +144,7 @@ export class NodeError extends Error {
   constructor(endpoint: string, detail: string) {
     super(detail);
     this.name = "NodeError";
-    this.endpoint = endpoint || "the dev proxy";
+    this.endpoint = endpoint || "the node this build talks to";
   }
 }
 
@@ -186,7 +189,15 @@ async function post(path: string, body: unknown): Promise<unknown> {
     headers: headers(),
     body: JSON.stringify(body),
   });
-  if (!response.ok) throw new NodeError(endpoint, `Node answered ${response.status}.`);
+  if (!response.ok) {
+    // The body carries the server's own reason (401, 403, 413, 415): say it
+    // instead of throwing a bare status away.
+    const detail = (await response.text().catch(() => "")).trim();
+    throw new NodeError(
+      endpoint,
+      detail ? `Node answered ${response.status}: ${detail}` : `Node answered ${response.status}.`,
+    );
+  }
   try {
     return (await response.json()) as unknown;
   } catch {
@@ -239,8 +250,8 @@ export function rpcDetail(error: unknown): string {
   }
 }
 
-/** The HTTP surface this portal needs from a node. */
-export const NODE_API = 7;
+/** The HTTP surface this portal needs from a node; kept in step with `drypt_rpc::API_LEVEL`. */
+export const NODE_API = 8;
 
 /** Liveness (`GET /health`), plus the wire protocol and API level. */
 export async function fetchHealth(): Promise<{
@@ -312,6 +323,17 @@ export async function fetchBlocks(from: number, count: number): Promise<BlockWin
   if ("error" in response) throw failed(response);
   if (!("blocks" in response)) throw new Error("Unexpected response to blocks.");
   return response.blocks;
+}
+
+/**
+ * The chain's own AMM pools, as the ledger enforces them. Distinct from the
+ * Market's sandbox pools: this is what a block actually carries.
+ */
+export async function fetchPools(): Promise<PoolView[]> {
+  const response = decodeResponse(await post("/rpc", poolsRequest()));
+  if ("error" in response) throw failed(response);
+  if (!("pools" in response)) throw new Error("Unexpected response to pools.");
+  return response.pools;
 }
 
 /** Minted-supply history for every registered non-native asset, by id. */

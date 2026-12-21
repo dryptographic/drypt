@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 23/305 tasks open · updated 2026-12-21T16:36:53.814Z
+> dabba perpetual ledger — 38/325 tasks open · updated 2026-12-21T22:30:27.974Z
 
 ## Goal
 
@@ -317,6 +317,26 @@ the protocol underneath it.
 - [ ] Attestation wire message + drypt serve plumbing
 - [ ] Open validator set: joining, leaving, stake accounting
 - [ ] Full gate (cargo test, clippy, portal, wasm) and commit
+- [x] Wallet: mount activitySlot + locked-state hide + masking + lazy directory (+ test)
+- [x] Reset pool: scope client + server guard (+ test)
+- [x] Add /staking to Vite proxy, Caddy, README, serve banner
+- [x] Sync API levels to 8 (rpc.ts, desktop main.rs, wire fixture, test)
+- [x] Desktop REQUIRED_API=8 + protocol probe check + test
+- [~] Desktop launch token/endpoint precedence in main.ts boot
+- [ ] Server: reject foreign Origin / non-JSON POST; tests
+- [ ] Server: remove journal/apply race + lock-across-fsync; tests
+- [ ] Server: validate vault price before mutating; tests
+- [ ] Settings: remove plaintext export; add restore kit + change passphrase
+- [ ] Market: honest Stake card + tabs/disclosure + CSS
+- [ ] Network/Settings/copy: move dev tools behind disclosure; fix copy
+- [ ] History: record mint activity (appendHistory) + tests
+- [ ] Surface chain pools (fetchPools) on coin page/Market
+- [ ] RPC: honest HTTP error bodies; health protocol check; holdings onChain; wasm selection
+- [ ] Rust: strip exactly one @ in handle normalization; tests
+- [ ] Palette: real actions (+ test)
+- [ ] CSS/design-system cleanup (dream layer, weights, dup .shell, radius, .copy, unstyled classes, learn lowercase)
+- [ ] Ledger: incremental nullifier root + accurate MMR comment + tests
+- [ ] Run all verification gates and fix failures
 
 ## State
 
@@ -684,9 +704,21 @@ audit and a push (no remote in this sandbox).
 
 ## Resume
 
-/daloop continue the HANDOFF.md ledger in this repo — 23/305 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
+/daloop continue the HANDOFF.md ledger in this repo — 38/325 tasks still open; current focus: External audit of `drypt-crypto` and the stable-unit math before any launch decision (blocked: an outside auditor must be engaged and no in-wor…
 
 ## Log
+
+### 2026-12-21T22:30:27.974Z — session close (write)
+- closed by: done · tasks 287/325 done
+- Executed every item of the 19-item plan; all gates green (workspace 420 passed/0 failed over 46 suites, clippy -D warnings clean, desktop 28/28 stable across 8 runs, portal typecheck exit 0, portal 19
+
+### 2026-12-21T20:02:06.090Z — session close (think)
+- closed by: prose · tasks 282/305 done
+- - **portal/src/screens/wallet.ts — mount the wallet activity list.** In `walletCards()` return array (lines 1498-1506) insert `activitySlot` between `activityCard` and `sendCard`: `return [sessionSlot
+
+### 2026-12-21T16:44:32.765Z — session close (write)
+- closed by: done · tasks 282/305 done
+- Committed and pushed the session's work to GitHub. `security/hardening` is at `fb86288` (13 files, +617/−180): the continuous crest-to-spiral intro sampler, the coalesced ResizeObserver measure that f
 
 ### 2026-12-21T16:36:53.814Z — session close (write)
 - closed by: done · tasks 282/305 done
@@ -850,19 +882,3 @@ audit and a push (no remote in this sandbox).
 ### 2026-12-17T19:00:45.353Z — session close (think)
 - closed by: prose · tasks 238/264 done
 - - Create `assets designed by savant/launch/` and write `drypt-launch.html`: one canvas file, no libraries, embedding both path strings from `icons/drypt_transparent_background_icon.svg` verbatim. - Im
-
-### 2026-12-17T18:59:24.881Z — session close (write)
-- closed by: done · tasks 238/264 done
-- Committed the final ledger update; push is the one item this sandbox cannot do. - Typecheck verified green (pnpm -C portal typecheck → tsc --noEmit, exit 0) and the working tree is clean at HEAD e3310
-
-### 2026-12-17T18:55:56.637Z — session close (write)
-- closed by: prose · tasks 238/264 done
-- # (typecheck, 161 portal tests, vite build).
-
-### 2026-12-17T18:41:29.727Z — session close (think)
-- closed by: prose · tasks 229/255 done
-- - Create `assets designed by savant/launch/` and write `README.md` with the shot list, the color script (DEEP/NAVY/STEEL/PERI/PINK/AMBER/CREAM/ice), and the feature map from the manifest's precipitati
-
-### 2026-12-17T18:38:14.517Z — session close (think)
-- closed by: pause · tasks 229/255 done
-- paused after 2 iterations

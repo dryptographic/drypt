@@ -31,99 +31,20 @@ import {
 } from "./desktop.ts";
 import { dropletMark } from "./mark.ts";
 import { el, message } from "./ui.ts";
-import { loadVaultGlue } from "./wasm.ts";
-
-/** OWASP's Argon2id baseline: 19 MiB, two passes, one lane. */
-const KDF = { m: 19_456, t: 2, p: 1 } as const;
-
-type Kdf = { salt: string; m: number; t: number; p: number };
-
-type WebToken = { kdf: Kdf; nonce: string; sealed: string };
+import {
+  KDF,
+  randomHex,
+  readRecoveryKit,
+  wasmPrimitives,
+  webCipher,
+  webToken,
+} from "./vault-key.ts";
 
 function storage(): CustodyStorage {
   return localStorage;
 }
 
-function randomHex(bytes: number): string {
-  const buffer = new Uint8Array(bytes);
-  crypto.getRandomValues(buffer);
-  return Array.from(buffer, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-function webToken(token: string): WebToken | null {
-  try {
-    const parsed: unknown = JSON.parse(token);
-    if (typeof parsed !== "object" || parsed === null) return null;
-    const value = parsed as Record<string, unknown>;
-    const kdf = value.kdf as Record<string, unknown> | undefined;
-    if (
-      typeof value.nonce !== "string" ||
-      typeof value.sealed !== "string" ||
-      typeof kdf !== "object" ||
-      kdf === null ||
-      typeof kdf.salt !== "string" ||
-      typeof kdf.m !== "number" ||
-      typeof kdf.t !== "number" ||
-      typeof kdf.p !== "number"
-    ) {
-      return null;
-    }
-    // The parameters travel with the token, so they are attacker-editable: a
-    // restored kit must not be able to weaken the passphrase's stretching.
-    if (kdf.m < 8_192 || kdf.m > 1_048_576 || kdf.t < 1 || kdf.t > 10 || kdf.p < 1 || kdf.p > 4) {
-      return null;
-    }
-    return {
-      kdf: { salt: kdf.salt, m: kdf.m, t: kdf.t, p: kdf.p },
-      nonce: value.nonce,
-      sealed: value.sealed,
-    };
-  } catch {
-    return null;
-  }
-}
-
-function answer(raw: string): { value?: string; error?: string } {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null) return { error: "The vault bundle answered nothing." };
-    const value = parsed as Record<string, unknown>;
-    if (typeof value.error === "string") return { error: value.error };
-    for (const field of ["key", "sealed", "opened"]) {
-      if (typeof value[field] === "string") return { value: value[field] };
-    }
-    return { error: "The vault bundle answered in an unknown shape." };
-  } catch {
-    return { error: "The vault bundle answered malformed JSON." };
-  }
-}
-
-async function deriveKey(passphrase: string, kdf: Kdf): Promise<string> {
-  const glue = await loadVaultGlue();
-  if (!glue) throw new Error("The in-page vault bundle is missing. Rebuild it with `pnpm wasm`.");
-  const result = answer(glue.vault_key(passphrase, kdf.salt, kdf.m, kdf.t, kdf.p));
-  if (result.value === undefined) throw new Error(result.error ?? "Key derivation failed.");
-  return result.value;
-}
-
-async function webCipher(key: string, kdf: Kdf): Promise<CustodyCipher> {
-  const glue = await loadVaultGlue();
-  if (!glue) throw new Error("The in-page vault bundle is missing. Rebuild it with `pnpm wasm`.");
-  return {
-    async seal(plaintext) {
-      const nonce = randomHex(12);
-      const result = answer(glue.vault_seal(key, nonce, plaintext));
-      if (result.value === undefined) throw new Error(result.error ?? "Sealing failed.");
-      return JSON.stringify({ kdf, nonce, sealed: result.value });
-    },
-    async open(token) {
-      const parsed = webToken(token);
-      if (!parsed) return null;
-      const result = answer(glue.vault_open(key, parsed.nonce, parsed.sealed));
-      return result.value ?? null;
-    },
-  };
-}
+const primitives = wasmPrimitives();
 
 const desktopCipher: CustodyCipher = {
   async seal(plaintext) {
@@ -266,20 +187,8 @@ export function mountVaultGate(): Promise<void> {
           const file = input.files?.[0];
           if (!file) return;
           try {
-            const parsed: unknown = JSON.parse(await file.text());
-            if (typeof parsed !== "object" || parsed === null) {
-              throw new Error("That is not a drypt recovery kit.");
-            }
-            const kit = parsed as { kind?: unknown; vault?: unknown };
-            if (kit.kind !== "drypt-recovery") throw new Error("That is not a drypt recovery kit.");
-			const vault = kit.vault as { version?: unknown; schema?: unknown; token?: unknown } | undefined;
-			if (!vault || vault.version !== 1 || typeof vault.token !== "string") {
-				throw new Error("The kit has no readable vault record.");
-			}
-			// The kit carries the schema it was exported from: a kit from a
-			// pre-identity vault restores as one, and the hard reset still gates it.
-			const schema = typeof vault.schema === "number" ? vault.schema : 1;
-			localStorage.setItem(VAULT_KEY, JSON.stringify({ version: 1, schema, token: vault.token }));
+            const record = readRecoveryKit(await file.text());
+            localStorage.setItem(VAULT_KEY, JSON.stringify(record));
             location.reload();
           } catch (error) {
             note.textContent = message(error);
@@ -361,7 +270,7 @@ export function mountVaultGate(): Promise<void> {
       if (record) {
         const token = webToken(record.token);
         if (!token) throw new Error("The stored vault is not readable by this version.");
-        const key = await deriveKey(passphrase.value, token.kdf);
+        const key = await primitives.deriveKey(passphrase.value, token.kdf);
         const cipher = await webCipher(key, token.kdf);
         const document = await openCustody(storage(), cipher);
         if (document === null) throw new Error("That passphrase does not open the vault.");
@@ -371,8 +280,8 @@ export function mountVaultGate(): Promise<void> {
       }
       if (passphrase.value.length < 12) throw new Error("Use at least 12 characters.");
       if (passphrase.value !== confirm.value) throw new Error("The passphrases do not match.");
-      const kdf: Kdf = { salt: randomHex(16), ...KDF };
-      const key = await deriveKey(passphrase.value, kdf);
+      const kdf = { salt: randomHex(16), ...KDF };
+      const key = await primitives.deriveKey(passphrase.value, kdf);
       const cipher = await webCipher(key, kdf);
       installCustody(storage(), cipher, emptyCustody());
       await flushCustody();

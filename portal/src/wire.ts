@@ -13,6 +13,9 @@
 
 import { count, errorCode, exact, flag, list, malformed, nullable, object, text, wad } from "./json.ts";
 
+/** The wire protocol this portal speaks; mirrored from `drypt_rpc::PROTOCOL_VERSION`. */
+export const PROTOCOL_VERSION = "drypt/0";
+
 export type Status = {
   protocol: string;
   version: string;

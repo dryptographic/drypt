@@ -1,4 +1,5 @@
 {
+  "api_level": 8,
   "comment": "Rendered by crates/drypt-rpc/tests/wire_fixture.rs; regenerate with DRYPT_UPDATE_WIRE_FIXTURES=1 cargo test -p drypt-rpc --test wire_fixture.",
   "protocol": "drypt/0",
   "requests": {

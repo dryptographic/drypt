@@ -89,7 +89,7 @@ recorded; a pid that is no longer alive is detected and removed.
 
 - **Health**: `curl -s 127.0.0.1:8787/health` answers liveness, the protocol
   version, the API level and the chain id.
-- **Progress**: `curl -s 127.0.0.1:8787/rpc -d '{"method":"status"}'` reports the
+- **Progress**: `curl -s 127.0.0.1:8787/rpc -H 'Content-Type: application/json' -d '{"method":"status"}'` reports the
   height. A height that never moves means no producer turn, no peers, or a
   stalled validator set: the chain has no finality yet.
 - **Peers**: the peer book is `peers.txt` beside the chain; it is disposable

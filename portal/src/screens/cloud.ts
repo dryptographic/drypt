@@ -305,7 +305,7 @@ export function mountCloud(root: HTMLElement): () => void {
     screenHead(
       "Network",
       "The node, live",
-      glossaryNote("Chain state and block submission over the drypt-rpc contract.", [
+      glossaryNote("Chain state over the drypt-rpc contract.", [
         "commitment",
         "nullifier",
       ]),
@@ -314,8 +314,14 @@ export function mountCloud(root: HTMLElement): () => void {
     statusSlot,
     chainSlot,
     detailSlot,
-    lookups,
-    form,
+    // Operator tools stay one click away, out of the everyday flow.
+    el(
+      "details",
+      { class: "watch-disclosure developer-tools" },
+      el("summary", {}, "Developer tools"),
+      lookups,
+      form,
+    ),
   );
 
   void load();

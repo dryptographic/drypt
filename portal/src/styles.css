@@ -26,7 +26,6 @@
   --ok: #8fd6b4;
   --hairline: rgba(169, 186, 225, 0.14);
   --hairline-strong: rgba(169, 186, 225, 0.28);
-  --radius: 0;
   --engrave: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   --shadow-panel: 0 32px 80px -24px rgba(0, 0, 0, 0.85);
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -97,13 +96,13 @@ body::before {
 }
 
 .shell {
-  max-width: 1040px;
+  max-width: 1440px;
   min-height: 100dvh;
   margin: 0 auto;
   padding: clamp(18px, 4vw, 36px) clamp(18px, 4vw, 32px) 28px;
   display: grid;
-  grid-template-rows: auto 1fr auto;
-  gap: clamp(22px, 5vw, 44px);
+  grid-template-rows: auto auto 1fr auto;
+  gap: clamp(18px, 3vw, 30px);
 }
 
 .bar {
@@ -153,7 +152,7 @@ body::before {
   color: var(--muted);
   text-decoration: none;
   font-size: 0.86rem;
-  font-weight: 600;
+  font-weight: 400;
   letter-spacing: 0.01em;
   transition: color var(--fast) var(--ease), background var(--fast) var(--ease);
 }
@@ -225,7 +224,7 @@ body::before {
   margin: 0;
   font-family: var(--font-mono);
   font-size: 0.64rem;
-  font-weight: 600;
+  font-weight: 400;
   letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--muted);
@@ -303,7 +302,7 @@ h1 {
 .what-panel strong {
   margin-right: 6px;
   color: var(--text);
-  font-weight: 650;
+  font-weight: 400;
 }
 
 /* An engraved plate: a hairline, a faint top light, and darkness beneath.
@@ -347,6 +346,12 @@ h1 {
   justify-content: flex-end;
 }
 
+/* The Create wizard: one step at a time inside one plate. */
+.wizard {
+  display: grid;
+  gap: 14px;
+}
+
 .status-card {
   display: grid;
   gap: 20px;
@@ -386,7 +391,7 @@ h1 {
 .pair dt {
   font-family: var(--font-mono);
   font-size: 0.62rem;
-  font-weight: 600;
+  font-weight: 400;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--muted);
@@ -422,7 +427,7 @@ h1 {
   min-width: 110px;
   font-family: var(--font-mono);
   font-size: 0.66rem;
-  font-weight: 600;
+  font-weight: 400;
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--muted);
@@ -441,10 +446,11 @@ h1 {
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: 0.64rem;
-  font-weight: 600;
+  font-weight: 400;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  padding: 5px 9px;
+  min-height: 32px;
+  padding: 7px 12px;
   border-radius: 0;
   cursor: pointer;
   transition: color var(--fast) var(--ease), border-color var(--fast) var(--ease), background var(--fast) var(--ease);
@@ -454,6 +460,18 @@ h1 {
   color: var(--text);
   border-color: var(--hairline-strong);
   background: rgba(169, 186, 225, 0.06);
+}
+
+/* A destructive row action: same compact shape, danger material. */
+.copy.danger {
+  color: var(--danger);
+  border-color: rgba(255, 143, 122, 0.38);
+}
+
+.copy.danger:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: rgba(255, 143, 122, 0.08);
 }
 
 /* The primary action is the one lit surface: a warm plate, not blue paint. */
@@ -466,7 +484,7 @@ h1 {
   text-decoration: none;
   font: inherit;
   font-size: 0.9rem;
-  font-weight: 600;
+  font-weight: 400;
   letter-spacing: 0.02em;
   color: #0a0912;
   background: linear-gradient(180deg, #f3efe3, #d9d3c2);
@@ -583,7 +601,7 @@ summary:focus-visible {
   text-transform: uppercase;
   letter-spacing: 0.14em;
   color: var(--muted);
-  font-weight: 600;
+  font-weight: 400;
 }
 
 /* A checkbox reads as one control, not as a stacked label. */
@@ -606,7 +624,7 @@ summary:focus-visible {
   text-transform: none;
   letter-spacing: 0;
   font-size: 0.9rem;
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .actions {
@@ -631,7 +649,7 @@ summary:focus-visible {
   margin: 0;
   font-family: var(--font-mono);
   font-size: 0.6rem;
-  font-weight: 600;
+  font-weight: 400;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--muted);
@@ -792,7 +810,7 @@ summary:focus-visible {
   padding: 4px 9px;
   font-family: var(--font-mono);
   font-size: 0.62rem;
-  font-weight: 600;
+  font-weight: 400;
   letter-spacing: 0.12em;
   text-transform: uppercase;
   white-space: nowrap;
@@ -842,7 +860,7 @@ summary:focus-visible {
 }
 
 .notice strong {
-  font-weight: 700;
+  font-weight: 400;
 }
 
 .notice span {
@@ -1041,7 +1059,7 @@ summary:focus-visible {
 
 .asset-symbol {
   font-family: var(--font-mono);
-  font-weight: 700;
+  font-weight: 400;
   letter-spacing: 0.06em;
   color: var(--accent);
 }
@@ -1097,7 +1115,7 @@ summary:focus-visible {
 
 .chain-height {
   color: var(--accent);
-  font-weight: 700;
+  font-weight: 400;
 }
 
 .chain-id {
@@ -1391,7 +1409,7 @@ summary:focus-visible {
 .node-label {
   margin: 0;
   font-size: 0.7rem;
-  font-weight: 700;
+  font-weight: 400;
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--muted);
@@ -1462,7 +1480,7 @@ summary:focus-visible {
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: 0.72rem;
-  font-weight: 600;
+  font-weight: 400;
   list-style: none;
   cursor: pointer;
   box-shadow: var(--engrave);
@@ -1807,6 +1825,30 @@ summary:focus-visible {
   justify-self: start;
 }
 
+/* The gate's escape hatches: the destructive reset and the recovery-kit picker. */
+.gate-reset {
+  justify-self: start;
+  color: var(--danger);
+}
+
+.gate-reset:hover {
+  color: var(--text);
+}
+
+.gate-restore {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  margin-top: 6px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
+}
+
+.gate-restore .lede {
+  margin: 0;
+  font-size: 0.86rem;
+}
+
 /* A field's name stays visible once the placeholder is gone: the label rides
    tight on its input, and the pair keeps the form's 12px rhythm. */
 .gate-label {
@@ -2106,14 +2148,6 @@ summary:focus-visible {
   background:
     radial-gradient(3px 2px at calc(100% - 11px) 10px, rgba(169, 186, 225, 0.16), transparent),
     radial-gradient(2px 1.4px at calc(100% - 17px) 13px, rgba(169, 186, 225, 0.1), transparent);
-}
-
-/* The rail's gutter is a capillary: a bead every few rows. */
-.rail {
-  background-image: radial-gradient(circle, rgba(169, 186, 225, 0.12) 0 1px, transparent 1.6px);
-  background-size: 4px 44px;
-  background-repeat: repeat-y;
-  background-position: 0 6px;
 }
 
 /* A tide line of beads under the footer's hairline. */
@@ -2689,13 +2723,144 @@ summary:focus-visible {
   }
 }
 
-/* ---- Shell: grouped rail, palette, custody banner ---- */
+/* ---- Stake sandbox: coin chips, whole-note picker, stake rows ---- */
 
-.shell {
-  max-width: 1440px;
-  grid-template-rows: auto auto 1fr auto;
-  gap: clamp(18px, 3vw, 30px);
+.stake-disclosure {
+  margin-top: 4px;
 }
+
+.stake-disclosure .card-note {
+  margin-top: 0;
+}
+
+.stake-picker {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 10px;
+}
+
+.stake-assets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.stake-asset {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 11px;
+  min-height: 32px;
+  border: 1px solid var(--hairline);
+  background: rgba(8, 7, 18, 0.55);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition: border-color var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+
+.stake-asset:hover {
+  border-color: var(--hairline-strong);
+  color: var(--text);
+}
+
+.stake-asset[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent-bright);
+}
+
+.stake-asset-count {
+  color: var(--faint);
+  font-size: 0.68rem;
+}
+
+.stake-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 13px;
+  border: 1px solid var(--hairline);
+  background: rgba(8, 7, 18, 0.55);
+  box-shadow: var(--engrave);
+  cursor: pointer;
+  transition: border-color var(--fast) var(--ease);
+}
+
+.stake-note:hover {
+  border-color: var(--hairline-strong);
+}
+
+.stake-note input {
+  margin: 0;
+}
+
+.stake-note-id {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.stake-note-amount {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--value);
+}
+
+.stake-chosen {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+
+.stake-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 11px 13px;
+  border: 1px solid var(--hairline);
+  background: rgba(8, 7, 18, 0.55);
+  box-shadow: var(--engrave);
+}
+
+.stake-row-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.stake-row-detail {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.03em;
+  color: var(--faint);
+}
+
+.stake-row-actions {
+  display: flex;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+/* One short-lived sentence from a palette action; empty takes no space. */
+.shell-status {
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+}
+
+.shell-status:empty {
+  display: none;
+}
+
+/* ---- Shell: grouped rail, palette, custody banner ---- */
 
 .shell-body {
   display: grid;
@@ -2705,6 +2870,7 @@ summary:focus-visible {
   min-width: 0;
 }
 
+/* The rail's gutter is a capillary: a bead every few rows. */
 .rail {
   position: sticky;
   top: clamp(18px, 4vw, 36px);
@@ -2712,6 +2878,10 @@ summary:focus-visible {
   flex-direction: column;
   gap: 26px;
   padding-top: 4px;
+  background-image: radial-gradient(circle, rgba(169, 186, 225, 0.12) 0 1px, transparent 1.6px);
+  background-size: 4px 44px;
+  background-repeat: repeat-y;
+  background-position: 0 6px;
 }
 
 .rail-group {
@@ -2736,7 +2906,7 @@ summary:focus-visible {
   border-left: 1px solid transparent;
   color: var(--muted);
   font-size: 0.88rem;
-  font-weight: 600;
+  font-weight: 400;
   text-decoration: none;
   transition: color var(--fast) var(--ease), border-color var(--fast) var(--ease), background var(--fast) var(--ease);
 }
@@ -2885,7 +3055,7 @@ summary:focus-visible {
   cursor: pointer;
   color: var(--muted);
   font-size: 0.86rem;
-  font-weight: 650;
+  font-weight: 400;
   letter-spacing: 0.01em;
   list-style: none;
   transition: color 140ms ease;
@@ -3711,207 +3881,4 @@ input[type="checkbox"]:focus-visible {
     flex-direction: column;
     gap: 4px;
   }
-}
-
-/* =====================================================================
-   The dream layer
-   ---------------------------------------------------------------------
-   One caustic light over the whole product. The material stays squared and
-   the value stays ivory; what changes is the air around it: pink and cyan
-   refracted from the icon, a wet sheen on plates, a horizon that is never
-   quite flat. Additive only: no rule here moves a box.
-   ===================================================================== */
-
-:root {
-  --sheen: linear-gradient(115deg, rgba(244, 148, 190, 0.12), transparent 36%, rgba(159, 216, 232, 0.09) 70%, transparent);
-}
-
-::selection {
-  background: rgba(244, 148, 190, 0.28);
-  color: var(--text);
-}
-
-body {
-  background:
-    radial-gradient(1100px 720px at 82% -14%, rgba(61, 90, 153, 0.3), transparent 62%),
-    radial-gradient(760px 560px at -6% 22%, rgba(244, 148, 190, 0.075), transparent 60%),
-    radial-gradient(820px 620px at 8% 34%, rgba(40, 52, 104, 0.38), transparent 58%),
-    radial-gradient(900px 620px at 52% 114%, rgba(18, 26, 54, 0.7), transparent 62%),
-    radial-gradient(700px 460px at 92% 72%, rgba(159, 216, 232, 0.055), transparent 64%),
-    var(--ink);
-}
-
-body::before {
-  background:
-    conic-gradient(from 210deg at 30% 40%, transparent 0deg, rgba(107, 132, 189, 0.06) 40deg, transparent 90deg),
-    conic-gradient(from 20deg at 70% 60%, transparent 0deg, rgba(244, 148, 190, 0.05) 50deg, transparent 110deg),
-    conic-gradient(from 140deg at 50% 18%, transparent 0deg, rgba(159, 216, 232, 0.04) 60deg, transparent 130deg);
-}
-
-/* Type: one cut carries the voice; light does the emphasis. */
-h1,
-.account-name,
-.wl-title {
-  text-shadow: 0 0 38px rgba(169, 186, 225, 0.22);
-}
-
-.eyebrow {
-  color: var(--accent-bright);
-  opacity: 0.85;
-}
-
-.brand .mark svg {
-  filter: drop-shadow(0 0 10px rgba(169, 186, 225, 0.45));
-}
-
-/* The bar keeps a waterline instead of a border. */
-.bar {
-  border-bottom-color: transparent;
-  background-image: linear-gradient(90deg, rgba(169, 186, 225, 0.25), rgba(244, 148, 190, 0.18) 42%, rgba(159, 216, 232, 0.1) 70%, transparent);
-  background-repeat: no-repeat;
-  background-size: 100% 1px;
-  background-position: bottom;
-}
-
-/* Plates: a wet top light and a caustic corner, never more than a breath. */
-.card {
-  border-color: rgba(169, 186, 225, 0.18);
-  background-image:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.032), transparent 26%),
-    radial-gradient(120% 90% at 100% 0%, rgba(244, 148, 190, 0.055), transparent 55%),
-    radial-gradient(90% 80% at 0% 100%, rgba(159, 216, 232, 0.045), transparent 60%);
-  transition: border-color var(--base) var(--ease), box-shadow var(--base) var(--ease);
-}
-
-.card:hover {
-  border-color: rgba(169, 186, 225, 0.28);
-  box-shadow: var(--engrave), 0 0 44px -20px rgba(244, 148, 190, 0.35);
-}
-
-.card h2 {
-  background: linear-gradient(90deg, rgba(244, 148, 190, 0.3), rgba(169, 186, 225, 0.2) 40%, transparent 72%) bottom left / 100% 1px no-repeat;
-}
-
-/* The one lit action: warm ivory with a caustic pass on hover. */
-.button {
-  position: relative;
-  overflow: hidden;
-  background: linear-gradient(120deg, #f3efe3, #eee4ee 58%, #dde8f4);
-}
-
-.button::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: var(--sheen);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--base) var(--ease);
-}
-
-.button:hover::after {
-  opacity: 1;
-}
-
-.button.ghost {
-  background: transparent;
-}
-
-.button.ghost:hover {
-  border-color: rgba(244, 148, 190, 0.45);
-  background: rgba(244, 148, 190, 0.05);
-  box-shadow: var(--engrave), 0 0 28px -14px rgba(244, 148, 190, 0.45);
-}
-
-.tab[aria-current="page"] {
-  background: linear-gradient(120deg, var(--value), #f2e8f0 58%, #e4ecf6);
-}
-
-/* Inputs: focus is a caustic ring, not a browser outline. */
-input:focus-visible,
-textarea:focus-visible,
-select:focus-visible {
-  outline: none;
-  border-color: rgba(244, 148, 190, 0.5);
-  box-shadow: 0 0 0 1px rgba(244, 148, 190, 0.28), 0 0 26px -10px rgba(159, 216, 232, 0.55);
-}
-
-/* Disclosures and dialogs share one night-glass material. */
-.account-panel,
-.node-panel,
-.palette-panel,
-.gate-panel,
-.onboarding-panel,
-.glossary-panel {
-  border-color: rgba(169, 186, 225, 0.24);
-  background-image:
-    radial-gradient(130% 100% at 100% 0%, rgba(244, 148, 190, 0.07), transparent 55%),
-    radial-gradient(110% 90% at 0% 100%, rgba(159, 216, 232, 0.055), transparent 60%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 30%);
-  box-shadow: 0 40px 120px -32px rgba(0, 0, 0, 0.9), 0 0 70px -36px rgba(244, 148, 190, 0.4);
-}
-
-/* The gate's halo: the mark in its own light. */
-.gate-art::before {
-  background:
-    conic-gradient(from 210deg, transparent 0deg, rgba(244, 148, 190, 0.16) 70deg, transparent 150deg),
-    radial-gradient(circle at 46% 42%, rgba(169, 186, 225, 0.28), transparent 62%);
-}
-
-/* Tables read like water: the header is the surface, a row is a current. */
-.market-table th {
-  color: var(--accent-bright);
-}
-
-.market-table tbody tr:hover {
-  background: linear-gradient(90deg, rgba(244, 148, 190, 0.06), rgba(169, 186, 225, 0.05) 50%, transparent 80%);
-}
-
-.activity-row:hover,
-.index-row:hover {
-  background: linear-gradient(90deg, rgba(244, 148, 190, 0.055), rgba(169, 186, 225, 0.045) 45%, transparent 78%);
-}
-
-.activity-lamp,
-.seal-lamp {
-  box-shadow: 0 0 10px rgba(169, 186, 225, 0.55);
-}
-
-.index-number {
-  color: var(--accent-bright);
-  opacity: 0.7;
-}
-
-.quiet-link:hover,
-.wl-link:hover,
-.wl-sip-go:hover {
-  color: var(--accent-bright);
-  text-shadow: 0 0 18px rgba(169, 186, 225, 0.35);
-}
-
-.notice {
-  background-image: linear-gradient(120deg, rgba(244, 148, 190, 0.07), transparent 55%);
-}
-
-.foot {
-  border-top-color: rgba(169, 186, 225, 0.18);
-}
-
-.foot-state {
-  color: var(--accent-bright);
-  opacity: 0.8;
-}
-
-/* The rail's active current: a lit filament with the icon's pink at its tip. */
-.rail-link[aria-current="page"] {
-  background: linear-gradient(90deg, rgba(169, 186, 225, 0.12), rgba(244, 148, 190, 0.05) 62%, transparent 88%);
-}
-
-.home-hero {
-  background:
-    radial-gradient(420px 260px at 50% 30%, rgba(107, 132, 189, 0.14), transparent 70%),
-    radial-gradient(300px 180px at 82% 76%, rgba(244, 148, 190, 0.06), transparent 70%),
-    radial-gradient(260px 160px at 18% 82%, rgba(159, 216, 232, 0.05), transparent 70%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.02), transparent),
-    rgba(8, 7, 18, 0.5);
 }

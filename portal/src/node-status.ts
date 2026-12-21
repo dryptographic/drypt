@@ -12,6 +12,7 @@ import { isDesktop, nodeLog, nodeStart, nodeStatus, nodeStop, nodeToken } from "
 import { fetchHealth, fetchStatus, NODE_API, NodeError, nodeEndpoint, setAuthToken } from "./rpc";
 import { shortHex } from "./format";
 import { el, message } from "./ui";
+import { PROTOCOL_VERSION } from "./wire";
 
 const POLL_MS = 10_000;
 const OFFLINE_POLL_MS = 5_000;
@@ -132,7 +133,7 @@ export function mountNodeStatus(host: HTMLElement): () => void {
               : "idle"
       }`;
     }
-    const endpoint = next.endpoint || "the dev proxy";
+    const endpoint = next.endpoint || "the node this build talks to";
     if (endpointLine.textContent !== endpoint) endpointLine.textContent = endpoint;
     const protocol = next.protocol || "not advertised";
     if (protocolLine.textContent !== protocol) protocolLine.textContent = protocol;
@@ -156,6 +157,18 @@ export function mountNodeStatus(host: HTMLElement): () => void {
     const shell = isDesktop() ? await nodeStatus() : null;
     try {
       const health = await fetchHealth();
+      if (health.status !== "ok") {
+        throw new NodeError(
+          nodeEndpoint(),
+          `This node is not healthy (status ${health.status || "missing"}). Restart it with the app's own binary.`,
+        );
+      }
+      if (health.protocol !== PROTOCOL_VERSION) {
+        throw new NodeError(
+          nodeEndpoint(),
+          `This node speaks ${health.protocol || "no protocol"}, this app needs ${PROTOCOL_VERSION}. Restart it with the app's own binary.`,
+        );
+      }
       if (health.api < NODE_API) {
         throw new NodeError(
           nodeEndpoint(),

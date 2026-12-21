@@ -16,8 +16,8 @@ a browser and every shell command degrades to a no-op (`portal/src/desktop.ts`).
 ## 1. One origin (recommended)
 
 Caddy serves the built portal and reverse-proxies `/rpc`, `/vault`, `/amm`,
-`/asset`, `/directory` and `/health` to `drypt serve` on loopback. The browser
-sees one origin, so:
+`/staking`, `/asset`, `/directory` and `/health` to `drypt serve` on loopback.
+The browser sees one origin, so:
 
 - no CORS configuration is needed at all;
 - the bundle embeds no bearer token (a token in a public bundle is not secret);
@@ -43,7 +43,7 @@ Verify:
 
 ```sh
 curl -s https://portal.drypt.network/health
-curl -s https://portal.drypt.network/rpc -d '{"method":"status"}'
+curl -s https://portal.drypt.network/rpc -H 'Content-Type: application/json' -d '{"method":"status"}'
 ```
 
 ## 2. Split origin (static host plus a remote node)

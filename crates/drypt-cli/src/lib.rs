@@ -903,7 +903,8 @@ const JOURNAL_FILE: &str = "sandbox.jsonl";
 struct Journal {
     path: PathBuf,
     /// The writer thread, when the journal is served over a channel. The
-    /// fsync happens there, so the state lock is released before it.
+    /// fsync happens there while the caller still holds the state lock, so
+    /// the journal order and the apply order can never diverge.
     writer: Option<JournalWriter>,
 }
 
@@ -1063,6 +1064,28 @@ impl ServeState {
     }
 }
 
+/// Journals one sandbox request and runs it under the same state lock.
+///
+/// Holding the lock across both is what keeps the journal order equal to the
+/// apply order under concurrent requests: released in between, two requests
+/// could journal in one order and apply in the other, and a replay would
+/// diverge from the live state. The append's fsync blocks this request (and,
+/// by the lock, the others) until the line is durable, which is the same
+/// cost the single-threaded node already paid per mutation.
+fn journaled(
+    state: &Mutex<ServeState>,
+    route: &str,
+    body: &str,
+    run: fn(&mut ServeState, &str) -> String,
+    on_error: fn(&ServeState, String) -> String,
+) -> Result<String, String> {
+    let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
+    match record_if_mutating(&mut state, route, body) {
+        Ok(()) => Ok(run(&mut state, body)),
+        Err(error) => Ok(on_error(&state, error)),
+    }
+}
+
 /// Journals a sandbox request unless it is a read-only poll.
 ///
 /// A `status` action changes nothing, so replaying it is pointless and
@@ -1076,6 +1099,19 @@ fn record_if_mutating(state: &mut ServeState, route: &str, body: &str) -> Result
         return Ok(());
     }
     state.record(route, body)
+}
+
+/// Whether an `Origin` names the same authority as the request's `Host`
+/// header. A same-origin browser POST sends `Origin` even when the node has no
+/// `--cors-origin` for that page (the one-origin Caddy deploy), so matching the
+/// Host keeps that deploy working without weakening the foreign-origin refusal.
+fn same_origin(origin: &str, host: Option<&str>) -> bool {
+    let Some(host) = host else { return false };
+    let Some((_, rest)) = origin.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    !authority.is_empty() && authority.eq_ignore_ascii_case(host)
 }
 
 /// Origins the local node answers to a browser: the Tauri webview, and: in a
@@ -1200,7 +1236,9 @@ pub fn handle_vault(state: &mut ServeState, body: &str) -> String {
     };
     // With a feeder policy configured, the price must arrive signed: a caller
     // cannot simply assert one. Without one, the caller's number is the price
-    // (devnet), and the state says so.
+    // (devnet), and the state says so. The request is validated before any of
+    // it is applied: a bad price must not move the live price, and a status
+    // poll must not either.
     if state.price_quorum.is_some() {
         if request["price"].is_string() {
             return vault_state(
@@ -1222,13 +1260,34 @@ pub fn handle_vault(state: &mut ServeState, body: &str) -> String {
                 );
             }
         }
-    } else if let Some(price) = field(&request, "price") {
-        state.price = price;
-        state.price_proof = None;
+    }
+    // A present `price` must parse, and only a non-status action applies it.
+    let action = request["action"].as_str().unwrap_or_default();
+    let requested_price: Option<u128> = if state.price_quorum.is_none() && !request["price"].is_null() {
+        match field(&request, "price") {
+            Some(price) => Some(price),
+            None => {
+                return vault_state(
+                    &state.engine,
+                    state.price,
+                    state.price_proof.as_ref(),
+                    None,
+                    Some("price must be a u128 decimal string".into()),
+                );
+            }
+        }
+    } else {
+        None
+    };
+    if action != "status" {
+        if let Some(price) = requested_price {
+            state.price = price;
+            state.price_proof = None;
+        }
     }
     let amount = field(&request, "amount");
     let price = state.price;
-    let outcome: Result<String, String> = match request["action"].as_str().unwrap_or_default() {
+    let outcome: Result<String, String> = match action {
         "status" => Ok(String::new()),
         "reset" => match StableEngine::new(Params::default()) {
             Ok(engine) => {
@@ -1813,12 +1872,16 @@ fn bootstrap_pool(
     ))
 }
 
-/// Drops one pool, or every pool when no pair is named.
+/// Drops one pool. Naming no pair is refused: clearing every pool needs an
+/// explicit `"all": true`, so a missing selection can never wipe them all.
 fn reset_pools(
     pools: &mut Pools,
     request: &serde_json::Value,
 ) -> Result<(String, Option<Quote>), String> {
     if request["asset_a"].is_null() && request["asset_b"].is_null() {
+        if request["all"].as_bool() != Some(true) {
+            return Err("reset needs a pair (asset_a and asset_b), or all: true".to_owned());
+        }
         pools.clear();
         return Ok(("all pools reset".to_owned(), None));
     }
@@ -2661,6 +2724,7 @@ fn run_serve(options: ServeOptions) -> Result<(), String> {
     println!("  POST /rpc     the drypt-rpc JSON contract");
     println!("  POST /vault   the stable unit sandbox");
     println!("  POST /amm     the ownerless pool sandbox");
+    println!("  POST /staking the stake sandbox");
     println!("  POST /asset   the fungible asset sandbox");
     println!("  POST /directory  the signed @handle directory");
     println!("  GET  /health  liveness, protocol version and chain id");
@@ -2938,6 +3002,8 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
     let mut content_length = 0usize;
     let mut authorization: Option<String> = None;
     let mut origin: Option<String> = None;
+    let mut host: Option<String> = None;
+    let mut content_type: Option<String> = None;
     loop {
         let remaining = MAX_HEAD - head_bytes.min(MAX_HEAD);
         if remaining == 0 {
@@ -2971,6 +3037,12 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
             if name.eq_ignore_ascii_case("origin") {
                 origin = Some(value.trim().to_owned());
             }
+            if name.eq_ignore_ascii_case("host") {
+                host = Some(value.trim().to_owned());
+            }
+            if name.eq_ignore_ascii_case("content-type") {
+                content_type = Some(value.trim().to_owned());
+            }
             if name.eq_ignore_ascii_case("content-length") {
                 content_length = value
                     .trim()
@@ -2988,6 +3060,42 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
         .cors_origins
         .clone();
     let cors = allowed_origin(origin.as_deref(), &cors_origins).map(str::to_owned);
+
+    // A browser page the node does not answer to must not mutate a token-less
+    // loopback node, even with a "simple" request that skips the preflight.
+    // A same-origin POST (the one-origin deploy behind Caddy) has no
+    // `--cors-origin` entry, so a matching Host counts as allowed too.
+    if method != "OPTIONS" {
+        if let Some(origin) = origin.as_deref() {
+            if cors.is_none() && !same_origin(origin, host.as_deref()) {
+                return respond(
+                    reader.get_mut(),
+                    None,
+                    "403 Forbidden",
+                    "text/plain",
+                    "origin not allowed",
+                );
+            }
+        }
+    }
+    // The API is JSON only: a cross-site HTML form or `text/plain` fetch is
+    // exactly what a browser can send without a preflight, and it never names
+    // `application/json`. A client that sends no Content-Type at all (curl,
+    // the shell's own probes) is left alone.
+    if method == "POST" {
+        if let Some(content_type) = content_type.as_deref() {
+            let media_type = content_type.split(';').next().unwrap_or("").trim();
+            if !media_type.eq_ignore_ascii_case("application/json") {
+                return respond(
+                    reader.get_mut(),
+                    cors.as_deref(),
+                    "415 Unsupported Media Type",
+                    "text/plain",
+                    "content-type must be application/json",
+                );
+            }
+        }
+    }
 
     let protected = matches!(
         (method.as_str(), path.as_str()),
@@ -3089,25 +3197,21 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
             )
         }
         ("POST", "/vault") => {
-            // The journal fsync happens outside the lock: hold state only for
-            // the append, then run the engine unlocked.
-            let response = {
-                let recorded = {
-                    let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
-                    record_if_mutating(&mut state, "vault", &body)
-                };
-                let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
-                match recorded {
-                    Ok(()) => handle_vault(&mut state, &body),
-                    Err(error) => vault_state(
+            let response = journaled(
+                &state,
+                "vault",
+                &body,
+                handle_vault,
+                |state, error| {
+                    vault_state(
                         &state.engine,
                         state.price,
                         state.price_proof.as_ref(),
                         None,
                         Some(error),
-                    ),
-                }
-            };
+                    )
+                },
+            )?;
             respond(
                 reader.get_mut(),
                 cors.as_deref(),
@@ -3117,17 +3221,9 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
             )
         }
         ("POST", "/amm") => {
-            let response = {
-                let recorded = {
-                    let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
-                    record_if_mutating(&mut state, "amm", &body)
-                };
-                let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
-                match recorded {
-                    Ok(()) => handle_amm(&mut state, &body),
-                    Err(error) => amm_state(&state.amm, None, None, Some(error)),
-                }
-            };
+            let response = journaled(&state, "amm", &body, handle_amm, |state, error| {
+                amm_state(&state.amm, None, None, Some(error))
+            })?;
             respond(
                 reader.get_mut(),
                 cors.as_deref(),
@@ -3137,18 +3233,13 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
             )
         }
         ("POST", "/staking") => {
-            // The journal fsync happens outside the lock, like /vault and /amm.
-            let response = {
-                let recorded = {
-                    let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
-                    record_if_mutating(&mut state, "staking", &body)
-                };
-                let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
-                match recorded {
-                    Ok(()) => handle_staking(&mut state, &body),
-                    Err(error) => staking_state(&state.staking, NATIVE_ASSET, Some(error), None),
-                }
-            };
+            let response = journaled(
+                &state,
+                "staking",
+                &body,
+                handle_staking,
+                |state, error| staking_state(&state.staking, NATIVE_ASSET, Some(error), None),
+            )?;
             respond(
                 reader.get_mut(),
                 cors.as_deref(),
@@ -3787,6 +3878,49 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn the_state_lock_is_held_across_the_journal_append() {
+        // A writer that waits for the test's say-so: while the append is in
+        // flight, another request must not be able to take the state, or two
+        // requests could journal in one order and apply in the other.
+        let mut state = ServeState::in_memory().expect("state");
+        let (requests, queue) = std::sync::mpsc::channel::<JournalRequest>();
+        state.journal = Some(Journal {
+            path: PathBuf::from("held-journal"),
+            writer: Some(JournalWriter { requests }),
+        });
+        let state = Arc::new(Mutex::new(state));
+        let holder = Arc::clone(&state);
+        let body = r#"{"action":"open"}"#;
+        let request = std::thread::spawn(move || {
+            journaled(&holder, "vault", body, handle_vault, |state, error| {
+                vault_state(
+                    &state.engine,
+                    state.price,
+                    state.price_proof.as_ref(),
+                    None,
+                    Some(error),
+                )
+            })
+        });
+        let (route, journaled_body, ack) = queue
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the append reached the writer");
+        assert_eq!(route, "vault");
+        assert_eq!(journaled_body, body);
+        assert!(
+            state.try_lock().is_err(),
+            "the state lock must stay held while the journal append is in flight"
+        );
+        ack.send(Ok(())).expect("acknowledge");
+        let response = request.join().expect("thread").expect("response");
+        assert!(response.contains("\"error\":null"), "{response}");
+        assert!(
+            state.try_lock().is_ok(),
+            "the state lock is released once the append is done"
+        );
+    }
+
     /// The dispatch's sandbox path: journal the request, then run it.
     fn sandbox(state: &mut ServeState, route: &str, body: &str) -> String {
         state.record(route, body).expect("journal");
@@ -4058,6 +4192,71 @@ mod tests {
     }
 
     #[test]
+    fn a_foreign_or_non_json_post_is_refused() {
+        let body = r#"{"method":"status"}"#;
+        // A cross-site page's simple `text/plain` POST never gets a preflight,
+        // so the server itself must refuse it.
+        for (label, content_type) in [
+            ("text/plain", "text/plain"),
+            ("form", "application/x-www-form-urlencoded"),
+            ("multipart", "multipart/form-data; boundary=x"),
+        ] {
+            let request = format!(
+                "POST /rpc HTTP/1.1\r\nHost: drypt\r\nOrigin: https://evil.example\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            let response = round_trip(&request);
+            assert!(
+                response.starts_with("HTTP/1.1 403 Forbidden"),
+                "{label} foreign: {response}"
+            );
+        }
+        let text_plain = format!(
+            "POST /rpc HTTP/1.1\r\nHost: drypt\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let response = round_trip(&text_plain);
+        assert!(
+            response.starts_with("HTTP/1.1 415 Unsupported Media Type"),
+            "{response}"
+        );
+        // The portal's own JSON POST (with or without charset) still works.
+        for content_type in ["application/json", "application/json; charset=utf-8"] {
+            let request = format!(
+                "POST /rpc HTTP/1.1\r\nHost: drypt\r\nOrigin: http://localhost:5173\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            let response = round_trip(&request);
+            assert!(
+                response.starts_with("HTTP/1.1 200 OK"),
+                "{content_type}: {response}"
+            );
+        }
+        // A same-origin browser POST from the one-origin deploy: the Origin
+        // matches Host even without a --cors-origin entry.
+        let same_origin = format!(
+            "POST /rpc HTTP/1.1\r\nHost: portal.drypt.network\r\nOrigin: https://portal.drypt.network\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let response = round_trip(&same_origin);
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        // A foreign GET is refused too, with no CORS grant.
+        let foreign_get = round_trip(
+            "GET /health HTTP/1.1\r\nHost: drypt\r\nOrigin: https://evil.example\r\n\r\n",
+        );
+        assert!(
+            foreign_get.starts_with("HTTP/1.1 403 Forbidden"),
+            "{foreign_get}"
+        );
+        assert!(!foreign_get.contains("Access-Control-Allow-Origin"), "{foreign_get}");
+        // A same-origin GET from the one-origin deploy is allowed.
+        let same_origin_get = round_trip(
+            "GET /health HTTP/1.1\r\nHost: portal.drypt.network\r\nOrigin: https://portal.drypt.network\r\n\r\n",
+        );
+        assert!(same_origin_get.starts_with("HTTP/1.1 200 OK"), "{same_origin_get}");
+    }
+
+    #[test]
     fn bearer_tokens_gate_the_stateful_routes() {
         let body = r#"{"method":"status"}"#;
         let open = format!(
@@ -4165,6 +4364,40 @@ mod tests {
         assert!(unstaked.contains("withdrew 20 DRIP"), "{unstaked}");
         let claimed = handle_vault(&mut state, r#"{"action":"claim"}"#);
         assert!(claimed.contains("no collateral to claim"), "{claimed}");
+    }
+
+    #[test]
+    fn a_vault_price_is_validated_before_anything_moves() {
+        let mut state = ServeState {
+            node: RpcNode::new(),
+            engine: StableEngine::new(Params::default()).expect("params"),
+            amm: Pools::new(),
+            staking: StakeSandbox::default(),
+            price: WAD,
+            token: None,
+            journal: None,
+            marks: BTreeMap::new(),
+            handles: BTreeMap::new(),
+            cors_origins: Vec::new(),
+            price_quorum: None,
+            price_proof: None,
+        };
+        // A status poll that carries a price changes nothing.
+        let status = handle_vault(&mut state, r#"{"action":"status","price":"123"}"#);
+        assert!(status.contains("\"error\":null"), "{status}");
+        assert_eq!(state.price, WAD, "a status poll must not move the live price");
+        // A malformed price is refused and leaves the price alone.
+        let bad = handle_vault(&mut state, r#"{"action":"open","price":"not-a-number"}"#);
+        assert!(
+            bad.contains("price must be a u128 decimal string"),
+            "{bad}"
+        );
+        assert_eq!(state.price, WAD);
+        assert!(state.engine.vault(1).is_none(), "a refused request opens nothing");
+        // A real action still sets it.
+        let set = handle_vault(&mut state, r#"{"action":"open","price":"123"}"#);
+        assert!(set.contains("opened vault 1"), "{set}");
+        assert_eq!(state.price, 123);
     }
 
     #[test]
@@ -4322,7 +4555,14 @@ mod tests {
             "reset must be scoped to one pair: {reset}"
         );
 
-        let clear = handle_amm(&mut state, r#"{"action":"reset"}"#);
+        let unscoped = handle_amm(&mut state, r#"{"action":"reset"}"#);
+        assert!(unscoped.contains("reset needs a pair"), "{unscoped}");
+        assert!(
+            unscoped.contains("\"pair\":{"),
+            "an unscoped reset keeps the pool: {unscoped}"
+        );
+
+        let clear = handle_amm(&mut state, r#"{"action":"reset","all":true}"#);
         assert!(clear.contains("all pools reset"), "{clear}");
         assert!(clear.contains("\"pools\":[]"), "{clear}");
     }

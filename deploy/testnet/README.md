@@ -86,7 +86,7 @@ curl -s https://node.drypt.network/health
 # {"status":"ok","protocol":"drypt/1","api":5,"chain_id":"…","height":N,…}
 
 curl -s https://node.drypt.network/rpc \
-  -d '{"method":"status"}'
+  -H 'Content-Type: application/json' -d '{"method":"status"}'
 # {"status":{…,"height":N,…}}   and N grows as validators produce
 
 # A follower with a data dir catches up from a seed:

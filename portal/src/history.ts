@@ -113,6 +113,14 @@ export function record(entries: HistoryEntry[], entry: HistoryEntry): HistoryEnt
   return [entry, ...entries].slice(0, MAX_ENTRIES);
 }
 
+/**
+ * Appends one entry to the stored history: a screen that is not the Wallet
+ * (the Create wizard) keeps the ledger complete without holding the list.
+ */
+export function appendHistory(entry: HistoryEntry, storage: HistoryStorage = localStorage): void {
+  saveHistory(record(loadHistory(storage), entry), storage);
+}
+
 /** Drops everything; the caller persists the empty list. */
 export function clearHistory(): HistoryEntry[] {
   return [];

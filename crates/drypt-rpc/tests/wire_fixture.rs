@@ -15,7 +15,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use drypt_rpc::{
-    AssetSeries, AssetView, BlockHead, BlockView, BlockWindow, NoteView, NullifierView,
+    API_LEVEL, AssetSeries, AssetView, BlockHead, BlockView, BlockWindow, NoteView, NullifierView,
     PROTOCOL_VERSION, PoolView, Request, Response, RpcError, SeriesPoint, Status,
 };
 use serde_json::json;
@@ -176,6 +176,7 @@ fn render() -> String {
         "comment": "Rendered by crates/drypt-rpc/tests/wire_fixture.rs; regenerate with \
                     DRYPT_UPDATE_WIRE_FIXTURES=1 cargo test -p drypt-rpc --test wire_fixture.",
         "protocol": PROTOCOL_VERSION,
+        "api_level": API_LEVEL,
         "requests": requests,
         "responses": responses,
     });

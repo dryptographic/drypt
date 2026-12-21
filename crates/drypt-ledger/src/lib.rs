@@ -81,11 +81,12 @@ impl Mmr {
             let right = self.peaks.pop().expect("checked len");
             let left = self.peaks.last_mut().expect("checked len");
             // Two perfect trees of equal size merge by concatenating every
-            // level, then folding the two roots into a new one. The left
-            // mountain's hashes are reused as-is: rebuilding every level from
-            // the concatenated leaves made a merge O(2^k) hashes, this is O(k).
-            // Only the two roots are hashed: the merged mountain's inner nodes
-            // are exactly the left's and the right's, concatenated per level.
+            // level, then folding the two roots into a new one: one inner
+            // hash per merge, and every existing hash is reused. The merge
+            // still copies the right mountain's nodes into the left's levels
+            // (`extend_from_slice` below): O(2^h) node copies for a mountain
+            // of height h, amortized O(log n) per append. A future
+            // `Vec<Arc<[Node]>>` layout would make the copy O(h) pointers.
             let root = hasher.inner(&left.last().expect("non-empty")[0], &right.last().expect("non-empty")[0]);
             let height = right.len();
             let base = left.len();
@@ -912,9 +913,10 @@ pub struct Ledger<H: NodeHasher> {
     /// The set at height 0, from the genesis ceremony: what authority is
     /// while the window fills.
     genesis: BTreeSet<Node>,
-    /// Nullifier root computed lazily and dropped on every state change.
-    /// Folding the whole spent set is O(spent), and callers ask for the root
-    /// several times per block (draft, seal, header check).
+    /// Nullifier root computed lazily for the current spent set, and kept
+    /// exact after every applied block: `apply` validates the block's root
+    /// against the fold it already computed and stores that value here, so the
+    /// next read is O(1) instead of folding the whole set again.
     nullifiers: std::cell::OnceCell<Node>,
 }
 
@@ -1083,7 +1085,13 @@ impl<H: NodeHasher> Ledger<H> {
                 height: self.header.height + 1,
                 prev: self.tip(),
                 notes_root: mmr.root(&self.hasher),
-                nullifier_root: fold_nullifiers_with(&self.hasher, &self.spent, &nullifiers),
+                // No nullifiers means the current root: read the cached one
+                // rather than folding the whole spent set on every draft.
+                nullifier_root: if nullifiers.is_empty() {
+                    self.nullifier_root()
+                } else {
+                    fold_nullifiers_with(&self.hasher, &self.spent, &nullifiers)
+                },
                 issuance_root: issuance_root(&self.hasher, &mints, &renounces),
                 amm_root: amm_root(&self.hasher, &amm),
                 chain_id: self.header.chain_id,
@@ -1128,8 +1136,11 @@ impl<H: NodeHasher> Ledger<H> {
         // Check against the unchanged state first, and only then commit.
         // Cloning the whole MMR and spent set before validating made every
         // block O(state), so chain replay was quadratic in its length.
+        // A nullifier repeated in the same block is refused like one already
+        // in the set: the set keeps one copy, so the root must fold it once.
+        let mut seen = std::collections::BTreeSet::new();
         for n in &block.nullifiers {
-            if self.spent.contains(n) {
+            if self.spent.contains(n) || !seen.insert(*n) {
                 return Err(LedgerError::DoubleSpend(*n));
             }
         }
@@ -1189,7 +1200,10 @@ impl<H: NodeHasher> Ledger<H> {
         for n in &block.nullifiers {
             self.spent.insert(*n);
         }
-        self.nullifiers = std::cell::OnceCell::new();
+        // The root validated above was folded over `spent` plus this block's
+        // nullifiers, which is now exactly `spent`: keep it instead of
+        // dropping the cache and re-folding on the next read.
+        self.nullifiers = std::cell::OnceCell::from(nullifier_root);
         self.validators = validators;
         for (node, key) in applied.keys {
             self.keys.insert(node, key);
@@ -1335,6 +1349,43 @@ mod tests {
             let expected = hasher.peak_bag(i + 1, &acc);
             assert_eq!(mmr.root(&hasher), expected, "size {}", i + 1);
         }
+    }
+
+    #[test]
+    fn the_cached_nullifier_root_matches_a_fresh_fold_after_every_block() {
+        let mut ledger = Ledger::new(TestHasher);
+        for round in 1u8..=6 {
+            let block = ledger
+                .draft(vec![], vec![[round; 32], [round + 100; 32]], vec![], vec![])
+                .expect("draft");
+            ledger.apply(&block).expect("apply");
+            assert_eq!(
+                ledger.nullifier_root(),
+                fold_nullifiers(ledger.hasher(), &ledger.spent),
+                "round {round}"
+            );
+            assert_eq!(ledger.header().nullifier_root, ledger.nullifier_root());
+        }
+        // A draft with no nullifiers reads the cache and still matches.
+        let empty = ledger.draft(vec![[1u8; 32]], vec![], vec![], vec![]).expect("draft");
+        assert_eq!(empty.header.nullifier_root, ledger.nullifier_root());
+    }
+
+    #[test]
+    fn a_nullifier_repeated_in_one_block_is_refused() {
+        let mut ledger = Ledger::new(TestHasher);
+        let mut block = ledger
+            .draft(vec![], vec![[9u8; 32]], vec![], vec![])
+            .expect("draft");
+        block.nullifiers.push([9u8; 32]);
+        block.header.nullifier_root = fold_nullifiers_with(&TestHasher, &ledger.spent, &block.nullifiers);
+        assert_eq!(
+            ledger.apply(&block),
+            Err(LedgerError::DoubleSpend([9u8; 32]))
+        );
+        assert!(!ledger.is_spent(&[9u8; 32]), "nothing was applied");
+        assert_eq!(ledger.header().height, 0);
+        assert_eq!(ledger.nullifier_root(), fold_nullifiers(&TestHasher, &ledger.spent));
     }
 
     #[test]

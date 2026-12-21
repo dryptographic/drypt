@@ -48,14 +48,18 @@ function routes(overrides: { asset?: Answer; staking?: Answer } = {}) {
   };
 }
 
-async function market(overrides: Parameters<typeof routes>[0]): Promise<string> {
+/** Mounts the Market screen and hands the root to `inspect`, then cleans up. */
+async function market<T = string>(
+  overrides: Parameters<typeof routes>[0],
+  inspect: (root: HTMLElement) => T = (root) => (root.textContent ?? "") as T,
+): Promise<T> {
   const dom = install();
   try {
     dom.serve(routes(overrides));
-    const root = dom.document.createElement("div");
-    mountTrade(root as unknown as HTMLElement);
+    const root = dom.document.createElement("div") as unknown as HTMLElement;
+    mountTrade(root);
     await dom.flush();
-    return root.textContent ?? "";
+    return inspect(root);
   } finally {
     dom.cleanup();
   }
@@ -71,4 +75,75 @@ test("a registry outage leaves the rewards card standing", async () => {
   const text = await market({ asset: { status: 500, json: {} } });
   assert.match(text, /Minted registry unreachable/, "the failed card names itself");
   assert.doesNotMatch(text, /Rewards unreachable/, "staking is untouched");
+});
+
+test("the stake sandbox is folded away and its buttons wait for a readable state", async () => {
+  await market({ staking: { status: 500, json: {} } }, (root) => {
+    const disclosure = root.querySelector("details.stake-disclosure");
+    assert.ok(disclosure, "the stake controls have their own disclosure");
+    assert.equal((disclosure as HTMLDetailsElement).open, false, "closed by default");
+    assert.equal(disclosure.querySelector("summary")?.textContent, "Stake (sandbox)");
+    const buttons = [...disclosure.querySelectorAll("button")] as HTMLButtonElement[];
+    const find = (label: string): HTMLButtonElement | undefined =>
+      buttons.find((button) => button.textContent === label);
+    for (const label of ["Freeze selected", "Claim all", "Advance"]) {
+      const button = find(label);
+      assert.ok(button, `${label} exists`);
+      assert.equal(button.disabled, true, `${label} waits for a readable state`);
+    }
+    assert.ok(find("Try again"), "a failed read offers a retry")
+    assert.doesNotMatch(root.textContent ?? "", /\(G0\)/, "no internal gate tag in the UI");
+  });
+});
+
+test("the stake controls are enabled once the sandbox answers", async () => {
+  await market({}, (root) => {
+    const disclosure = root.querySelector("details.stake-disclosure");
+    assert.ok(disclosure);
+    const claimAll = [...disclosure.querySelectorAll("button")].find(
+      (button) => button.textContent === "Claim all",
+    ) as HTMLButtonElement | undefined;
+    assert.ok(claimAll);
+    assert.equal(claimAll.disabled, false, "claim all is usable once the lane is read");
+  });
+});
+
+test("Reset pool never arms or fires without a pair", async () => {
+  const dom = install();
+  try {
+    const ammBodies: unknown[] = [];
+    const native = SANDBOX.asset.registered.assets[0];
+    dom.serve({
+      ...routes({}),
+      // One coin in the registry: no pair can be selected.
+      "/asset": () => ({
+        json: { assets: [native], marks: [], event: null, error: null },
+      }),
+      "/amm": (body: unknown) => {
+        ammBodies.push(body);
+        return { json: SANDBOX.amm.empty };
+      },
+    });
+    const root = dom.document.createElement("div") as unknown as HTMLElement;
+    mountTrade(root);
+    await dom.flush();
+    // With one coin in the registry no pair can be selected, so the guard
+    // must keep it in its innocent state and send nothing.
+    const reset = [...root.querySelectorAll("button")].find(
+      (button) => button.textContent === "Reset pool" || button.textContent === "erase the pool",
+    ) as HTMLButtonElement | undefined;
+    assert.ok(reset, "the reset control exists");
+    reset.click();
+    await dom.flush();
+    assert.equal(reset.textContent, "Reset pool", "the guard keeps the button from arming");
+    reset.click();
+    await dom.flush();
+    assert.equal(
+      ammBodies.some((body) => (body as { action?: string }).action === "reset"),
+      false,
+      "no reset request was sent",
+    );
+  } finally {
+    dom.cleanup();
+  }
 });

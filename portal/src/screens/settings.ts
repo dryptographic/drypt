@@ -3,10 +3,10 @@ import {
   createAccount,
   custodyInstalled,
   deleteProfile,
+  flushCustody,
   profileNames,
-  profileSlot,
   readVaultRecord,
-  SLOTS,
+  releaseCustody,
   switchProfile,
   VAULT_KEY,
 } from "../custody.ts";
@@ -33,6 +33,8 @@ import {
 } from "../rpc.ts";
 import { IDLE_CHOICES, loadSettings, saveSettings } from "../settings.ts";
 import { arm, el, message, nodeProblem, problem, screenHead } from "../ui.ts";
+import { changePassphrase, recoveryKit, restoreRecoveryKit } from "../vault-key.ts";
+import { loadWasmNode } from "../wasm.ts";
 
 /**
  * Settings: the vault's lock behavior, what the app shows, where it dials,
@@ -60,7 +62,7 @@ export function mountSettings(root: HTMLElement): () => void {
 
   const endpoint = el("input", {
     name: "endpoint",
-    placeholder: nodeEndpoint() || "the dev proxy",
+    placeholder: nodeEndpoint() || "the node this build talks to",
     value: current.nodeEndpoint,
     spellcheck: "false",
     autocomplete: "off",
@@ -98,9 +100,19 @@ export function mountSettings(root: HTMLElement): () => void {
     void (async () => {
       save.disabled = true;
       try {
+        const wanted = transport.value === "wasm" ? "wasm" : "http";
+        // The in-page node is loaded lazily: asking for it without the bundle
+        // would silently keep HTTP while Settings claimed wasm. Load it first
+        // and keep the old choice when it is missing.
+        if (wanted === "wasm" && !(await loadWasmNode())) {
+          transport.value = current.transport === "wasm" ? "http" : current.transport;
+          throw new Error(
+            "The in-page node bundle is not available. Rebuild it with `pnpm wasm`; the transport stays on HTTP.",
+          );
+        }
         const next = saveSettings({
           nodeEndpoint: endpoint.value.trim().replace(/\/+$/, ""),
-          transport: transport.value === "wasm" ? "wasm" : "http",
+          transport: wanted,
         });
         setEndpoint(next.nodeEndpoint);
         setTransport(next.transport);
@@ -222,12 +234,7 @@ export function mountSettings(root: HTMLElement): () => void {
         exportSlot.replaceChildren(problem("Nothing to export", "No vault is stored in this browser."));
         return;
       }
-      const kit = {
-        version: 1,
-        kind: "drypt-recovery",
-        exportedAt: new Date().toISOString(),
-        vault: record,
-      };
+      const kit = recoveryKit(record);
       const blob = new Blob([JSON.stringify(kit, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const link = el("a", { href: url, download: `drypt-recovery-${new Date().toISOString().slice(0, 10)}.json` });
@@ -237,6 +244,44 @@ export function mountSettings(root: HTMLElement): () => void {
         el("p", { class: "feedback" }, "Kit downloaded. It is only as safe, and as useful, as your passphrase."),
       );
     });
+    // Restores a kit over this browser's vault: the kit is the encrypted
+    // vault itself, written in place of the current record.
+    const kitInput = el("input", {
+      type: "file",
+      accept: "application/json,.json",
+      "aria-label": "Recovery kit file",
+    });
+    const restoreButton = el("button", { class: "button ghost", type: "button" }, "Restore a recovery kit");
+    const restoreFeedback = el("p", { class: "feedback", "aria-live": "polite" });
+    arm(
+      restoreButton,
+      () => {
+        const file = kitInput.files?.[0];
+        if (!file) return;
+        void (async () => {
+          try {
+            // Let any queued save finish, then drop the live custody: a write
+            // landing after the restore would seal the old vault over the kit.
+            await flushCustody();
+            releaseCustody();
+            restoreRecoveryKit(localStorage, await file.text());
+            restoreFeedback.textContent = "Kit restored. Reloading into unlock\u2026";
+            restoreFeedback.dataset.tone = "ok";
+            location.reload();
+          } catch (error) {
+            restoreFeedback.textContent = message(error);
+            restoreFeedback.dataset.tone = "error";
+          }
+        })();
+      },
+      "replace this vault",
+      () => {
+        if (kitInput.files?.[0]) return true;
+        restoreFeedback.textContent = "Choose a recovery kit file first.";
+        restoreFeedback.dataset.tone = "error";
+        return false;
+      },
+    );
     exportSlot.append(
       el(
         "p",
@@ -244,6 +289,71 @@ export function mountSettings(root: HTMLElement): () => void {
         "The kit is the encrypted vault itself: keep it somewhere durable. Restoring it needs the same passphrase, and the passphrase alone is not enough without it.",
       ),
       el("div", { class: "actions" }, exportButton),
+      el("div", { class: "form-row" }, el("label", { class: "field" }, el("span", {}, "Recovery kit file"), kitInput)),
+      el("div", { class: "actions" }, restoreButton),
+      restoreFeedback,
+    );
+  }
+
+  // Changing the passphrase re-seals the same vault under a fresh salt.
+  // Desktop vaults are sealed by the keychain master key, not a passphrase.
+  const passphraseSlot = el("div", { class: "slot" });
+  if (!isDesktop()) {
+    const currentPass = el("input", {
+      name: "current-passphrase",
+      type: "password",
+      autocomplete: "current-password",
+      "aria-label": "Current passphrase",
+    });
+    const nextPass = el("input", {
+      name: "new-passphrase",
+      type: "password",
+      autocomplete: "new-password",
+      "aria-label": "New passphrase",
+    });
+    const confirmPass = el("input", {
+      name: "confirm-passphrase",
+      type: "password",
+      autocomplete: "new-password",
+      "aria-label": "Confirm new passphrase",
+    });
+    const changeButton = el("button", { class: "button", type: "button" }, "Change passphrase");
+    const changeFeedback = el("p", { class: "feedback", "aria-live": "polite" });
+    changeButton.addEventListener("click", () => {
+      void (async () => {
+        if (nextPass.value !== confirmPass.value) {
+          changeFeedback.textContent = "The new passphrases do not match.";
+          changeFeedback.dataset.tone = "error";
+          return;
+        }
+        changeButton.disabled = true;
+        changeFeedback.textContent = "Re-sealing the vault\u2026";
+        delete changeFeedback.dataset.tone;
+        try {
+          await changePassphrase(localStorage, currentPass.value, nextPass.value);
+          currentPass.value = "";
+          nextPass.value = "";
+          confirmPass.value = "";
+          changeFeedback.textContent = "Passphrase changed. Your next unlock uses the new one.";
+          changeFeedback.dataset.tone = "ok";
+        } catch (error) {
+          changeFeedback.textContent = message(error);
+          changeFeedback.dataset.tone = "error";
+        } finally {
+          changeButton.disabled = false;
+        }
+      })();
+    });
+    passphraseSlot.append(
+      el(
+        "div",
+        { class: "form-row" },
+        el("label", { class: "field" }, el("span", {}, "Current passphrase"), currentPass),
+        el("label", { class: "field" }, el("span", {}, "New passphrase"), nextPass),
+        el("label", { class: "field" }, el("span", {}, "Confirm new passphrase"), confirmPass),
+      ),
+      el("div", { class: "actions" }, changeButton),
+      changeFeedback,
     );
   }
 
@@ -288,30 +398,6 @@ export function mountSettings(root: HTMLElement): () => void {
 
   const profilesSlot = el("div", { class: "slot" });
   if (custodyInstalled()) {
-    /** Downloads one profile's sealed slots: restorable only with the same key. */
-    const exportProfile = (name: string): void => {
-      const slots: Record<string, string> = {};
-      for (const slot of SLOTS) {
-        const raw = profileSlot(name, slot);
-        if (raw !== null) slots[slot] = raw;
-      }
-      const kit = {
-        version: 1,
-        kind: "drypt-profile",
-        exportedAt: new Date().toISOString(),
-        profile: name,
-        slots,
-      };
-      const blob = new Blob([JSON.stringify(kit, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const safe = name.replace(/[^a-z0-9_-]+/gi, "-");
-      const link = el("a", {
-        href: url,
-        download: `drypt-profile-${safe}-${new Date().toISOString().slice(0, 10)}.json`,
-      });
-      link.click();
-      URL.revokeObjectURL(url);
-    };
     const paint = (): void => {
       const active = activeProfile();
       const list = el("ul", { class: "notes" });
@@ -327,15 +413,9 @@ export function mountSettings(root: HTMLElement): () => void {
         use.addEventListener("click", () => {
           if (switchProfile(name)) location.reload();
         });
-        const exportButton = el(
-          "button",
-          { class: "copy", type: "button", "aria-label": `Export ${label}` },
-          "export",
-        );
-        exportButton.addEventListener("click", () => exportProfile(name));
         const remove = el(
           "button",
-          { class: "copy", type: "button", "aria-label": `Delete ${label}` },
+          { class: "copy danger", type: "button", "aria-label": `Delete ${label}` },
           "remove",
         );
         remove.disabled = isActive;
@@ -349,7 +429,6 @@ export function mountSettings(root: HTMLElement): () => void {
             { class: "note-row" },
             el("span", { class: "grow" }, isActive ? `${label} · active` : label),
             use,
-            exportButton,
             remove,
           ),
         );
@@ -369,7 +448,7 @@ export function mountSettings(root: HTMLElement): () => void {
         el(
           "p",
           { class: "card-note" },
-          "An export holds that profile's sealed data: it is only restorable with the same key or passphrase. Deleting without one is permanent.",
+          "Every account lives in the same encrypted vault and travels together in the recovery kit. Deleting an account without a kit is permanent.",
         ),
         el("div", { class: "actions" }, add),
         note,
@@ -453,6 +532,9 @@ export function mountSettings(root: HTMLElement): () => void {
     el("section", { class: "card" }, el("h2", {}, "Accounts"), profilesSlot),
     el("section", { class: "card" }, el("h2", {}, "Watch-only"), watchSlot),
     el("section", { class: "card" }, el("h2", {}, "Recovery"), exportSlot),
+    ...(isDesktop()
+      ? []
+      : [el("section", { class: "card form" }, el("h2", {}, "Passphrase"), passphraseSlot)]),
     el(
       "section",
       { class: "card" },

@@ -163,6 +163,16 @@ export function mountTrade(root: HTMLElement): () => void {
   const stakeButton = el("button", { class: "button", type: "button" }, "Freeze selected");
   const claimAllButton = el("button", { class: "button ghost", type: "button" }, "Claim all");
   const advanceButton = el("button", { class: "button ghost", type: "button" }, "Advance");
+  // The stake lane is sandbox accounting until the protocol stake lands: the
+  // buttons wait for a readable state instead of firing into a failed load.
+  const setStakeButtons = (): void => {
+    stakeButton.disabled = stakeState === null || stakePicks.size === 0;
+    claimAllButton.disabled = stakeState === null;
+    advanceButton.disabled = stakeState === null;
+  };
+  stakeButton.disabled = true;
+  claimAllButton.disabled = true;
+  advanceButton.disabled = true;
   // One feedback line per card: a swap refusal must not appear under the
   // liquidity forms (or the reverse).
   const feedback = el("p", { class: "feedback", "aria-live": "polite" });
@@ -862,7 +872,7 @@ export function mountTrade(root: HTMLElement): () => void {
           el(
             "span",
             { class: `chip ${pool.pool.shares === "0" ? "idle" : "ok"}` },
-            pool.pool.shares === "0" ? "no liquidity" : "ownerless",
+            pool.pool.shares === "0" ? "no liquidity" : "ownerless · sandbox",
           ),
         ),
         gauge,
@@ -1094,9 +1104,14 @@ export function mountTrade(root: HTMLElement): () => void {
     resetButton,
     () => {
       const pair = currentPair();
-      void run(pair ? { action: "reset", asset_a: pair.a, asset_b: pair.b } : { action: "reset" }, feedback);
+      if (!pair) {
+        refuse(feedback, "Pick two different assets.");
+        return;
+      }
+      void run({ action: "reset", asset_a: pair.a, asset_b: pair.b }, feedback);
     },
     "erase the pool",
+    () => currentPair() !== null,
   );
 
   /** Decrypts every mark once and refreshes the cards that show it. */
@@ -1210,7 +1225,7 @@ export function mountTrade(root: HTMLElement): () => void {
       chosen.length === 0
         ? "Pick one or more notes: each freezes whole."
         : `${chosen.length} note${chosen.length === 1 ? "" : "s"} · ${amountOf(stakeAsset, total.toString())} freezes`;
-    stakeButton.disabled = chosen.length === 0;
+    setStakeButtons();
   }
 
   /**
@@ -1273,6 +1288,7 @@ export function mountTrade(root: HTMLElement): () => void {
    * its own unlock height; Claim all walks the lane.
    */
   function renderStaking(): void {
+    setStakeButtons();
     if (!stakeState) {
       stakeSlot.replaceChildren(
         stakeError
@@ -1405,7 +1421,11 @@ export function mountTrade(root: HTMLElement): () => void {
       "section",
       { class: "card form" },
       el("h2", {}, "Pair"),
-      el("p", { class: "card-note" }, "Pools are keyed by the canonical pair, so either order names the same reserves."),
+      el(
+        "p",
+        { class: "card-note" },
+        "Pools are keyed by the canonical pair, so either order names the same reserves. The pools on this screen are the node's sandbox; the coin page also shows the pools a block enforces.",
+      ),
       el(
         "div",
         { class: "form-row" },
@@ -1429,7 +1449,6 @@ export function mountTrade(root: HTMLElement): () => void {
       swapFeedback,
       el("div", { class: "actions" }, swapButton),
     ),
-    stakeSlot,
     el(
       "section",
       { class: "card form" },
@@ -1437,18 +1456,29 @@ export function mountTrade(root: HTMLElement): () => void {
       el(
         "p",
         { class: "card-note" },
-        "A frozen note earns the fee the pool routes to stakers of its coin. It starts earning after an age gate, and its principal unlocks after the unbond. Whole notes freeze, one or several at a time: a staked note is marked frozen in this vault and cannot be sent. The node does not move it yet, so the reward lane is accounting until the protocol stake lands with the proofs (G0). The sandbox advances block height by hand; a node follows the chain.",
+        "Freezing a note earns it the fee the pool routes to stakers of its coin. Whole notes freeze, one or several at a time: a staked note is marked frozen in this vault and cannot be sent.",
       ),
       el(
-        "div",
-        { class: "form-row" },
-        el("label", { class: "field" }, el("span", {}, "Your coins"), stakeSearch),
-        el("label", { class: "field" }, el("span", {}, "Block height"), heightInput),
+        "details",
+        { class: "watch-disclosure stake-disclosure" },
+        el("summary", {}, "Stake (sandbox)"),
+        el(
+          "p",
+          { class: "card-note" },
+          "Staking on the node is not wired yet: this panel runs the sandbox reward account. Whole notes freeze, one or several at a time. The sandbox advances block height by hand; a node follows the chain.",
+        ),
+        el(
+          "div",
+          { class: "form-row" },
+          el("label", { class: "field" }, el("span", {}, "Your coins"), stakeSearch),
+          el("label", { class: "field" }, el("span", {}, "Block height"), heightInput),
+        ),
+        stakePicker,
+        stakeChosen,
+        el("div", { class: "actions" }, stakeButton, claimAllButton, advanceButton),
+        stakeFeedback,
+        stakeSlot,
       ),
-      stakePicker,
-      stakeChosen,
-      el("div", { class: "actions" }, stakeButton, claimAllButton, advanceButton),
-      stakeFeedback,
     ),
     el(
       "section",

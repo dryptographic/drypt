@@ -10,7 +10,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { NODE_API } from "../src/rpc.ts";
 import {
+  PROTOCOL_VERSION,
   assetRequest,
   assetsRequest,
   blockRequest,
@@ -28,6 +30,7 @@ import {
 
 type Fixture = {
   protocol: string;
+  api_level: number;
   requests: Record<string, unknown>;
   responses: Record<string, unknown>;
 };
@@ -72,6 +75,11 @@ test("the portal speaks the contract's protocol version", () => {
   const response = decodeResponse(fixture.responses.status);
   assert.ok("status" in response);
   assert.equal(response.status.protocol, fixture.protocol);
+  assert.equal(PROTOCOL_VERSION, fixture.protocol);
+});
+
+test("the portal needs the API level the contract advertises", () => {
+  assert.equal(NODE_API, fixture.api_level);
 });
 
 test("a missing note, block or asset is a valid null answer", () => {

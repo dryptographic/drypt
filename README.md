@@ -118,7 +118,7 @@ In a second shell:
 
 ```sh
 curl -s http://127.0.0.1:8787/health
-curl -s http://127.0.0.1:8787/rpc -d '{"method":"status"}'
+curl -s http://127.0.0.1:8787/rpc -H 'Content-Type: application/json' -d '{"method":"status"}'
 ```
 
 `--data-dir` makes the state durable: `<data-dir>/blocks.log` is the chain and

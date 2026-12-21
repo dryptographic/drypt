@@ -22,7 +22,12 @@ import { mountVaultGate } from "./vault-gate";
 import { mountIdentityGate } from "./identity-gate";
 import { createIdleLock, idleMsFor, lockNow, type IdleLock } from "./lock";
 import { mountPalette } from "./palette";
+import { paletteItems, pickPaletteItem, type PaletteAction } from "./commands";
 import { loadSettings, subscribeSettings, takeLegacyNodeToken } from "./settings";
+import { configureNode } from "./node-config";
+import { loadIdentity } from "./identity";
+import { readVaultRecord } from "./custody";
+import { recoveryKit } from "./vault-key";
 import { el } from "./ui";
 import { createNavigation } from "./navigation";
 import { createSwipeNav } from "./swipe-nav";
@@ -97,7 +102,7 @@ function bootFailure(error: unknown): void {
           { class: "notice notice-error", role: "alert" },
           el("strong", {}, "The portal did not boot"),
           el("span", {}, detail),
-          el("span", {}, "Open devtools (⌥⌘I) for the full stack."),
+          el("span", {}, "Open the developer console for the full stack."),
         ),
       ),
     ),
@@ -160,22 +165,89 @@ const lockButton = el(
 );
 lockButton.addEventListener("click", lockNow);
 
+// One short-lived sentence for palette actions (the command itself closes the
+// palette, so its result needs somewhere to land).
+const statusLine = el("p", { class: "shell-status", role: "status", "aria-live": "polite" });
+let statusTimer = 0;
+function announce(text: string): void {
+  statusLine.textContent = text;
+  window.clearTimeout(statusTimer);
+  statusTimer = window.setTimeout(() => {
+    if (statusLine.textContent === text) statusLine.textContent = "";
+  }, 4_000);
+}
+
+/** The palette's actions: each returns a sentence to announce, or null. */
+const paletteActions: PaletteAction[] = [
+  {
+    id: "action:lock",
+    label: "Lock the vault",
+    run: () => {
+      lockNow();
+      return null;
+    },
+  },
+  {
+    id: "action:copy-address",
+    label: "Copy my address",
+    run: async () => {
+      const identity = loadIdentity();
+      if (!identity) return "No address in this profile yet: claim a handle first.";
+      try {
+        await navigator.clipboard.writeText(JSON.stringify(identity.address));
+        return "Address copied.";
+      } catch {
+        return "The clipboard is not available here.";
+      }
+    },
+  },
+  {
+    id: "action:replay-tour",
+    label: "Replay the tour",
+    run: () => {
+      showTour();
+      return null;
+    },
+  },
+  {
+    id: "action:export-kit",
+    label: "Download recovery kit",
+    run: () => {
+      const record = readVaultRecord();
+      if (!record) return "No vault is stored in this browser.";
+      const blob = new Blob([JSON.stringify(recoveryKit(record), null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const link = el("a", {
+        href: url,
+        download: `drypt-recovery-${new Date().toISOString().slice(0, 10)}.json`,
+      });
+      link.click();
+      URL.revokeObjectURL(url);
+      return "Recovery kit downloaded.";
+    },
+  },
+];
+
 const palette = mountPalette(
-  [
-    ...screens
-      .filter((screen) => !screen.hidden)
-      .map((screen) => ({
-        id: `screen:${screen.id}`,
-        label: screen.label,
-        group: screen.group,
-      })),
-    { id: "action:lock", label: "Lock the vault", group: "Action" },
-  ],
+  paletteItems(
+    screens.filter((screen) => !screen.hidden),
+    paletteActions,
+  ),
   (item) => {
-    if (item.id === "action:lock") lockNow();
-    else if (item.id.startsWith("screen:")) location.hash = `#/${item.id.slice("screen:".length)}`;
+    void pickPaletteItem(item, {
+      screens: screens.filter((screen) => !screen.hidden),
+      actions: paletteActions,
+      navigate: (hash) => {
+        location.hash = hash;
+      },
+    }).then((announcement) => {
+      if (announcement) announce(announcement);
+    });
   },
 );
+
 
 // Keyboard users land on the screen, not the header: a real button, because
 // a hash link would go through the router and navigate.
@@ -210,6 +282,7 @@ const shell = el(
     lockButton,
   ),
   el("div", { class: "shell-body" }, rail, screenRoot),
+  statusLine,
   el(
     "footer",
     { class: "foot" },
@@ -406,31 +479,22 @@ function armAutoLock(): void {
  */
 async function boot(): Promise<void> {
   const preferences = loadSettings();
-  // The desktop sidecar is spawned with a per-launch bearer token; send it
-  // before the first request, or every node call would be a 401.
   try {
-    const token = await nodeToken();
-    if (token) setAuthToken(token);
-  } catch (error) {
-    console.error("drypt: node token", error);
-  }
-  try {
-    const settings = await desktopSettings();
-    if (settings) setEndpoint(settings.node_endpoint);
-    if (preferences.nodeEndpoint) setEndpoint(preferences.nodeEndpoint);
-    // A token saved by an older build leaves localStorage here: the desktop
-    // moves it to the keychain, the browser keeps it for this session only.
-    const legacyToken = takeLegacyNodeToken();
-    if (isDesktop()) {
-      const stored = await getSecret("node.token");
-      if (stored) {
-        setAuthToken(stored);
-      } else if (legacyToken && (await setSecret("node.token", legacyToken))) {
-        setAuthToken(legacyToken);
-      }
-    } else if (legacyToken) {
-      setAuthToken(legacyToken);
-    }
+    // The per-launch sidecar token and the shell's resolved endpoint win over
+    // anything stored: see node-config.ts.
+    await configureNode(
+      {
+        launchToken: nodeToken,
+        shellSettings: desktopSettings,
+        isDesktop,
+        storedToken: () => getSecret("node.token"),
+        storeToken: (token) => setSecret("node.token", token),
+        legacyToken: takeLegacyNodeToken,
+        setAuthToken,
+        setEndpoint,
+      },
+      preferences,
+    );
     if (preferences.transport === "wasm" || import.meta.env.VITE_DRYPT_TRANSPORT === "wasm") {
       try {
         if (await loadWasmNode()) setTransport("wasm");

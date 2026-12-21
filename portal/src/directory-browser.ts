@@ -12,7 +12,22 @@ import { shortHex } from "./format.ts";
 import { directory, type HandleEntry } from "./rpc.ts";
 import { el, message } from "./ui.ts";
 
-export function directoryBrowser(onPick: (entry: HandleEntry) => void): HTMLElement {
+export type DirectoryBrowser = {
+  /** The directory card. */
+  element: HTMLElement;
+  /** Asks the node for the directory now; the Refresh button calls it too. */
+  load: () => Promise<void>;
+};
+
+/**
+ * Builds the directory card. By default it asks the node at once; a screen
+ * that should not reach for public node state while the wallet is locked
+ * passes `{ autoLoad: false }` and calls `load()` itself.
+ */
+export function directoryBrowser(
+  onPick: (entry: HandleEntry) => void,
+  options: { autoLoad?: boolean } = {},
+): DirectoryBrowser {
   const filter = el("input", {
     name: "handle-filter",
     placeholder: "@name or part of one",
@@ -94,20 +109,23 @@ export function directoryBrowser(onPick: (entry: HandleEntry) => void): HTMLElem
 
   filter.addEventListener("input", paint);
   refresh.addEventListener("click", () => void load());
-  void load();
+  if (options.autoLoad !== false) void load();
 
-  return el(
-    "section",
-    { class: "card form directory" },
-    el("h2", {}, "People"),
-    el(
-      "p",
-      { class: "card-note" },
-      "Every @handle this node knows. Names are public; the key beside one is what you verify before paying it.",
+  return {
+    element: el(
+      "section",
+      { class: "card form directory" },
+      el("h2", {}, "People"),
+      el(
+        "p",
+        { class: "card-note" },
+        "Every @handle this node knows. Names are public; the key beside one is what you verify before paying it.",
+      ),
+      el("label", { class: "field" }, el("span", {}, "Filter"), filter),
+      count,
+      list,
+      el("div", { class: "actions" }, refresh),
     ),
-    el("label", { class: "field" }, el("span", {}, "Filter"), filter),
-    count,
-    list,
-    el("div", { class: "actions" }, refresh),
-  );
+    load,
+  };
 }

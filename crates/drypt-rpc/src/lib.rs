@@ -31,7 +31,8 @@ pub const DOMAIN_RECEIVE_CARD: &[u8] = b"drypt/wallet/receive-card/v0";
 /// otherwise ASCII letters, digits or `_`. The node and the wallet both call
 /// this, so a signature always covers the same spelling.
 pub fn normalize_handle(raw: &str) -> Option<String> {
-    let handle = raw.trim().trim_start_matches('@').to_ascii_lowercase();
+    let trimmed = raw.trim();
+    let handle = trimmed.strip_prefix('@').unwrap_or(trimmed).to_ascii_lowercase();
     let mut chars = handle.chars();
     let first = chars.next()?;
     if !first.is_ascii_lowercase() || !(MIN_HANDLE..=MAX_HANDLE).contains(&handle.len()) {
@@ -517,7 +518,7 @@ mod tests {
         ] {
             assert_eq!(normalize_handle(raw).as_deref(), Some(want), "{raw}");
         }
-        for bad in ["", "@", "ab", "1alice", "al ice", "alice!", &"a".repeat(MAX_HANDLE + 1)] {
+        for bad in ["", "@", "ab", "1alice", "al ice", "alice!", "@@alice", &"a".repeat(MAX_HANDLE + 1)] {
             assert_eq!(normalize_handle(bad), None, "{bad:?}");
         }
         assert!(normalize_handle(&format!("a{}", "b".repeat(MAX_HANDLE - 1))).is_some());

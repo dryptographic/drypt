@@ -10,6 +10,7 @@ import {
   type MintedNote,
 } from "../rpc";
 import { custodyValue, setCustodyValue } from "../custody.ts";
+import { appendHistory } from "../history.ts";
 import { addNote, loadNotes, saveNotes } from "../notes.ts";
 import {
   addressOf,
@@ -1035,6 +1036,18 @@ export function mountAssets(root: HTMLElement): () => void {
 
       result = { view: created, mark: markPublished, warnings, pool: position };
       step = 4;
+      // The activity ledger gets the mint as a receipt: Home and the Wallet read
+      // it from custody, so the coin stays visible after the page closes.
+      try {
+        appendHistory({
+          kind: "mint",
+          at: Date.now(),
+          asset: created.id,
+          amount: units,
+        });
+      } catch (error) {
+        warnings.push(`The mint could not be recorded in activity: ${message(error)}`);
+      }
       say(
         position ? `Minted. ${formatWad(position.shares)} pool shares are yours.` : "Minted. Your mark is ready.",
         "ok",

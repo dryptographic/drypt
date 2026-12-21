@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  appendHistory,
   clearHistory,
   loadHistory,
   MAX_ENTRIES,
@@ -93,4 +94,22 @@ test("record puts the newest first and enforces the cap", () => {
 
 test("clearHistory empties the list", () => {
   assert.deepEqual(clearHistory(), []);
+});
+
+test("appendHistory adds a mint to the stored ledger, newest first", () => {
+  const storage = new MemoryStorage();
+  saveHistory([SEND], storage);
+  const mint: HistoryEntry = {
+    kind: "mint",
+    at: SEND.at + 1,
+    asset: "11".repeat(32),
+    amount: "1000000",
+  };
+  appendHistory(mint, storage);
+  appendHistory({ ...mint, at: SEND.at + 2, amount: "2000000" }, storage);
+  assert.deepEqual(loadHistory(storage), [
+    { ...mint, at: SEND.at + 2, amount: "2000000" },
+    mint,
+    SEND,
+  ]);
 });

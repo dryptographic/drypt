@@ -49,7 +49,7 @@ import {
   walletSession,
 } from "../session.ts";
 import { handleSearch } from "../handle-search.ts";
-import { directoryBrowser } from "../directory-browser.ts";
+import { directoryBrowser, type DirectoryBrowser } from "../directory-browser.ts";
 import { arm, copyControl, el, message, problem, screenHead, spinner } from "../ui.ts";
 import { signReceive, verifyReceive, type WasmWallet, type WasmWatch } from "../wasm.ts";
 import { decodeReceiveCard, encodeReceiveCard } from "../receive-card.ts";
@@ -293,8 +293,14 @@ function walletCards(
   let sendCard: HTMLElement | null = null;
   /** The people directory; hidden with Send because picking fills its fields. */
   let peopleCard: HTMLElement | null = null;
+  /** The people directory's controller, so it loads only once a wallet is open. */
+  let directory: DirectoryBrowser | null = null;
+  /** Whether the directory has been asked for yet. */
+  let directoryLoaded = false;
   /** The import form; hidden while watching, which cannot import. */
   let importCard: HTMLElement | null = null;
+  /** The notes list card; hidden with the rest of the money while locked. */
+  let activityCard: HTMLElement | null = null;
   /** The last signed card, reused while its second and handle are unchanged. */
   let lastCard: { key: string; text: string } | null = null;
   let notes: StoredNote[] = loadNotes();
@@ -370,11 +376,25 @@ function walletCards(
     renderContacts();
     renderActivity();
     send.disabled = !wallet || notes.length === 0;
+    // Until a phrase (or a watch) is in this session, only the unlock card is
+    // shown: nothing a locked wallet has not earned is laid out below it.
+    const locked = !wallet && !watch;
+    receiveSlot.hidden = locked;
+    holdingsSlot.hidden = locked;
+    activitySlot.hidden = locked;
+    contactsSlot.hidden = locked;
+    if (activityCard) activityCard.hidden = locked;
     // A watch has no spend path, so the whole Send card goes away rather
-    // than sitting there disabled.
-    if (sendCard) sendCard.hidden = watch !== null;
-    if (peopleCard) peopleCard.hidden = watch !== null;
-    if (importCard) importCard.hidden = watch !== null;
+    // than sitting there disabled; the directory goes with it.
+    if (sendCard) sendCard.hidden = locked || watch !== null;
+    if (peopleCard) peopleCard.hidden = locked || watch !== null;
+    if (importCard) importCard.hidden = locked || watch !== null;
+    // The directory is public node state, asked for on the first full unlock
+    // rather than while the wallet is locked or read-only.
+    if (wallet && !directoryLoaded && directory) {
+      directoryLoaded = true;
+      void directory.load();
+    }
   }
 
   /** The unlock card, or the portfolio once a phrase (or a watch) is in this session. */
@@ -626,7 +646,7 @@ function walletCards(
         unlock !== undefined
           ? `frozen · unlocks at ${unlock}`
           : note
-            ? describe(state, amountNumber)
+            ? describe(state, (asset, raw) => (masked() ? "•••" : amountNumber(asset, raw)))
             : "checking…",
       );
       if (unlock !== undefined) status.dataset.tone = "warn";
@@ -646,7 +666,7 @@ function walletCards(
       } else {
         const remove = el(
           "button",
-          { class: "copy", type: "button", "aria-label": `Stop tracking ${shortHex(commitment)}` },
+          { class: "copy danger", type: "button", "aria-label": `Stop tracking ${shortHex(commitment)}` },
           "remove",
         );
         remove.addEventListener("click", () => store.untrack(commitment));
@@ -666,9 +686,9 @@ function walletCards(
       const state = opened.get(note.commitment);
       const label =
         state?.kind === "held"
-          ? `${shortHex(note.commitment)} · ${amountText(state.note.asset, state.note.amount)}`
+          ? `${shortHex(note.commitment)} · ${masked() ? "•••" : amountText(state.note.asset, state.note.amount)}`
           : state?.kind === "watched"
-            ? `${shortHex(note.commitment)} · ${amountText(state.asset, state.amount)}`
+            ? `${shortHex(note.commitment)} · ${masked() ? "•••" : amountText(state.asset, state.amount)}`
             : shortHex(note.commitment);
       noteSelect.append(el("option", { value: note.commitment }, label));
     }
@@ -681,7 +701,7 @@ function walletCards(
   function removeControl(commitment: string): HTMLElement {
     const button = el(
       "button",
-      { class: "copy", type: "button", "aria-label": `Forget ${shortHex(commitment)}` },
+      { class: "copy danger", type: "button", "aria-label": `Forget ${shortHex(commitment)}` },
       "remove",
     );
     const forget = (): void => {
@@ -992,7 +1012,7 @@ function walletCards(
       });
       const remove = el(
         "button",
-        { class: "copy", type: "button", "aria-label": `Remove ${contact.label}` },
+        { class: "copy danger", type: "button", "aria-label": `Remove ${contact.label}` },
         "remove",
       );
       remove.addEventListener("click", () => {
@@ -1065,7 +1085,7 @@ function walletCards(
           "li",
           { class: "note-row" },
           el("span", { class: "chip ok" }, entry.kind),
-          el("span", { class: "grow" }, amountText(entry.asset, entry.amount)),
+          el("span", { class: "grow" }, masked() ? "•••" : amountText(entry.asset, entry.amount)),
           el("span", { class: "note-status", title: when }, detail || when),
         ),
       );
@@ -1464,10 +1484,11 @@ function walletCards(
     reviewSlot,
   );
 
-  peopleCard = directoryBrowser(pickHandle);
+  directory = directoryBrowser(pickHandle, { autoLoad: false });
+  peopleCard = directory.element;
   // `render` already ran before this card existed; a watch has no Send form
-  // for a pick to fill.
-  peopleCard.hidden = watch !== null;
+  // for a pick to fill, and a locked wallet shows only its unlock card.
+  peopleCard.hidden = wallet === null || watch !== null;
 
   importCard = el(
     "div",
@@ -1483,7 +1504,7 @@ function walletCards(
   );
   importCard.hidden = watch !== null;
 
-  const activityCard = el(
+  activityCard = el(
     "section",
     { class: "card form" },
     el("h2", {}, "Activity"),
@@ -1493,14 +1514,20 @@ function walletCards(
     notesFeedback,
   );
 
-  // Receive first, then what you hold, then its record: Send is the heaviest
-  // form and follows the things a new wallet actually needs.
+  // Every card now exists: paint the locked/unlocked visibility (and load the
+  // people directory once a full wallet is open). The earlier render ran before
+  // the cards were built, so it could not hide them.
+  render();
+
+  // Receive first, then what you hold, then Send: the notes list and the
+  // activity ledger are the record that follows a payment.
   return [
     sessionSlot,
     receiveSlot,
     holdingsSlot,
-    activityCard,
     sendCard,
+    activityCard,
+    activitySlot,
     contactsSlot,
     peopleCard,
   ];
