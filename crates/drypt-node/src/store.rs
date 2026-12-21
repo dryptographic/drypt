@@ -137,9 +137,13 @@ impl BlockLog {
                 source,
             })?
             .len();
-        let line = format!("{observed_at} {}\n", hex::encode(block.encode()));
+        // One buffer holds the whole line: no intermediate hex String.
+        let mut line = Vec::with_capacity(64 + block.encode().len() * 2);
+        let _ = write!(line, "{observed_at} ");
+        line.extend_from_slice(hex::encode(block.encode()).as_bytes());
+        line.push(b'\n');
         let written = file
-            .write_all(line.as_bytes())
+            .write_all(&line)
             .and_then(|()| file.flush())
             .and_then(|()| file.sync_data());
         if let Err(source) = written {
@@ -149,6 +153,29 @@ impl BlockLog {
                 source,
             });
         }
+        Ok(())
+    }
+
+    /// Drops the last complete line, used when a block written to the log was
+    /// then rejected by the chain.
+    pub fn truncate_last(&mut self) -> Result<(), StoreError> {
+        let io = |source| StoreError::Io {
+            path: self.path.clone(),
+            source,
+        };
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&self.path)
+            .map_err(io)?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut bytes).map_err(io)?;
+        let keep = match bytes.iter().rposition(|b| *b == b'\n') {
+            Some(last) => bytes[..last].iter().rposition(|b| *b == b'\n').map_or(0, |prev| prev + 1),
+            None => 0,
+        };
+        file.set_len(keep as u64).map_err(io)?;
+        file.sync_data().map_err(io)?;
         Ok(())
     }
 

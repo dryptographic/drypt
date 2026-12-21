@@ -143,6 +143,7 @@ const desktopCipher: CustodyCipher = {
 export function mountVaultGate(): Promise<void> {
   return new Promise((resolve) => {
     const passphrase = el("input", {
+      id: "gate-passphrase",
       name: "passphrase",
       type: "password",
       autocomplete: "current-password",
@@ -150,12 +151,16 @@ export function mountVaultGate(): Promise<void> {
       "aria-label": "Vault passphrase",
     });
     const confirm = el("input", {
+      id: "gate-confirm",
       name: "confirm",
       type: "password",
       autocomplete: "new-password",
       placeholder: "confirm passphrase",
       "aria-label": "Confirm passphrase",
     });
+    // A placeholder disappears once you type: the field keeps a visible name.
+    const passphraseLabel = el("label", { class: "gate-label", for: "gate-passphrase" }, "Passphrase");
+    const confirmLabel = el("label", { class: "gate-label", for: "gate-confirm" }, "Confirm passphrase");
     const submit = el("button", { class: "button", type: "submit" }, "Unlock");
     const form = el("form", { class: "gate-form" });
     // A hidden username lets password managers pair the passphrase with the
@@ -489,7 +494,7 @@ export function mountVaultGate(): Promise<void> {
         lede.textContent =
           "Your passphrase decrypts this browser's notes and issuer keys. It never leaves the page.";
         passphrase.autocomplete = "current-password";
-        form.append(passphrase, submit);
+        form.append(passphraseLabel, passphrase, submit);
         offerWebReset();
         passphrase.focus();
       } else {
@@ -499,7 +504,7 @@ export function mountVaultGate(): Promise<void> {
         submit.textContent = "Create vault";
         passphrase.autocomplete = "new-password";
         confirm.autocomplete = "new-password";
-        form.append(passphrase, confirm, submit);
+        form.append(passphraseLabel, passphrase, confirmLabel, confirm, submit);
         offerRestore();
         passphrase.focus();
       }

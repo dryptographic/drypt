@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
+use std::sync::Arc;
 
 /// A 32-byte hash output.
 pub type Node = [u8; 32];
@@ -46,8 +47,10 @@ pub fn peak_heights(size: u64) -> Vec<u32> {
 }
 
 /// One mountain: a perfect binary Merkle tree stored level by level.
-/// `levels[0]` are leaves; the last level holds the root.
-type Peak = Vec<Vec<Node>>;
+/// `levels[0]` are leaves; the last level holds the root. Leaves are shared
+/// behind an `Arc` so cloning the MMR (done per block) copies pointers, not
+/// every leaf.
+type Peak = Vec<Arc<Vec<Node>>>;
 
 /// Append-only Merkle Mountain Range.
 #[derive(Clone, Debug, Default)]
@@ -69,26 +72,30 @@ impl Mmr {
     /// Append a leaf payload and return its leaf index.
     pub fn append<H: NodeHasher>(&mut self, hasher: &H, payload: &[u8]) -> u64 {
         let leaf = hasher.leaf(payload);
-        self.peaks.push(vec![vec![leaf]]);
+        self.peaks.push(vec![Arc::new(vec![leaf])]);
         while self.peaks.len() >= 2 {
             let n = self.peaks.len();
             if self.peaks[n - 2].len() != self.peaks[n - 1].len() {
                 break;
             }
             let right = self.peaks.pop().expect("checked len");
-            let left = self.peaks.pop().expect("checked len");
-            let mut leaves = left[0].clone();
-            leaves.extend_from_slice(&right[0]);
-            let mut levels = vec![leaves];
-            while levels.last().expect("non-empty").len() > 1 {
-                let prev = levels.last().expect("non-empty");
-                let next: Vec<Node> = prev
-                    .chunks_exact(2)
-                    .map(|pair| hasher.inner(&pair[0], &pair[1]))
-                    .collect();
-                levels.push(next);
+            let left = self.peaks.last_mut().expect("checked len");
+            // Two perfect trees of equal size merge by concatenating every
+            // level, then folding the two roots into a new one. The left
+            // mountain's hashes are reused as-is: rebuilding every level from
+            // the concatenated leaves made a merge O(2^k) hashes, this is O(k).
+            // Only the two roots are hashed: the merged mountain's inner nodes
+            // are exactly the left's and the right's, concatenated per level.
+            let root = hasher.inner(&left.last().expect("non-empty")[0], &right.last().expect("non-empty")[0]);
+            let height = right.len();
+            let base = left.len();
+            for (level, nodes) in right.into_iter().enumerate() {
+                let target = &mut left[base - height + level];
+                // Copy-on-write: a shared leaf level is copied once, here, and
+                // then every later clone shares it again.
+                Arc::make_mut(target).extend_from_slice(&nodes);
             }
-            self.peaks.push(levels);
+            left.push(Arc::new(vec![root]));
         }
         self.size += 1;
         self.size - 1
@@ -705,6 +712,34 @@ fn fold_nullifiers<H: NodeHasher>(hasher: &H, spent: &BTreeSet<Node>) -> Node {
     acc
 }
 
+/// The nullifier root `spent` would have after inserting `extra`, folded in
+/// sorted order without cloning the set.
+fn fold_nullifiers_with<H: NodeHasher>(hasher: &H, spent: &BTreeSet<Node>, extra: &[Node]) -> Node {
+    let mut sorted: Vec<&Node> = extra.iter().collect();
+    sorted.sort_unstable();
+    let mut extras = sorted.into_iter().peekable();
+    let mut base = spent.iter();
+    let mut next = base.next();
+    let mut acc = hasher.empty();
+    loop {
+        let take_extra = match (next, extras.peek()) {
+            (Some(b), Some(e)) => e <= &b,
+            (None, Some(_)) => true,
+            (Some(_), None) => false,
+            (None, None) => break,
+        };
+        let node = if take_extra {
+            *extras.next().expect("peeked")
+        } else {
+            let node = *next.expect("checked");
+            next = base.next();
+            node
+        };
+        acc = hasher.inner(&acc, &node);
+    }
+    acc
+}
+
 /// Commits to both issuance lists: a relay cannot move a record between
 /// them, or reorder them, without changing the header.
 fn issuance_root<H: NodeHasher>(hasher: &H, mints: &[Vec<u8>], renounces: &[Vec<u8>]) -> Node {
@@ -877,6 +912,10 @@ pub struct Ledger<H: NodeHasher> {
     /// The set at height 0, from the genesis ceremony: what authority is
     /// while the window fills.
     genesis: BTreeSet<Node>,
+    /// Nullifier root computed lazily and dropped on every state change.
+    /// Folding the whole spent set is O(spent), and callers ask for the root
+    /// several times per block (draft, seal, header check).
+    nullifiers: std::cell::OnceCell<Node>,
 }
 
 impl<H: NodeHasher> Ledger<H> {
@@ -914,6 +953,7 @@ impl<H: NodeHasher> Ledger<H> {
             keys: BTreeMap::new(),
             window: VecDeque::new(),
             genesis: validators,
+            nullifiers: std::cell::OnceCell::new(),
         }
     }
 
@@ -980,7 +1020,9 @@ impl<H: NodeHasher> Ledger<H> {
     }
 
     pub fn nullifier_root(&self) -> Node {
-        fold_nullifiers(&self.hasher, &self.spent)
+        *self
+            .nullifiers
+            .get_or_init(|| fold_nullifiers(&self.hasher, &self.spent))
     }
 
     pub fn note_count(&self) -> u64 {
@@ -1026,13 +1068,13 @@ impl<H: NodeHasher> Ledger<H> {
     ) -> Result<Block, LedgerError> {
         let validators =
             apply_changes(&self.hasher, &self.validators, &validator_changes)?.validators;
-        let mut mmr = self.mmr.clone();
-        let mut spent = self.spent.clone();
+        let mut seen = std::collections::BTreeSet::new();
         for n in &nullifiers {
-            if !spent.insert(*n) {
+            if self.spent.contains(n) || !seen.insert(*n) {
                 return Err(LedgerError::DoubleSpend(*n));
             }
         }
+        let mut mmr = self.mmr.clone();
         for c in &notes {
             mmr.append(&self.hasher, c);
         }
@@ -1041,7 +1083,7 @@ impl<H: NodeHasher> Ledger<H> {
                 height: self.header.height + 1,
                 prev: self.tip(),
                 notes_root: mmr.root(&self.hasher),
-                nullifier_root: fold_nullifiers(&self.hasher, &spent),
+                nullifier_root: fold_nullifiers_with(&self.hasher, &self.spent, &nullifiers),
                 issuance_root: issuance_root(&self.hasher, &mints, &renounces),
                 amm_root: amm_root(&self.hasher, &amm),
                 chain_id: self.header.chain_id,
@@ -1083,24 +1125,32 @@ impl<H: NodeHasher> Ledger<H> {
                 found: block.header.prev,
             });
         }
-        let mut mmr = self.mmr.clone();
-        let mut spent = self.spent.clone();
+        // Check against the unchanged state first, and only then commit.
+        // Cloning the whole MMR and spent set before validating made every
+        // block O(state), so chain replay was quadratic in its length.
         for n in &block.nullifiers {
-            if !spent.insert(*n) {
+            if self.spent.contains(n) {
                 return Err(LedgerError::DoubleSpend(*n));
             }
         }
-        for c in &block.notes {
-            mmr.append(&self.hasher, c);
-        }
-        let notes_root = mmr.root(&self.hasher);
+        // The MMR clone is the only O(state) copy left on this path, and it
+        // only happens when the block actually carries notes.
+        let notes_root = if block.notes.is_empty() {
+            self.notes_root()
+        } else {
+            let mut mmr = self.mmr.clone();
+            for c in &block.notes {
+                mmr.append(&self.hasher, c);
+            }
+            mmr.root(&self.hasher)
+        };
         if block.header.notes_root != notes_root {
             return Err(LedgerError::NotesRoot {
                 expected: notes_root,
                 found: block.header.notes_root,
             });
         }
-        let nullifier_root = fold_nullifiers(&self.hasher, &spent);
+        let nullifier_root = fold_nullifiers_with(&self.hasher, &self.spent, &block.nullifiers);
         if block.header.nullifier_root != nullifier_root {
             return Err(LedgerError::NullifierRoot {
                 expected: nullifier_root,
@@ -1132,8 +1182,14 @@ impl<H: NodeHasher> Ledger<H> {
                 found: block.header.validators_root,
             });
         }
-        self.mmr = mmr;
-        self.spent = spent;
+        // Every check passed: commit in place.
+        for c in &block.notes {
+            self.mmr.append(&self.hasher, c);
+        }
+        for n in &block.nullifiers {
+            self.spent.insert(*n);
+        }
+        self.nullifiers = std::cell::OnceCell::new();
         self.validators = validators;
         for (node, key) in applied.keys {
             self.keys.insert(node, key);
@@ -1239,6 +1295,45 @@ mod tests {
                     "size {size} leaf {i}"
                 );
             }
+        }
+    }
+
+    /// The incremental merge must agree with a mountain rebuilt from the
+    /// leaves at every size, including every merge boundary.
+    #[test]
+    fn append_matches_a_full_rebuild_for_many_sizes() {
+        let hasher = TestHasher;
+        let mut mmr = Mmr::new();
+        let mut leaves: Vec<Node> = Vec::new();
+        for i in 0..70u64 {
+            mmr.append(&hasher, &i.to_le_bytes());
+            leaves.push(hasher.leaf(&i.to_le_bytes()));
+
+            // Peaks are the perfect mountains named by the binary digits of
+            // the size, highest bit first; leaves are laid out smallest first.
+            let size = i + 1;
+            let mut peaks: Vec<Node> = Vec::new();
+            let mut offset = 0usize;
+            for bit in (0..64u32).rev().filter(|b| size & (1u64 << b) != 0) {
+                let n = 1usize << bit;
+                let mut level: Vec<Node> = leaves[offset..offset + n].to_vec();
+                while level.len() > 1 {
+                    level = level
+                        .chunks_exact(2)
+                        .map(|pair| hasher.inner(&pair[0], &pair[1]))
+                        .collect();
+                }
+                peaks.push(level[0]);
+                offset += n;
+            }
+            // Mirror `Mmr::root`: start at the smallest peak and fold each
+            // larger one in front of the accumulator.
+            let mut acc = *peaks.last().expect("non-empty");
+            for peak in peaks[..peaks.len() - 1].iter().rev() {
+                acc = hasher.inner(peak, &acc);
+            }
+            let expected = hasher.peak_bag(i + 1, &acc);
+            assert_eq!(mmr.root(&hasher), expected, "size {}", i + 1);
         }
     }
 

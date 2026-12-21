@@ -59,6 +59,9 @@ pub struct Chain {
     genesis: BlockId,
     blocks: BTreeMap<BlockId, Block>,
     children: BTreeMap<BlockId, BTreeSet<BlockId>>,
+    /// Blocks grouped by height, so the best descendant is found from the
+    /// top down instead of testing every block against a genesis walk.
+    by_height: BTreeMap<u64, BTreeSet<BlockId>>,
     best: BlockId,
     /// Ledger state at `best`, kept so extending the tip never replays history.
     best_ledger: Ledger<Blake3Hasher>,
@@ -95,6 +98,7 @@ impl Chain {
             genesis,
             blocks: BTreeMap::new(),
             children: BTreeMap::new(),
+            by_height: BTreeMap::new(),
             best: genesis,
             best_ledger: ledger,
             finalized: None,
@@ -224,20 +228,26 @@ impl Chain {
         }
 
         // Validate against the parent's state before the tree can adopt it.
-        let mut candidate = if parent == self.best {
-            self.best_ledger.clone()
+        // Extending the tip applies to the cached ledger in place (the
+        // ledger checks before it commits), instead of cloning all state.
+        let old_best = self.best;
+        let extends_tip = parent == old_best;
+        if extends_tip {
+            self.best_ledger.apply(&block)?;
         } else {
-            self.ledger_at(&parent)?
-        };
-        candidate.apply(&block)?;
+            let mut candidate = self.ledger_at(&parent)?;
+            candidate.apply(&block)?;
+        }
 
         self.children.entry(parent).or_default().insert(id);
+        self.by_height.entry(block.header.height).or_default().insert(id);
         self.blocks.insert(id, block);
 
-        let old_best = self.best;
         if self.is_better(&id, &old_best) {
+            if !extends_tip {
+                self.best_ledger = self.ledger_at(&id)?;
+            }
             self.best = id;
-            self.best_ledger = candidate;
             Ok(Insert::Best {
                 id,
                 reorg: parent != old_best,
@@ -279,6 +289,56 @@ impl Chain {
         Ok(true)
     }
 
+    /// Drops every block that can never be the tip again: side branches and
+    /// ancestors strictly below the finalized block.
+    ///
+    /// Finality outranks fork choice, so nothing off the finalized branch is
+    /// adoptable. Without this the tree, the height index and the arrival map
+    /// grew for the life of the process. The finalized block itself is kept:
+    /// it is the replay checkpoint.
+    pub fn prune_below_finalized(&mut self) -> usize {
+        let Some(finalized) = self.finalized else {
+            return 0;
+        };
+        let keep: BTreeSet<BlockId> = {
+            let mut on_path = BTreeSet::new();
+            let mut cursor = finalized;
+            loop {
+                on_path.insert(cursor);
+                if cursor == self.genesis {
+                    break;
+                }
+                let Some(block) = self.blocks.get(&cursor) else { break };
+                cursor = block.header.prev;
+            }
+            on_path
+        };
+        let dropped: Vec<BlockId> = self
+            .blocks
+            .keys()
+            .filter(|id| !keep.contains(*id))
+            .copied()
+            .collect();
+        for id in &dropped {
+            if let Some(block) = self.blocks.remove(id) {
+                if let Some(at) = self.by_height.get_mut(&block.header.height) {
+                    at.remove(id);
+                    if at.is_empty() {
+                        self.by_height.remove(&block.header.height);
+                    }
+                }
+                if let Some(siblings) = self.children.get_mut(&block.header.prev) {
+                    siblings.remove(id);
+                    if siblings.is_empty() {
+                        self.children.remove(&block.header.prev);
+                    }
+                }
+                self.children.remove(id);
+            }
+        }
+        dropped.len()
+    }
+
     /// Whether `ancestor` is on the path from genesis to `descendant`.
     fn is_ancestor(&self, ancestor: &BlockId, descendant: &BlockId) -> bool {
         let mut cursor = *descendant;
@@ -297,14 +357,27 @@ impl Chain {
     }
 
     /// The best block whose branch contains `id`, by fork choice.
+    ///
+    /// Walks heights downwards and stops at the first level that yields a
+    /// descendant: nothing below the best height can beat it. Testing every
+    /// block against a genesis walk made this O(blocks x depth).
     fn best_descendant(&self, id: &BlockId) -> BlockId {
-        let mut best = *id;
-        for candidate in self.blocks.keys() {
-            if self.is_ancestor(id, candidate) && self.is_better(candidate, &best) {
-                best = *candidate;
+        let floor = self.height(id).expect("in tree") + 1;
+        for at in self.by_height.range(floor..).map(|(_, at)| at).rev() {
+            let mut best: Option<BlockId> = None;
+            for candidate in at {
+                if !self.is_ancestor(id, candidate) {
+                    continue;
+                }
+                if best.is_none_or(|current| self.is_better(candidate, &current)) {
+                    best = Some(*candidate);
+                }
+            }
+            if let Some(best) = best {
+                return best;
             }
         }
-        best
+        *id
     }
 
     /// Higher height wins; at equal height the smaller id wins. The rule is

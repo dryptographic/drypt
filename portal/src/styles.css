@@ -1807,6 +1807,22 @@ summary:focus-visible {
   justify-self: start;
 }
 
+/* A field's name stays visible once the placeholder is gone: the label rides
+   tight on its input, and the pair keeps the form's 12px rhythm. */
+.gate-label {
+  display: block;
+  margin-bottom: -8px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.gate-label + input {
+  margin-top: 0;
+}
+
 /* The identity gate: naming a wallet, and the phrase that IS the wallet. */
 .identity-panel {
   width: min(620px, 100%);

@@ -28,7 +28,6 @@ import {
   rgba,
   smoothstep,
   span,
-  spiralRadius,
 } from "./droplet-motion.ts";
 import { dropletMark, MARK_BLADE, MARK_DROPLET, MARK_INK, MARK_LIGHT, MARK_PINK } from "./mark.ts";
 import { el } from "./ui.ts";
@@ -227,6 +226,7 @@ export function mountDroplet(host: HTMLElement, options: DropletOptions = {}): (
   let pool: CanvasGradient | null = null;
   let waterline: CanvasGradient | null = null;
   let vignette: CanvasGradient | null = null;
+  let vignetteSprite: HTMLCanvasElement | null = null;
   let lensGradient: CanvasGradient | null = null;
   let shellGradient: CanvasGradient | null = null;
   let gooGradient: CanvasGradient | null = null;
@@ -360,6 +360,21 @@ export function mountDroplet(host: HTMLElement, options: DropletOptions = {}): (
     );
     vignette.addColorStop(0, "rgba(0,0,0,0)");
     vignette.addColorStop(1, "rgba(0,0,0,0.55)");
+    // Rasterize once per resize: a gradient fill re-evaluates every pixel
+    // each frame, a blit of the same pixels does not.
+    if (typeof document !== "undefined") {
+      vignetteSprite = document.createElement("canvas");
+      vignetteSprite.width = Math.max(1, Math.round(width * ratio));
+      vignetteSprite.height = Math.max(1, Math.round(height * ratio));
+      const spriteCtx = vignetteSprite.getContext("2d");
+      if (spriteCtx) {
+        spriteCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
+        spriteCtx.fillStyle = vignette;
+        spriteCtx.fillRect(0, 0, width, height);
+      } else {
+        vignetteSprite = null;
+      }
+    }
 
     // The lens gradient lives in the mark's own 768-unit artboard, so one
     // gradient serves every size and position: it is never rebuilt per frame.
@@ -935,28 +950,93 @@ export function mountDroplet(host: HTMLElement, options: DropletOptions = {}): (
   }
 
   /**
-   * One crest of the train, as a ring or as a turn of the spiral. The alpha
-   * field is a function of arc length once the rings start to join, so the
-   * seam between one turn and the next is continuous by construction.
+   * One crest of the train, as a ring or as a turn of the spiral, sampled point
+   * by point along a radius that grows with the turn angle by one pitch per
+   * revolution, then laid flat by the foreshortening.
+   *
+   * The radius is exact at every sample, so a crest is one continuous curve
+   * rather than a chain of arcs that step at their joins. The alpha field is
+   * read along the arc, and each turn hands the next its starting value over
+   * the radial gap: the blend weight is the turn progress, so at the seam one
+   * turn's last point is the next turn's first by construction. The crest is
+   * stroked in alpha bands so the line carries the wave's weight, with the
+   * light catching the near lip.
    */
-  function drawCrest(base: number, amplitude: number, pitch: number, turn: number, shear: number, field: (s: number) => number): void {
-    const SEGMENTS = 14;
-    for (let i = 0; i < SEGMENTS; i += 1) {
-      const a0 = (i / SEGMENTS) * TAU;
-      const a1 = ((i + 1) / SEGMENTS) * TAU;
-      const ra = spiralRadius(base, pitch, a0);
-      const rb = spiralRadius(base, pitch, a1);
-      const r = (ra + rb) / 2;
-      const near = 0.8 + 0.45 * Math.max(0, Math.sin((a0 + a1) / 2));
-      const alphaA = amplitude * near * (1 - shear) + field(r) * shear;
-      const alpha = clamp(alphaA, 0, 0.5);
-      if (alpha <= 0.004) continue;
-      ctx.beginPath();
-      ctx.ellipse(centerX, centerY, r, r * FORESHORTEN, 0, a0 + turn, a1 + turn);
-      ctx.strokeStyle = rgba("air", alpha);
-      ctx.lineWidth = Math.max(0.5, 1.3 * ((maxR * ARM_INNER) / Math.max(1, r)));
-      ctx.stroke();
+  function drawCrest(
+    base: number,
+    amplitude: number,
+    pitch: number,
+    turn: number,
+    shear: number,
+    field: (r: number) => number,
+    tone: number,
+  ): void {
+    const STEPS = 96;
+    const drift = pitch / TAU;
+    const seamFrom = field(base);
+    const xs: number[] = [];
+    const ys: number[] = [];
+    const alphas: number[] = [];
+    const lips: number[] = [];
+    for (let i = 0; i <= STEPS; i += 1) {
+      const theta = (i / STEPS) * TAU;
+      const r = base + drift * theta;
+      const phi = theta + turn;
+      const near = 0.8 + 0.45 * Math.max(0, Math.sin(phi));
+      const seam = seamFrom + (field(r) - seamFrom) * (theta / TAU);
+      xs.push(centerX + Math.cos(phi) * r);
+      ys.push(centerY + Math.sin(phi) * r * FORESHORTEN);
+      alphas.push(clamp(amplitude * near * (1 - shear) + seam * shear, 0, 0.5));
+      lips.push(Math.max(0, Math.sin(phi)));
     }
+
+    ctx.save();
+    ctx.lineCap = "round";
+    // Six alpha bands: one stroke each, so the weight follows the wave.
+    const BANDS = 6;
+    const band = 0.5 / BANDS;
+    const bands: number[][] = Array.from({ length: BANDS }, () => []);
+    for (let i = 0; i < STEPS; i += 1) {
+      const mean = (alphas[i] + alphas[i + 1]) / 2;
+      if (mean <= 0.004) continue;
+      bands[Math.min(BANDS - 1, Math.floor(mean / band))].push(i);
+    }
+    for (let b = 0; b < BANDS; b += 1) {
+      const indices = bands[b];
+      if (indices.length === 0) continue;
+      const alpha = (b + 0.5) * band;
+      const r = base + drift * ((indices[0] + 0.5) / STEPS) * TAU;
+      const taper = clamp((maxR * ARM_INNER) / Math.max(1, r), 0.25, 1);
+      // One subpath per run of kept samples: the stroke never bridges a gap.
+      const trace = (keep: (i: number) => boolean): boolean => {
+        let drawn = false;
+        let open = false;
+        ctx.beginPath();
+        for (const i of indices) {
+          if (!keep(i)) {
+            open = false;
+            continue;
+          }
+          if (!open) ctx.moveTo(xs[i], ys[i]);
+          ctx.lineTo(xs[i + 1], ys[i + 1]);
+          open = true;
+          drawn = true;
+        }
+        return drawn;
+      };
+      if (trace(() => true)) {
+        ctx.strokeStyle = rgba(tone === 1 ? "rose" : "air", alpha * 1.15);
+        ctx.lineWidth = Math.max(0.7, 3.1 * taper * (0.35 + alpha * 2.2));
+        ctx.stroke();
+      }
+      // The near lip: the same band, half as fine, where the light lands.
+      if (trace((i) => lips[i] > 0.2)) {
+        ctx.strokeStyle = rgba("light", alpha * 1.5);
+        ctx.lineWidth = Math.max(0.6, 1.5 * taper * (0.4 + alpha * 2));
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 
   /** Every ring of the trains, and the shear that turns them into the arm. */
@@ -992,22 +1072,28 @@ export function mountDroplet(host: HTMLElement, options: DropletOptions = {}): (
       return;
     }
 
+    // The gravity train relaxes onto one even grid: the arm's own spacing.
+    // Ranks come from one sorted pass instead of a scan per crest.
+    const gravity = crests
+      .filter((crest) => crest.tone === 0 && crest.age > 0)
+      .map((crest) => crest.target)
+      .sort((a, b) => a - b);
+    const rank = new Map<number, number>();
+    gravity.forEach((target, index) => {
+      if (!rank.has(target)) rank.set(target, index);
+    });
+
     // The shear: each ring relaxes onto the grid and winds out by the pitch.
     for (const crest of crests) {
       if (crest.age <= 0) continue;
       const natural = crestRadius(crest.age, crest.target);
-      // The gravity train relaxes onto one even grid: the arm's own spacing.
-      let index = 0;
-      if (crest.tone === 0) {
-        for (const other of crests) {
-          if (other.tone === 0 && other.age > 0 && other.target < crest.target) index += 1;
-        }
-      }
+      const index = crest.tone === 0 ? (rank.get(crest.target) ?? 0) : 0;
       const grid = crest.tone === 0 ? maxR * ARM_INNER + index * armSpacing : natural;
       const base = natural + (grid - natural) * shear;
-      const amplitude =
-        crestAmplitude(crest.tone === 1 ? 0.5 : 0.9, maxR * 0.2, base, crest.age, crest.tau) * seam * (1 - shear);
-      drawCrest(base, amplitude, pitch, turn, shear, field);
+      // The fade to the seam is applied once, inside the sampler: a ring keeps
+      // its own height, the join carries the arc-length field.
+      const amplitude = crestAmplitude(crest.tone === 1 ? 0.5 : 0.9, maxR * 0.2, base, crest.age, crest.tau) * seam;
+      drawCrest(base, amplitude, pitch, turn, shear, field, crest.tone);
     }
   }
 
@@ -1221,7 +1307,9 @@ export function mountDroplet(host: HTMLElement, options: DropletOptions = {}): (
     drawImpact();
     drawMist(t);
     drawFlash();
-    if (vignette) {
+    if (vignetteSprite) {
+      ctx.drawImage(vignetteSprite, 0, 0, width, height);
+    } else if (vignette) {
       ctx.fillStyle = vignette;
       ctx.fillRect(0, 0, width, height);
     }
@@ -1369,7 +1457,18 @@ export function mountDroplet(host: HTMLElement, options: DropletOptions = {}): (
     if (document.hidden) stop();
     else if (visible) start();
   };
-  const onResize = (): void => measure();
+  // Resizing inside the observer callback changes layout while the observer
+  // is still delivering, which browsers report as "undelivered notifications"
+  // and some hosts surface as a crash: the work moves to the next frame.
+  let resizeQueued = false;
+  const onResize = (): void => {
+    if (resizeQueued) return;
+    resizeQueued = true;
+    requestAnimationFrame(() => {
+      resizeQueued = false;
+      measure();
+    });
+  };
 
   let visible = true;
   const intersection =

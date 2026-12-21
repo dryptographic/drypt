@@ -902,6 +902,39 @@ const JOURNAL_FILE: &str = "sandbox.jsonl";
 #[derive(Clone, Debug)]
 struct Journal {
     path: PathBuf,
+    /// The writer thread, when the journal is served over a channel. The
+    /// fsync happens there, so the state lock is released before it.
+    writer: Option<JournalWriter>,
+}
+
+/// One journalled action: route, body, and the channel its result comes back on.
+type JournalRequest = (
+    String,
+    String,
+    std::sync::mpsc::SyncSender<Result<(), String>>,
+);
+
+/// Handle to the journal's writer thread: appends are sent over a channel and
+/// acknowledged only once the line is durable.
+#[derive(Clone, Debug)]
+struct JournalWriter {
+    requests: std::sync::mpsc::Sender<JournalRequest>,
+}
+
+impl JournalWriter {
+    fn spawn(path: PathBuf) -> Result<Self, String> {
+        let (requests, queue) = std::sync::mpsc::channel::<JournalRequest>();
+        std::thread::Builder::new()
+            .name("drypt-journal".to_owned())
+            .spawn(move || {
+                for (route, body, ack) in queue {
+                    let mut journal = Journal { path: path.clone(), writer: None };
+                    let _ = ack.send(journal.append_sync(&route, &body));
+                }
+            })
+            .map_err(|error| error.to_string())?;
+        Ok(Self { requests })
+    }
 }
 
 impl Journal {
@@ -945,11 +978,28 @@ impl Journal {
         if good < text.len() {
             std::fs::write(&path, &text[..good]).map_err(|error| error.to_string())?;
         }
-        Ok((actions, Self { path }))
+        let writer = JournalWriter::spawn(path.clone())?;
+        Ok((actions, Self { path, writer: Some(writer) }))
+    }
+
+    /// Appends one action durably. With a writer thread the blocking fsync
+    /// runs there, and this waits for its acknowledgement.
+    fn append(&mut self, route: &str, body: &str) -> Result<(), String> {
+        if let Some(writer) = &self.writer {
+            let (ack, done) = std::sync::mpsc::sync_channel(1);
+            writer
+                .requests
+                .send((route.to_owned(), body.to_owned(), ack))
+                .map_err(|_| format!("sandbox journal {}: writer stopped", self.path.display()))?;
+            return done
+                .recv()
+                .map_err(|_| format!("sandbox journal {}: writer stopped", self.path.display()))?;
+        }
+        self.append_sync(route, body)
     }
 
     /// Appends one action durably, rolling back a partial line on failure.
-    fn append(&mut self, route: &str, body: &str) -> Result<(), String> {
+    fn append_sync(&mut self, route: &str, body: &str) -> Result<(), String> {
         use std::io::Write;
 
         let mut file = std::fs::OpenOptions::new()
@@ -2507,6 +2557,9 @@ fn sync_once(peer: &str, state: &Mutex<ServeState>) -> Result<u64, String> {
     let peer_height = status["status"]["height"]
         .as_u64()
         .ok_or_else(|| format!("peer {peer} status has no height"))?;
+    // One lock per batch instead of one per block: fetch the range first,
+    // then submit it under a single guard.
+    const BATCH: u64 = 32;
     let mut synced = 0;
     loop {
         let local = state
@@ -2519,29 +2572,33 @@ fn sync_once(peer: &str, state: &Mutex<ServeState>) -> Result<u64, String> {
         if local >= peer_height {
             return Ok(synced);
         }
-        let height = local + 1;
-        let view = peer_rpc(
-            peer,
-            &format!("{{\"method\":\"block\",\"params\":{{\"height\":{height}}}}}"),
-        )?;
-        let encoded = view["block"]["encoded"]
-            .as_str()
-            .ok_or_else(|| format!("peer {peer} has no block at height {height}"))?;
-        let submit = format!(
-            "{{\"method\":\"submit\",\"params\":{{\"block\":\"{encoded}\"}}}}"
-        );
-        let answer: serde_json::Value = {
-            let mut guard = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
-            serde_json::from_str(&guard.node.handle_json(&submit))
-                .map_err(|error| error.to_string())?
-        };
-        if let Some(error) = answer.get("error") {
-            return Err(format!(
-                "block {height} rejected: {}",
-                error["message"].as_str().unwrap_or("unknown error")
-            ));
+        let mut batch = Vec::new();
+        for height in local + 1..=(local + BATCH).min(peer_height) {
+            let view = peer_rpc(
+                peer,
+                &format!("{{\"method\":\"block\",\"params\":{{\"height\":{height}}}}}"),
+            )?;
+            let encoded = view["block"]["encoded"]
+                .as_str()
+                .ok_or_else(|| format!("peer {peer} has no block at height {height}"))?;
+            batch.push((height, encoded.to_owned()));
         }
-        synced += 1;
+        let mut guard = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
+        for (height, encoded) in batch {
+            let submit = format!(
+                "{{\"method\":\"submit\",\"params\":{{\"block\":\"{encoded}\"}}}}"
+            );
+            let answer: serde_json::Value =
+                serde_json::from_str(&guard.node.handle_json(&submit))
+                    .map_err(|error| error.to_string())?;
+            if let Some(error) = answer.get("error") {
+                return Err(format!(
+                    "block {height} rejected: {}",
+                    error["message"].as_str().unwrap_or("unknown error")
+                ));
+            }
+            synced += 1;
+        }
     }
 }
 
@@ -3032,9 +3089,15 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
             )
         }
         ("POST", "/vault") => {
+            // The journal fsync happens outside the lock: hold state only for
+            // the append, then run the engine unlocked.
             let response = {
+                let recorded = {
+                    let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
+                    record_if_mutating(&mut state, "vault", &body)
+                };
                 let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
-                match record_if_mutating(&mut state, "vault", &body) {
+                match recorded {
                     Ok(()) => handle_vault(&mut state, &body),
                     Err(error) => vault_state(
                         &state.engine,
@@ -3055,8 +3118,12 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
         }
         ("POST", "/amm") => {
             let response = {
+                let recorded = {
+                    let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
+                    record_if_mutating(&mut state, "amm", &body)
+                };
                 let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
-                match record_if_mutating(&mut state, "amm", &body) {
+                match recorded {
                     Ok(()) => handle_amm(&mut state, &body),
                     Err(error) => amm_state(&state.amm, None, None, Some(error)),
                 }
@@ -3070,9 +3137,14 @@ fn handle_connection(stream: TcpStream, state: Arc<Mutex<ServeState>>) -> Result
             )
         }
         ("POST", "/staking") => {
+            // The journal fsync happens outside the lock, like /vault and /amm.
             let response = {
+                let recorded = {
+                    let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
+                    record_if_mutating(&mut state, "staking", &body)
+                };
                 let mut state = state.lock().map_err(|_| "state lock poisoned".to_owned())?;
-                match record_if_mutating(&mut state, "staking", &body) {
+                match recorded {
                     Ok(()) => handle_staking(&mut state, &body),
                     Err(error) => staking_state(&state.staking, NATIVE_ASSET, Some(error), None),
                 }

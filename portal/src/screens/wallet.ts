@@ -58,6 +58,8 @@ import { frozenCommitments, loadStakes } from "../stakes.ts";
 
 const STORE_KEY = "drypt.tracked";
 const COMMITMENT = /^[0-9a-fA-F]{64}$/;
+/// Newest tracked commitments kept; the oldest fall off first.
+const MAX_TRACKED = 200;
 const HEX = /^([0-9a-fA-F]{2})+$/;
 const NATIVE_ASSET = "00".repeat(32);
 
@@ -108,7 +110,9 @@ export function mountWallet(root: HTMLElement): () => void {
   function track(commitment: string): void {
     const normalized = commitment.toLowerCase();
     if (tracked.includes(normalized)) return;
-    tracked = [...tracked, normalized];
+    // Least recently tracked falls off first: the store is bounded so a long
+    // session cannot grow it without limit.
+    tracked = [...tracked, normalized].slice(-MAX_TRACKED);
     persistTracked();
     for (const listener of trackedListeners) listener();
   }
@@ -721,7 +725,9 @@ function walletCards(
     if (current?.kind === "held" || current?.kind === "watched") return;
     const token = generation;
     opened.set(note.commitment, { kind: "opening" });
-    render();
+    // Only the notes list shows the opening state: repainting every region
+    // here would be thrown away by the render at the end of the await.
+    renderNotes();
     try {
       if (active) {
         const read = openedNote(active.open_note(JSON.stringify(note.sealed)));
@@ -1612,7 +1618,9 @@ function readTracked(): string[] {
       custodyValue("tracked") ?? localStorage.getItem(STORE_KEY) ?? "[]",
     );
     if (!Array.isArray(raw)) return [];
-    return raw.filter((entry): entry is string => typeof entry === "string" && COMMITMENT.test(entry));
+    return raw
+      .filter((entry): entry is string => typeof entry === "string" && COMMITMENT.test(entry))
+      .slice(-MAX_TRACKED);
   } catch {
     return [];
   }

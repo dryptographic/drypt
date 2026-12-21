@@ -56,18 +56,28 @@ pub fn validator_commitment(verifying_key: &[u8]) -> Node {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ValidatorSet {
     keys: Vec<Vec<u8>>,
+    /// The commitment of each key, in the same order. Hashing a ~2 KB
+    /// post-quantum key on every lookup was the per-attestation cost.
+    commitments: Vec<Node>,
     root: Node,
 }
 
 impl ValidatorSet {
     pub fn new(keys: impl IntoIterator<Item = Vec<u8>>) -> Self {
-        let mut keys: Vec<Vec<u8>> = keys.into_iter().collect();
-        keys.sort_by_key(|key| validator_commitment(key));
-        keys.dedup_by_key(|key| validator_commitment(key));
-        let commitments: BTreeSet<Node> =
-            keys.iter().map(|key| validator_commitment(key)).collect();
+        let mut keyed: Vec<(Node, Vec<u8>)> = keys
+            .into_iter()
+            .map(|key| (validator_commitment(&key), key))
+            .collect();
+        keyed.sort_by_key(|(commitment, _)| *commitment);
+        keyed.dedup_by_key(|(commitment, _)| *commitment);
+        let commitments: BTreeSet<Node> = keyed.iter().map(|(commitment, _)| *commitment).collect();
         let root = drypt_ledger::validators_root(&Blake3Hasher, &commitments);
-        Self { keys, root }
+        let (commitments, keys) = keyed.into_iter().unzip();
+        Self {
+            keys,
+            commitments,
+            root,
+        }
     }
 
     pub fn keys(&self) -> &[Vec<u8>] {
@@ -94,9 +104,11 @@ impl ValidatorSet {
 
     /// The verifying key behind `commitment`, if it is a member.
     fn key(&self, commitment: &Node) -> Option<&Vec<u8>> {
-        self.keys
-            .iter()
-            .find(|key| validator_commitment(key) == *commitment)
+        // Commitments are sorted with the keys, so this is a binary search.
+        self.commitments
+            .binary_search(commitment)
+            .ok()
+            .map(|index| &self.keys[index])
     }
 }
 

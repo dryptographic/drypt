@@ -1,6 +1,6 @@
 # HANDOFF
 
-> dabba perpetual ledger — 23/305 tasks open · updated 2026-12-18T21:58:40.253Z
+> dabba perpetual ledger — 23/305 tasks open · updated 2026-12-21T16:36:53.814Z
 
 ## Goal
 
@@ -688,6 +688,10 @@ audit and a push (no remote in this sandbox).
 
 ## Log
 
+### 2026-12-21T16:36:53.814Z — session close (write)
+- closed by: done · tasks 282/305 done
+- Executed the approved plan and the responsive audit on security/hardening, then stopped the dev server and node. - The crest-to-spiral sampler in portal/src/droplet.ts was rebuilt: one point-sampled s
+
 ### 2026-12-18T21:58:40.252Z — session close (think)
 - closed by: prose · tasks 282/305 done
 - `origin/main` is an ancestor of local `main`, so this is a plain fast-forward — no force needed. If you'd rather have a PR record, push the feature branch and open the PR from `feat/molecular-network 
@@ -862,7 +866,3 @@ audit and a push (no remote in this sandbox).
 ### 2026-12-17T18:38:14.517Z — session close (think)
 - closed by: pause · tasks 229/255 done
 - paused after 2 iterations
-
-### 2026-12-17T15:13:47.213Z — session close (write)
-- closed by: done · tasks 229/255 done
-- Pushed all local work to github.com/dryptographic/drypt and verified the tree. - **feat/molecular-network** — `0814e4d..2fc8ad9`: the final-decisions docs wave `60c3cc4` plus `2fc8ad9`, the session-cl

@@ -1001,7 +1001,16 @@ export function mountTrade(root: HTMLElement): () => void {
   from.addEventListener("change", scheduleQuote);
   amountIn.addEventListener("input", scheduleQuote);
   slippage.addEventListener("input", renderQuote);
-  searchInput.addEventListener("input", renderRegistry);
+  // Coalesce registry rebuilds to one per frame: typing fires faster than
+  // the table can be rebuilt, and each rebuild re-sorts every asset.
+  let registryFrame = 0;
+  searchInput.addEventListener("input", () => {
+    if (registryFrame) return;
+    registryFrame = requestAnimationFrame(() => {
+      registryFrame = 0;
+      renderRegistry();
+    });
+  });
 
   stakeSearch.addEventListener("input", renderStakePicker);
   stakeButton.addEventListener("click", () => void stakePicked());

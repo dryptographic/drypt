@@ -198,7 +198,14 @@ fn apply_mints(
         if !notes.contains(&mint.commitment) {
             return Err(AssetError::UnbackedMint(mint.commitment));
         }
-        assets.apply_mint(&mint)?;
+        // `apply_mint` can register a descriptor before a later check fails:
+        // roll the registry back so a rejected block leaves no trace. Copying
+        // once per record is cheaper than copying the whole registry per block.
+        let before = assets.clone();
+        if let Err(error) = assets.apply_mint(&mint) {
+            *assets = before;
+            return Err(error);
+        }
     }
     Ok(())
 }
@@ -374,11 +381,21 @@ impl Node {
         // [`Self::verify_producers`] once the set is configured.
         self.check_seal(block)?;
         let first = self.chain.ledger().note_count();
-        let mut assets = self.assets.clone();
-        apply_mints(&mut assets, &block.notes, &block.mints).map_err(|error| error.to_string())?;
-        apply_renounces(&mut assets, &block.renounces).map_err(|error| error.to_string())?;
-        let mut amm = self.amm.clone();
-        apply_amm(&mut amm, &block.amm, &block.notes, &block.nullifiers)?;
+        // Registries are mutated in place and rolled back on error, so a
+        // rejected block never leaves partial state and no whole-registry
+        // copy is made per block during replay.
+        let assets_before = self.assets.clone();
+        if let Err(error) = apply_mints(&mut self.assets, &block.notes, &block.mints)
+            .and_then(|()| apply_renounces(&mut self.assets, &block.renounces))
+        {
+            self.assets = assets_before;
+            return Err(error.to_string());
+        }
+        let amm_before = self.amm.clone();
+        if let Err(error) = apply_amm(&mut self.amm, &block.amm, &block.notes, &block.nullifiers) {
+            self.amm = amm_before;
+            return Err(error);
+        }
         let id = block.header.id(&Blake3Hasher);
         match self.chain.insert(block.clone()).map_err(|error| error.to_string())? {
             // Replay and submission walk one chain: a stored block that is
@@ -386,8 +403,6 @@ impl Node {
             Insert::Best { reorg: false, .. } => {}
             other => return Err(format!("stored block does not extend the chain: {other}")),
         }
-        self.assets = assets;
-        self.amm = amm;
         self.index_notes(block, first);
         self.seen_at.insert(id, observed_at);
         Ok(())
@@ -853,12 +868,18 @@ impl Node {
     fn asset_series(&self) -> Vec<AssetSeries> {
         let mut totals: BTreeMap<AssetId, u128> = BTreeMap::new();
         let mut points: BTreeMap<AssetId, Vec<SeriesPoint>> = BTreeMap::new();
+        // One walk of the canonical branch serves both the series and the
+        // first known arrival time: `canonical()` rebuilds the whole path.
+        let mut first_seen: Option<u64> = None;
         for block in self.chain.canonical() {
             let observed_at = self
                 .seen_at
                 .get(&block.header.id(&Blake3Hasher))
                 .copied()
                 .flatten();
+            if first_seen.is_none() {
+                first_seen = observed_at;
+            }
             for raw in &block.mints {
                 let Ok(mint) = Mint::decode(raw) else {
                     debug_assert!(false, "a stored block carried an undecodable mint");
@@ -875,16 +896,6 @@ impl Node {
         }
         // The zero total held from the first block this node saw until the
         // first mint, so the genesis point carries that first known time.
-        let first_seen = self
-            .chain
-            .canonical()
-            .into_iter()
-            .find_map(|block| {
-                self.seen_at
-                    .get(&block.header.id(&Blake3Hasher))
-                    .copied()
-                    .flatten()
-            });
         self.assets
             .list()
             .filter(|asset| asset.id != drypt_asset::NATIVE_ASSET)
@@ -1109,45 +1120,49 @@ impl Node {
                 "the block does not extend the canonical tip",
             ));
         }
-        // Validate on copies and persist before committing: memory can never
-        // run ahead of the log, so a restart cannot lose an acknowledged block.
+        // Registries are applied in place and rolled back on any later
+        // failure, together with the chain: memory never runs ahead of the
+        // log, so a restart cannot lose an acknowledged block.
         let first = self.chain.ledger().note_count();
-        let mut assets = self.assets.clone();
-        if let Err(error) = apply_mints(&mut assets, &block.notes, &block.mints) {
+        let assets_before = self.assets.clone();
+        if let Err(error) = apply_mints(&mut self.assets, &block.notes, &block.mints)
+            .and_then(|()| apply_renounces(&mut self.assets, &block.renounces))
+        {
+            self.assets = assets_before;
             return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error.to_string()));
         }
-        if let Err(error) = apply_renounces(&mut assets, &block.renounces) {
-            return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error.to_string()));
-        }
-        let mut amm = self.amm.clone();
-        if let Err(error) = apply_amm(&mut amm, &block.amm, &block.notes, &block.nullifiers) {
+        let amm_before = self.amm.clone();
+        if let Err(error) = apply_amm(&mut self.amm, &block.amm, &block.notes, &block.nullifiers) {
+            self.amm = amm_before;
+            self.assets = assets_before;
             return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error));
         }
-        let mut chain = self.chain.clone();
-        match chain.insert(block.clone()) {
-            Ok(Insert::Best { reorg: false, .. }) => {}
-            Ok(other) => {
-                return Response::Error(RpcError::new(
-                    RpcError::BLOCK_REJECTED,
-                    format!("the block is not a new tip: {other}"),
-                ));
-            }
-            Err(error) => {
-                return Response::Error(RpcError::new(
-                    RpcError::BLOCK_REJECTED,
-                    error.to_string(),
-                ));
-            }
-        }
+        // The log is written first: a block that cannot be persisted never
+        // reaches memory. The insert validates before it commits, so a
+        // rejected block leaves the chain untouched and nothing needs undoing.
         let observed_at = now_ms();
         if let Some(log) = &mut self.store {
             if let Err(error) = log.append(&block, observed_at) {
+                self.assets = assets_before;
+                self.amm = amm_before;
                 return Response::Error(RpcError::new(RpcError::INTERNAL, error.to_string()));
             }
         }
-        self.chain = chain;
-        self.assets = assets;
-        self.amm = amm;
+        let outcome = match self.chain.insert(block.clone()) {
+            Ok(Insert::Best { reorg: false, .. }) => None,
+            Ok(other) => Some(format!("the block is not a new tip: {other}")),
+            Err(error) => Some(error.to_string()),
+        };
+        if let Some(reason) = outcome {
+            self.assets = assets_before;
+            self.amm = amm_before;
+            if let Some(log) = &mut self.store {
+                // Drop the line just written: boot rejects a block that does
+                // not extend the chain, so leaving it would brick the next start.
+                let _ = log.truncate_last();
+            }
+            return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, reason));
+        }
         self.index_notes(&block, first);
         self.seen_at.insert(id, Some(observed_at));
         if let Err(error) = self.attest(id, height) {
@@ -1223,15 +1238,19 @@ impl Node {
         // The tracker's head is the tree's finality too. In a linear node this
         // never moves the tip (the head is always on the canonical branch),
         // but the tree, not the caller, now enforces that.
-        let mut chain = self.chain.clone();
-        if chain.finalize(block).map_err(|error| error.to_string())? {
+        // Finalizing a block on the canonical branch never moves the tip, so
+        // the expensive log rewrite only runs on a real reorg.
+        if self.chain.finalize(block).map_err(|error| error.to_string())? {
             if let Some(log) = &self.store {
-                let entries = Self::log_entries_for(&chain, &self.seen_at);
+                let entries = Self::log_entries_for(&self.chain, &self.seen_at);
                 log.rewrite(&entries).map_err(|error| error.to_string())?;
             }
-            self.chain = chain;
             self.rebuild()?;
         }
+        // Nothing below finality can ever be the tip again: drop it so the
+        // tree and the arrival map do not grow for the life of the process.
+        self.chain.prune_below_finalized();
+        self.seen_at.retain(|id, _| self.chain.contains(id));
         match &mut self.finalized_head {
             Some(head) => head.store(block, height).map_err(|error| error.to_string()),
             None => Ok(()),

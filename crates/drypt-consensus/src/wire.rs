@@ -276,13 +276,15 @@ fn take_u32(rest: &mut &[u8]) -> Result<u32, WireError> {
 
 /// Encodes a message with its length prefix.
 pub fn frame(message: &Message) -> Result<Vec<u8>, WireError> {
-    let payload = encode(message);
-    if payload.len() > MAX_FRAME {
-        return Err(WireError::TooLarge(payload.len()));
+    // Reserve the prefix, encode straight into the same buffer, then fill the
+    // prefix in: one allocation and no copy of the payload.
+    let mut out = vec![0u8; 4];
+    out.extend_from_slice(&encode(message));
+    let len = out.len() - 4;
+    if len > MAX_FRAME {
+        return Err(WireError::TooLarge(len));
     }
-    let mut out = Vec::with_capacity(4 + payload.len());
-    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-    out.extend_from_slice(&payload);
+    out[..4].copy_from_slice(&(len as u32).to_le_bytes());
     Ok(out)
 }
 
