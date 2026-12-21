@@ -15,6 +15,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# docs/audit-snapshot.sha256 pins Cargo.lock, so this script must never
+# rewrite it: a wasm build that needs lock changes is a dependency decision
+# to make in a normal build and review, never a side effect of shipping glue.
+cargo() { command cargo "$@" --locked; }
+
 profile=${1:-release}
 if [ "$profile" = debug ]; then
   cargo build -p drypt-wasm --target wasm32-unknown-unknown

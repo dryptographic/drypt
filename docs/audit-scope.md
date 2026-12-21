@@ -45,6 +45,15 @@ Audit findings should be filed against the invariants by ID.
   governed risk parameters (`RISK_PARAMETERS`, `Margin`), with two doc
   comments reworded and no existing function removed. An auditor should
   verify that diff rather than take this note for it.
+- The pin was refreshed on 2026-12-19 after the 360 audit found it stale on
+  `Cargo.lock`: the previous pin's lockfile was taken at `ef25f28`, and three
+  later commits added dependency edges only (`blake3` and `subtle` to
+  `drypt-cli`, `drypt-amm` and `js-sys` to `drypt-node`). No in-scope source
+  changed: `git diff --stat ef25f28..HEAD -- Cargo.toml crates/drypt-crypto
+  crates/drypt-stable` is empty. The whole delta is reproducible with
+  `git diff ef25f28..HEAD -- Cargo.lock`. An auditor should verify that diff
+  rather than take this note for it. `portal/build-wasm.sh` now builds with
+  `--locked`, so a wasm build can no longer rewrite the pinned lockfile.
 - Gates, all run offline: `cargo test -p drypt-crypto -p drypt-stable` (43
   passed: crypto 14 + 4 known-answer vectors + 2 mutation-fuzz, stable 23), and
   `cargo clippy -p drypt-crypto -p drypt-stable --all-targets --no-deps --

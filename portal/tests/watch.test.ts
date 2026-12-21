@@ -31,6 +31,10 @@ class Memory implements WatchStorage {
   setItem(key: string, value: string): void {
     this.data.set(key, value);
   }
+
+  removeItem(key: string): void {
+    this.data.delete(key);
+  }
 }
 
 test("a watch account decodes strictly", () => {
@@ -85,4 +89,12 @@ test("clearing the watch account makes the next load stop watching", () => {
   saveWatchAccount(ACCOUNT, storage);
   clearWatchAccount(storage);
   assert.equal(loadWatchAccount(storage), null);
+});
+
+test("a corrupt watch account reads as none and is cleared", () => {
+  releaseCustody();
+  const storage = new Memory();
+  storage.setItem(STORE_KEY, "{not json");
+  assert.equal(loadWatchAccount(storage), null);
+  assert.equal(storage.getItem(STORE_KEY), null, "the bad key is cleared");
 });

@@ -16,8 +16,10 @@ import {
   timed,
 } from "../src/wave.ts";
 import {
+  PRICE_KEY,
   chainSeries,
   latestMinted,
+  loadPriceSamples,
   priceOf,
   pricesOf,
   priceSeries,
@@ -163,4 +165,17 @@ test("price samples keep one mark per change and read back per asset", () => {
     priceSeries(samples, "aa").map((point) => point.value),
     [0.5, 0.75],
   );
+});
+
+test("corrupt price marks read as empty and are cleared", () => {
+  const data = new Map([[PRICE_KEY, "{not json"]]);
+  const storage = {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => void data.set(key, value),
+    removeItem: (key: string) => void data.delete(key),
+  };
+  assert.deepEqual(loadPriceSamples(storage), []);
+  assert.equal(data.has(PRICE_KEY), false, "the bad key is cleared");
+  // An absent key is not corruption: nothing to clear, no warning.
+  assert.deepEqual(loadPriceSamples(storage), []);
 });

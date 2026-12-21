@@ -34,7 +34,7 @@ export const DEFAULTS: PortalSettings = {
 /** The idle choices offered by the settings screen, in minutes. */
 export const IDLE_CHOICES = [1, 5, 15, 30, 60, 0] as const;
 
-export type SettingsStorage = Pick<Storage, "getItem" | "setItem">;
+export type SettingsStorage = Pick<Storage, "getItem" | "setItem"> & Partial<Pick<Storage, "removeItem">>;
 
 const listeners = new Set<(settings: PortalSettings) => void>();
 
@@ -62,12 +62,26 @@ function decode(raw: string | null): PortalSettings {
   };
 }
 
+/**
+ * The saved preferences. An unreadable key means "defaults"; a present key
+ * that is not JSON is corruption, surfaced once and cleared.
+ */
 export function loadSettings(storage: SettingsStorage = localStorage): PortalSettings {
+  let raw: string | null;
   try {
-    return decode(storage.getItem(SETTINGS_KEY));
+    raw = storage.getItem(SETTINGS_KEY);
   } catch {
     return { ...DEFAULTS };
   }
+  if (raw === null) return { ...DEFAULTS };
+  try {
+    JSON.parse(raw);
+  } catch {
+    console.warn(`${SETTINGS_KEY} held invalid JSON; cleared it`);
+    storage.removeItem?.(SETTINGS_KEY);
+    return { ...DEFAULTS };
+  }
+  return decode(raw);
 }
 
 /**

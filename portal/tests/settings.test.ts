@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  DEFAULTS,
   loadSettings,
   saveSettings,
   SETTINGS_KEY,
@@ -23,6 +24,9 @@ function memory(initial: Record<string, string> = {}): SettingsStorage & {
     getItem: (key) => entries.get(key) ?? null,
     setItem: (key, value) => {
       entries.set(key, value);
+    },
+    removeItem: (key) => {
+      entries.delete(key);
     },
   };
 }
@@ -43,4 +47,10 @@ test("saving preferences never writes a token", () => {
   saveSettings({ idleMinutes: 1 }, storage);
   assert.doesNotMatch(storage.entries.get(SETTINGS_KEY) ?? "", /token/i);
   assert.equal(loadSettings(storage).idleMinutes, 1);
+});
+
+test("corrupt preferences fall back to defaults and are cleared", () => {
+  const storage = memory({ [SETTINGS_KEY]: "{not json" });
+  assert.deepEqual(loadSettings(storage), DEFAULTS);
+  assert.equal(storage.entries.has(SETTINGS_KEY), false, "the bad key is cleared");
 });

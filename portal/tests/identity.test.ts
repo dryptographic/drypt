@@ -69,6 +69,14 @@ test("an identity round-trips through custody", () => {
   releaseCustody();
 });
 
+test("a corrupt identity slot reads as none and is cleared", () => {
+  const storage = new MemoryStorage();
+  installCustody(storage, cipher, { version: 1, slots: { identity: "{not json" } });
+  assert.equal(loadIdentity(), null);
+  assert.equal(loadIdentity(), null, "the cleared slot stays empty");
+  releaseCustody();
+});
+
 test("an account is labelled by its handle, never its local name", () => {
   installCustody(new MemoryStorage(), cipher, { version: 1, slots: {} });
   assert.equal(profileLabel("Main"), "unclaimed account");

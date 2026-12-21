@@ -12,6 +12,7 @@
  */
 
 import { custodyValue, profileSlot, setCustodyValue } from "./custody.ts";
+import type { Slot } from "./custody.ts";
 import { exact, malformed, object, text } from "./json.ts";
 
 /** ML-KEM-768 public key: 1184 bytes, hex. */
@@ -81,13 +82,23 @@ export function decodeIdentity(value: unknown): Identity {
   };
 }
 
-/** The stored identity, or null when there is none or it no longer decodes. */
+/**
+ * The stored identity, or null when there is none or it no longer decodes.
+ * Corrupt JSON in the slot is surfaced once and cleared, so it does not sit
+ * there looking like a valid-but-unreadable identity forever.
+ */
 export function loadIdentity(): Identity | null {
-  const raw = custodyValue("identity");
+  return readIdentitySlot("identity");
+}
+
+function readIdentitySlot(slot: Slot): Identity | null {
+  const raw = custodyValue(slot);
   if (raw === null) return null;
   try {
     return decodeIdentity(JSON.parse(raw));
   } catch {
+    console.warn(`the stored ${slot} held invalid JSON; cleared it`);
+    setCustodyValue(slot, "");
     return null;
   }
 }
@@ -102,6 +113,8 @@ export function loadProfileIdentity(name: string): Identity | null {
   try {
     return decodeIdentity(JSON.parse(raw));
   } catch {
+    // A background account's slot cannot be cleared from here (only the
+    // active document is writable), so this one still reads as absent.
     return null;
   }
 }

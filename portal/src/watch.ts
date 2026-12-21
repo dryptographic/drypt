@@ -17,7 +17,7 @@ export type WatchAccount = {
 };
 
 /** The slice of localStorage a watch needs; tests pass a double. */
-export type WatchStorage = Pick<Storage, "getItem" | "setItem">;
+export type WatchStorage = Pick<Storage, "getItem" | "setItem"> & Partial<Pick<Storage, "removeItem">>;
 
 export const STORE_KEY = "drypt.watch.v1";
 
@@ -47,13 +47,23 @@ export function decodeWatchAccount(value: unknown): WatchAccount {
   };
 }
 
-/** The saved watch account, or null when there is none or it no longer decodes. */
+/**
+ * The saved watch account, or null when there is none or it no longer decodes.
+ * An unreadable slot means "none"; corrupt JSON is surfaced once and cleared.
+ */
 export function loadWatchAccount(storage: WatchStorage = localStorage): WatchAccount | null {
-  const raw = custodyValue("watch") ?? storage.getItem(STORE_KEY);
+  let raw: string | null;
+  try {
+    raw = custodyValue("watch") ?? storage.getItem(STORE_KEY);
+  } catch {
+    return null;
+  }
   if (raw === null) return null;
   try {
     return decodeWatchAccount(JSON.parse(raw));
   } catch {
+    console.warn(`${STORE_KEY} held an undecodable watch account; cleared it`);
+    storage.removeItem?.(STORE_KEY);
     return null;
   }
 }

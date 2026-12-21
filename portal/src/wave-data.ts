@@ -17,7 +17,7 @@ import { running, type WavePoint } from "./wave.ts";
 /** A pool price observed at a time, keyed by the asset it prices. */
 export type PriceSample = { at: number; asset: string; price: number };
 
-export type WaveStorage = Pick<Storage, "getItem" | "setItem">;
+export type WaveStorage = Pick<Storage, "getItem" | "setItem"> & Partial<Pick<Storage, "removeItem">>;
 
 export const PRICE_KEY = "drypt.wave.price.v1";
 export const MAX_PRICE_SAMPLES = 512;
@@ -151,10 +151,24 @@ export function readPriceSamples(value: unknown): PriceSample[] {
   return samples.slice(-MAX_PRICE_SAMPLES);
 }
 
+/**
+ * Reads the recorded price marks. An absent or unreadable key means "no
+ * marks"; a present-but-unparseable one means corruption, which is surfaced
+ * once and cleared so it cannot silently pass as history forever.
+ */
 export function loadPriceSamples(storage: WaveStorage = localStorage): PriceSample[] {
+  let raw: string | null;
   try {
-    return readPriceSamples(JSON.parse(storage.getItem(PRICE_KEY) ?? "[]"));
+    raw = storage.getItem(PRICE_KEY);
   } catch {
+    return [];
+  }
+  if (raw === null) return [];
+  try {
+    return readPriceSamples(JSON.parse(raw));
+  } catch {
+    console.warn(`${PRICE_KEY} held invalid JSON; cleared it`);
+    storage.removeItem?.(PRICE_KEY);
     return [];
   }
 }

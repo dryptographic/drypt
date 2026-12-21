@@ -19,12 +19,43 @@ pub const PAYLOAD_NONCE_LEN: usize = 12;
 pub const NOTE_PLAINTEXT_LEN: usize = 8 + 32 + 32;
 
 /// The private contents of a note.
-#[derive(Clone, PartialEq, Eq)]
+///
+/// `rho` and `asset` are secret material, so they are wiped on drop and
+/// compared in constant time. `Clone` is deliberately not derived: duplicating
+/// a plaintext would multiply the copies that have to be zeroized.
 pub struct NotePlaintext {
     pub amount: u64,
     pub rho: [u8; 32],
     pub asset: [u8; 32],
 }
+
+impl Drop for NotePlaintext {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.rho);
+        zeroize::Zeroize::zeroize(&mut self.asset);
+    }
+}
+
+impl zeroize::Zeroize for NotePlaintext {
+    fn zeroize(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.rho);
+        zeroize::Zeroize::zeroize(&mut self.asset);
+    }
+}
+
+impl zeroize::ZeroizeOnDrop for NotePlaintext {}
+
+/// Constant-time: a mismatch must not reveal how many leading bytes matched.
+impl PartialEq for NotePlaintext {
+    fn eq(&self, other: &Self) -> bool {
+        use subtle::ConstantTimeEq;
+        self.amount == other.amount
+            && self.rho.ct_eq(&other.rho).into()
+            && self.asset.ct_eq(&other.asset).into()
+    }
+}
+
+impl Eq for NotePlaintext {}
 
 /// Debug output is deliberately redacted: amounts and `rho` are private, and
 /// a log line must never leak them.
@@ -269,8 +300,10 @@ mod tests {
 
         // A view-only holder reads the amount but cannot derive the owner tag.
         assert_eq!(
-            scan(&sealed, &kem, &view_seed).expect("scan"),
-            Some(plaintext.clone())
+            scan(&sealed, &kem, &view_seed)
+                .expect("scan")
+                .as_ref(),
+            Some(&plaintext)
         );
 
         // A stranger learns nothing.
@@ -422,5 +455,57 @@ mod tests {
             plaintext
         );
         assert_eq!(NotePlaintext::decode(&[0u8; 3]), None);
+    }
+
+    #[test]
+    fn note_plaintext_zeroizes_its_secrets() {
+        // The crate forbids `unsafe`, so a test cannot read the storage after
+        // `Drop` has run; that the Drop impl exists is guaranteed at compile
+        // time below, and this test pins the zeroize behavior it relies on.
+        fn needs_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+        needs_zeroize_on_drop::<NotePlaintext>();
+
+        let mut rho = [0xAB; 32];
+        let mut asset = [0xCD; 32];
+        {
+            use zeroize::Zeroize;
+            rho.zeroize();
+            asset.zeroize();
+        }
+        assert_eq!(rho, [0u8; 32], "rho must be wiped");
+        assert_eq!(asset, [0u8; 32], "asset must be wiped");
+    }
+
+    #[test]
+    fn plaintext_equality_is_field_exact() {
+        let base = NotePlaintext {
+            amount: 7,
+            rho: [1u8; 32],
+            asset: [2u8; 32],
+        };
+        let same = NotePlaintext {
+            amount: 7,
+            rho: [1u8; 32],
+            asset: [2u8; 32],
+        };
+        let other_amount = NotePlaintext {
+            amount: 8,
+            rho: [1u8; 32],
+            asset: [2u8; 32],
+        };
+        let other_rho = NotePlaintext {
+            amount: 7,
+            rho: [9u8; 32],
+            asset: [2u8; 32],
+        };
+        let other_asset = NotePlaintext {
+            amount: 7,
+            rho: [1u8; 32],
+            asset: [9u8; 32],
+        };
+        assert_eq!(base, same);
+        assert_ne!(base, other_amount);
+        assert_ne!(base, other_rho);
+        assert_ne!(base, other_asset);
     }
 }

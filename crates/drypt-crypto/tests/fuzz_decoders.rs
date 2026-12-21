@@ -113,7 +113,10 @@ fn mutated_notes_never_open_to_a_different_plaintext() {
     let kem = MlKem768Kem;
 
     // The untouched note opens, so a failure below is the mutation's.
-    assert_eq!(scan(&sealed, &kem, &view_seed).expect("scan"), Some(plaintext.clone()));
+    assert_eq!(
+        scan(&sealed, &kem, &view_seed).expect("scan").as_ref(),
+        Some(&plaintext)
+    );
 
     for seed in 0..64u64 {
         let mut rng = Rng(seed);

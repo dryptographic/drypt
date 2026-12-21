@@ -35,7 +35,10 @@ pub const DSA_SEED_LEN: usize = 32;
 pub const DSA_CONTEXT: &[u8] = b"drypt/mldsa/v0";
 
 /// A KEM keypair: the seed that reconstructs the secret key, plus the public key.
-#[derive(Clone)]
+///
+/// Deliberately not `Clone`: duplicating a secret seed would multiply the
+/// copies that have to be zeroized. Derive a fresh keypair from the seed with
+/// [`kem_keypair`] instead.
 pub struct KemKeypair {
     pub seed: Zeroizing<[u8; KEM_SEED_LEN]>,
     pub public_key: Vec<u8>,
