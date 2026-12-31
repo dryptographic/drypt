@@ -713,6 +713,20 @@ fn fold_nullifiers<H: NodeHasher>(hasher: &H, spent: &BTreeSet<Node>) -> Node {
     acc
 }
 
+/// Refuses a nullifier that is already spent or repeated within one block.
+///
+/// The spent set keeps one copy of each nullifier, so a block that names one
+/// twice would fold it once and its header could never match the set.
+fn check_nullifiers(spent: &BTreeSet<Node>, nullifiers: &[Node]) -> Result<(), LedgerError> {
+    let mut seen = BTreeSet::new();
+    for n in nullifiers {
+        if spent.contains(n) || !seen.insert(*n) {
+            return Err(LedgerError::DoubleSpend(*n));
+        }
+    }
+    Ok(())
+}
+
 /// The nullifier root `spent` would have after inserting `extra`, folded in
 /// sorted order without cloning the set.
 fn fold_nullifiers_with<H: NodeHasher>(hasher: &H, spent: &BTreeSet<Node>, extra: &[Node]) -> Node {
@@ -1070,12 +1084,7 @@ impl<H: NodeHasher> Ledger<H> {
     ) -> Result<Block, LedgerError> {
         let validators =
             apply_changes(&self.hasher, &self.validators, &validator_changes)?.validators;
-        let mut seen = std::collections::BTreeSet::new();
-        for n in &nullifiers {
-            if self.spent.contains(n) || !seen.insert(*n) {
-                return Err(LedgerError::DoubleSpend(*n));
-            }
-        }
+        check_nullifiers(&self.spent, &nullifiers)?;
         let mut mmr = self.mmr.clone();
         for c in &notes {
             mmr.append(&self.hasher, c);
@@ -1134,26 +1143,25 @@ impl<H: NodeHasher> Ledger<H> {
             });
         }
         // Check against the unchanged state first, and only then commit.
-        // Cloning the whole MMR and spent set before validating made every
-        // block O(state), so chain replay was quadratic in its length.
-        // A nullifier repeated in the same block is refused like one already
-        // in the set: the set keeps one copy, so the root must fold it once.
-        let mut seen = std::collections::BTreeSet::new();
-        for n in &block.nullifiers {
-            if self.spent.contains(n) || !seen.insert(*n) {
-                return Err(LedgerError::DoubleSpend(*n));
-            }
-        }
-        // The MMR clone is the only O(state) copy left on this path, and it
-        // only happens when the block actually carries notes.
-        let notes_root = if block.notes.is_empty() {
-            self.notes_root()
+        // Cloning the whole spent set before validating made every block
+        // O(state), so chain replay was quadratic in its length; the spent set
+        // is never cloned here, and the MMR clone below only shares its peaks
+        // until a note forces a copy of the merged level.
+        check_nullifiers(&self.spent, &block.nullifiers)?;
+        // Build the post-block MMR once: its root validates the header and the
+        // same tree is committed in place below instead of appending twice.
+        let next_mmr = if block.notes.is_empty() {
+            None
         } else {
             let mut mmr = self.mmr.clone();
             for c in &block.notes {
                 mmr.append(&self.hasher, c);
             }
-            mmr.root(&self.hasher)
+            Some(mmr)
+        };
+        let notes_root = match &next_mmr {
+            Some(mmr) => mmr.root(&self.hasher),
+            None => self.notes_root(),
         };
         if block.header.notes_root != notes_root {
             return Err(LedgerError::NotesRoot {
@@ -1161,7 +1169,13 @@ impl<H: NodeHasher> Ledger<H> {
                 found: block.header.notes_root,
             });
         }
-        let nullifier_root = fold_nullifiers_with(&self.hasher, &self.spent, &block.nullifiers);
+        // Folding the whole spent set is O(spent); a block with no nullifiers
+        // already has its root cached, so read it instead of folding again.
+        let nullifier_root = if block.nullifiers.is_empty() {
+            self.nullifier_root()
+        } else {
+            fold_nullifiers_with(&self.hasher, &self.spent, &block.nullifiers)
+        };
         if block.header.nullifier_root != nullifier_root {
             return Err(LedgerError::NullifierRoot {
                 expected: nullifier_root,
@@ -1185,8 +1199,7 @@ impl<H: NodeHasher> Ledger<H> {
         }
         let applied =
             apply_changes(&self.hasher, &self.validators, &block.validator_changes)?;
-        let validators = applied.validators;
-        let expected_validators = validators_root(&self.hasher, &validators);
+        let expected_validators = validators_root(&self.hasher, &applied.validators);
         if block.header.validators_root != expected_validators {
             return Err(LedgerError::ValidatorsRoot {
                 expected: expected_validators,
@@ -1194,8 +1207,8 @@ impl<H: NodeHasher> Ledger<H> {
             });
         }
         // Every check passed: commit in place.
-        for c in &block.notes {
-            self.mmr.append(&self.hasher, c);
+        if let Some(mmr) = next_mmr {
+            self.mmr = mmr;
         }
         for n in &block.nullifiers {
             self.spent.insert(*n);
@@ -1204,11 +1217,33 @@ impl<H: NodeHasher> Ledger<H> {
         // nullifiers, which is now exactly `spent`: keep it instead of
         // dropping the cache and re-folding on the next read.
         self.nullifiers = std::cell::OnceCell::from(nullifier_root);
-        self.validators = validators;
+        self.commit_validators(applied, &block.validator_changes);
+        self.header = block.header.clone();
+        Ok(())
+    }
+
+    /// Advances the validator bookkeeping by one block's changes, leaving the
+    /// note tree and spent set untouched.
+    ///
+    /// This is exactly the state [`Self::active_validators`] depends on: a
+    /// caller replaying a chain's validator history (to check each block's
+    /// producer against the set of its own height) does not pay for the MMR or
+    /// the nullifier fold. It does not check a block header; pass only changes
+    /// that already came from a validated block.
+    pub fn apply_validators(&mut self, changes: &[ValidatorChange]) -> Result<(), LedgerError> {
+        let applied = apply_changes(&self.hasher, &self.validators, changes)?;
+        self.commit_validators(applied, changes);
+        Ok(())
+    }
+
+    /// Commits a validated set of validator changes: the set, its keys, the
+    /// genesis base and the sliding authority window.
+    fn commit_validators(&mut self, applied: AppliedChanges, changes: &[ValidatorChange]) {
+        self.validators = applied.validators;
         for (node, key) in applied.keys {
             self.keys.insert(node, key);
         }
-        for change in &block.validator_changes {
+        for change in changes {
             if let ValidatorChange::Remove(node) = change {
                 // A block may remove and re-add the same commitment: the key
                 // the re-add declared must survive the earlier removal.
@@ -1228,8 +1263,6 @@ impl<H: NodeHasher> Ledger<H> {
         if self.window.len() > VALIDATOR_DELAY as usize {
             self.window.pop_front();
         }
-        self.header = block.header.clone();
-        Ok(())
     }
 }
 
@@ -1659,6 +1692,40 @@ mod tests {
         }
         assert_eq!(replayed.validators(), ledger.validators());
         assert_eq!(replayed.active_validators(), ledger.active_validators());
+    }
+
+    /// Replaying only validator state must give the same active set at every
+    /// height as applying whole blocks: that is what the node's producer check
+    /// replays.
+    #[test]
+    fn apply_validators_matches_apply_at_every_height() {
+        let mut full = Ledger::new(TestHasher);
+        let mut light = Ledger::new(TestHasher);
+        let mut changes: Vec<Vec<ValidatorChange>> = vec![vec![ValidatorChange::Add(key(1))]];
+        for round in 2..=70u8 {
+            changes.push(if round % 17 == 0 {
+                vec![ValidatorChange::Add(key(round))]
+            } else if round == 23 {
+                vec![ValidatorChange::Remove(committed(1))]
+            } else {
+                Vec::new()
+            });
+        }
+        for round_changes in changes {
+            let block = full
+                .draft_with(vec![], vec![], vec![], vec![], vec![], round_changes.clone())
+                .expect("draft");
+            full.apply(&block).expect("apply");
+            light.apply_validators(&round_changes).expect("validators");
+            assert_eq!(
+                full.active_validators(),
+                light.active_validators(),
+                "active set after height {}",
+                full.header().height
+            );
+            assert_eq!(full.validators(), light.validators());
+            assert_eq!(full.validator_key(&committed(1)), light.validator_key(&committed(1)));
+        }
     }
 
     #[test]

@@ -57,12 +57,20 @@ pub enum Insert {
 pub struct Chain {
     hasher: Blake3Hasher,
     genesis: BlockId,
+    /// The ledger this chain was built on, kept so replaying any branch starts
+    /// from the chain id and genesis validator set its blocks were validated
+    /// against instead of a fresh devnet ledger.
+    genesis_ledger: Ledger<Blake3Hasher>,
     blocks: BTreeMap<BlockId, Block>,
     children: BTreeMap<BlockId, BTreeSet<BlockId>>,
     /// Blocks grouped by height, so the best descendant is found from the
     /// top down instead of testing every block against a genesis walk.
     by_height: BTreeMap<u64, BTreeSet<BlockId>>,
     best: BlockId,
+    /// The canonical branch from the first block to `best`, oldest first.
+    /// Kept in step with `best`, so reading a block by height is a lookup, not
+    /// a walk from the tip through every ancestor.
+    canonical: Vec<BlockId>,
     /// Ledger state at `best`, kept so extending the tip never replays history.
     best_ledger: Ledger<Blake3Hasher>,
     /// The highest block a quorum signed off. No branch that does not descend
@@ -96,10 +104,12 @@ impl Chain {
         Self {
             hasher: Blake3Hasher,
             genesis,
+            genesis_ledger: ledger.clone(),
             blocks: BTreeMap::new(),
             children: BTreeMap::new(),
             by_height: BTreeMap::new(),
             best: genesis,
+            canonical: Vec::new(),
             best_ledger: ledger,
             finalized: None,
         }
@@ -167,8 +177,48 @@ impl Chain {
 
     /// Canonical branch from genesis to the tip, oldest first.
     pub fn canonical(&self) -> Vec<&Block> {
-        self.path(&self.best)
-            .expect("the tip is always in the tree")
+        self.canonical
+            .iter()
+            .map(|id| {
+                self.blocks
+                    .get(id)
+                    .expect("the canonical branch is always in the tree")
+            })
+            .collect()
+    }
+
+    /// The canonical block at `height` (1-based), or `None` past the tip.
+    ///
+    /// Heights on the canonical branch are consecutive, so this is a direct
+    /// index instead of a walk from the tip that allocates the whole branch.
+    pub fn block_at(&self, height: u64) -> Option<&Block> {
+        let index = usize::try_from(height.checked_sub(1)?).ok()?;
+        let id = self.canonical.get(index)?;
+        self.blocks.get(id)
+    }
+
+    /// The canonical branch without allocating a new list per call.
+    pub fn blocks(&self) -> impl Iterator<Item = &Block> {
+        self.canonical.iter().map(|id| {
+            self.blocks
+                .get(id)
+                .expect("the canonical branch is always in the tree")
+        })
+    }
+
+    /// Rebuilds the cached canonical order from `best` back to genesis.
+    fn refresh_canonical(&mut self) {
+        let mut order = Vec::new();
+        let mut cursor = self.best;
+        while cursor != self.genesis {
+            let Some(block) = self.blocks.get(&cursor) else {
+                break;
+            };
+            order.push(cursor);
+            cursor = block.header.prev;
+        }
+        order.reverse();
+        self.canonical = order;
     }
 
     /// Branch from genesis to `id`, oldest first.
@@ -184,12 +234,16 @@ impl Chain {
         Some(path)
     }
 
-    /// Replays the branch ending at `id` onto a fresh ledger.
+    /// Replays the branch ending at `id` onto the chain's genesis ledger.
+    ///
+    /// Starting from a fresh devnet ledger would ignore the chain id and the
+    /// genesis validator set, so a side branch on another network could never
+    /// be replayed (and a reorg would reject its own blocks).
     pub fn ledger_at(&self, id: &BlockId) -> Result<Ledger<Blake3Hasher>, ChainError> {
         if !self.contains(id) {
             return Err(ChainError::UnknownBlock(*id));
         }
-        let mut ledger = Ledger::new(self.hasher);
+        let mut ledger = self.genesis_ledger.clone();
         for block in self.path(id).expect("contains checked above") {
             ledger.apply(block)?;
         }
@@ -230,24 +284,33 @@ impl Chain {
         // Validate against the parent's state before the tree can adopt it.
         // Extending the tip applies to the cached ledger in place (the
         // ledger checks before it commits), instead of cloning all state.
+        // A side branch replays its parent once and keeps the result for the
+        // tip move below instead of replaying the branch a second time.
         let old_best = self.best;
         let extends_tip = parent == old_best;
-        if extends_tip {
+        let candidate_ledger = if extends_tip {
             self.best_ledger.apply(&block)?;
+            None
         } else {
             let mut candidate = self.ledger_at(&parent)?;
             candidate.apply(&block)?;
-        }
+            Some(candidate)
+        };
 
         self.children.entry(parent).or_default().insert(id);
         self.by_height.entry(block.header.height).or_default().insert(id);
         self.blocks.insert(id, block);
 
         if self.is_better(&id, &old_best) {
-            if !extends_tip {
-                self.best_ledger = self.ledger_at(&id)?;
+            if let Some(candidate) = candidate_ledger {
+                self.best_ledger = candidate;
             }
             self.best = id;
+            if extends_tip {
+                self.canonical.push(id);
+            } else {
+                self.refresh_canonical();
+            }
             Ok(Insert::Best {
                 id,
                 reorg: parent != old_best,
@@ -286,33 +349,27 @@ impl Chain {
         }
         self.best_ledger = self.ledger_at(&best)?;
         self.best = best;
+        self.refresh_canonical();
         Ok(true)
     }
 
-    /// Drops every block that can never be the tip again: side branches and
-    /// ancestors strictly below the finalized block.
+    /// Drops every block that can never be the tip again: side branches that
+    /// are not on the canonical branch.
     ///
-    /// Finality outranks fork choice, so nothing off the finalized branch is
-    /// adoptable. Without this the tree, the height index and the arrival map
-    /// grew for the life of the process. The finalized block itself is kept:
-    /// it is the replay checkpoint.
+    /// Finality outranks fork choice, so nothing off the finalized block's
+    /// branch is adoptable. The canonical branch itself, from the first block
+    /// through the finalized block to the tip, is kept: the tip must stay in
+    /// the tree (`canonical()` walks it back to genesis) and the finalized
+    /// block is the replay checkpoint. Without this the tree, the height index
+    /// and the arrival map grew for the life of the process.
     pub fn prune_below_finalized(&mut self) -> usize {
         let Some(finalized) = self.finalized else {
             return 0;
         };
-        let keep: BTreeSet<BlockId> = {
-            let mut on_path = BTreeSet::new();
-            let mut cursor = finalized;
-            loop {
-                on_path.insert(cursor);
-                if cursor == self.genesis {
-                    break;
-                }
-                let Some(block) = self.blocks.get(&cursor) else { break };
-                cursor = block.header.prev;
-            }
-            on_path
-        };
+        let mut keep: BTreeSet<BlockId> = self.canonical.iter().copied().collect();
+        // Defensive: after `finalize` the finalized block is on the canonical
+        // branch, but a chain restored around one must keep it too.
+        keep.insert(finalized);
         let dropped: Vec<BlockId> = self
             .blocks
             .keys()
@@ -610,5 +667,110 @@ mod tests {
             chain.ledger_at(&[4u8; 32]),
             Err(ChainError::UnknownBlock(id)) if id == [4u8; 32]
         ));
+    }
+
+    #[test]
+    fn block_at_reads_the_canonical_branch_by_height() {
+        let base = Ledger::new(Blake3Hasher);
+        let (a1, la1) = extend(&base, 1);
+        let (a2, _) = extend(&la1, 2);
+        let a1_id = a1.header.id(&Blake3Hasher);
+        let a2_id = a2.header.id(&Blake3Hasher);
+
+        let mut chain = Chain::new();
+        chain.insert(a1).unwrap();
+        chain.insert(a2).unwrap();
+        assert_eq!(chain.block_at(0), None, "genesis has no block");
+        assert_eq!(
+            chain.block_at(1).map(|b| b.header.id(&Blake3Hasher)),
+            Some(a1_id)
+        );
+        assert_eq!(
+            chain.block_at(2).map(|b| b.header.id(&Blake3Hasher)),
+            Some(a2_id)
+        );
+        assert_eq!(chain.block_at(3), None, "past the tip");
+    }
+
+    #[test]
+    fn ledger_at_starts_from_the_chains_own_genesis() {
+        let chain_id = [7u8; 32];
+        let validators: BTreeSet<Node> = [[9u8; 32]].into_iter().collect();
+        let base = Ledger::with_genesis(Blake3Hasher, chain_id, validators.clone());
+        let (block, _) = extend(&base, 1);
+
+        let mut chain = Chain::from_ledger(base);
+        chain.insert(block).unwrap();
+        let replayed = chain.ledger_at(&chain.genesis()).expect("genesis replays");
+        assert_eq!(replayed.chain_id(), chain_id);
+        assert_eq!(replayed.genesis_validators(), &validators);
+    }
+
+    #[test]
+    fn a_side_branch_replays_on_the_chains_own_network() {
+        let chain_id = [7u8; 32];
+        let base = Ledger::with_chain(Blake3Hasher, chain_id);
+        let (tall_1, tall_ledger) = extend(&base, 1);
+        let (tall_2, _) = extend(&tall_ledger, 2);
+        let (side_1, _) = extend(&base, 3);
+
+        let mut chain = Chain::with_chain(chain_id);
+        chain.insert(tall_1).unwrap();
+        chain.insert(tall_2).unwrap();
+        // Replaying the parent from a fresh devnet ledger would reject the
+        // side branch with a chain-id mismatch; it must be a plain side block.
+        assert_eq!(
+            chain.insert(side_1.clone()),
+            Ok(Insert::Side(side_1.header.id(&Blake3Hasher)))
+        );
+        assert_eq!(chain.best_height(), 2);
+    }
+
+    #[test]
+    fn pruning_keeps_the_canonical_branch_and_drops_side_branches() {
+        let base = Ledger::new(Blake3Hasher);
+        let (a1, la1) = extend(&base, 1);
+        let (a2, la2) = extend(&la1, 2);
+        let (a3, _) = extend(&la2, 3);
+        let (b1, lb1) = extend(&base, 4);
+        let (b2, _) = extend(&lb1, 5);
+        let b1_id = b1.header.id(&Blake3Hasher);
+        let b2_id = b2.header.id(&Blake3Hasher);
+        let a1_id = a1.header.id(&Blake3Hasher);
+        let a3_id = a3.header.id(&Blake3Hasher);
+
+        let mut chain = Chain::new();
+        chain.insert(a1).unwrap();
+        chain.insert(a2).unwrap();
+        chain.insert(a3).unwrap();
+        chain.insert(b1).unwrap();
+        chain.insert(b2).unwrap();
+        assert_eq!(chain.best(), a3_id);
+        chain.finalize(a1_id).unwrap();
+
+        // Finalizing an older block must never drop the canonical tip or the
+        // blocks above the finalized one.
+        let dropped = chain.prune_below_finalized();
+        assert_eq!(dropped, 2, "only the two side-branch blocks go");
+        assert_eq!(chain.best(), a3_id);
+        assert!(chain.contains(&a3_id));
+        assert_eq!(chain.canonical().len(), 3);
+        assert_eq!(chain.canonical()[2].header.id(&Blake3Hasher), a3_id);
+        assert!(!chain.contains(&b1_id));
+        assert!(!chain.contains(&b2_id));
+        assert_eq!(
+            chain.block_at(3).map(|b| b.header.id(&Blake3Hasher)),
+            Some(a3_id)
+        );
+    }
+
+    #[test]
+    fn pruning_without_finality_drops_nothing() {
+        let base = Ledger::new(Blake3Hasher);
+        let (a1, _) = extend(&base, 1);
+        let mut chain = Chain::new();
+        chain.insert(a1).unwrap();
+        assert_eq!(chain.prune_below_finalized(), 0);
+        assert_eq!(chain.canonical().len(), 1);
     }
 }

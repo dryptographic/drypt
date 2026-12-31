@@ -98,6 +98,68 @@ fn a_relayed_attestation_completes_the_quorum_and_the_head_survives_a_restart() 
 }
 
 #[test]
+fn finalizing_a_block_below_the_tip_keeps_the_chain_usable() {
+    let chain = [3u8; 32];
+    let keys = [
+        (dsa_verifying_key(&[1u8; 32]), [1u8; 32]),
+        (dsa_verifying_key(&[2u8; 32]), [2u8; 32]),
+    ];
+    let mut sorted = keys.clone();
+    sorted.sort_by_key(|entry| producer_commitment(&entry.0));
+    let (low_key, low_seed) = sorted[0].clone();
+    let (high_key, high_seed) = sorted[1].clone();
+
+    let dir = scratch("finalize-below-tip");
+    let mut node = Node::open_with_chain(&dir, chain).expect("open");
+    node.set_producers(vec![low_key.clone(), high_key.clone()]);
+    // Height 1 belongs to the larger commitment, height 2 to the smaller one.
+    node.set_producer_seed(Some(high_seed));
+    let first = draft(&mut node);
+    assert!(matches!(
+        node.handle(Request::Submit { block: first }),
+        Response::Submitted { .. }
+    ));
+    let tip1 = node.ledger().tip();
+    node.set_producer_seed(Some(low_seed));
+    let second = draft(&mut node);
+    assert!(matches!(
+        node.handle(Request::Submit { block: second }),
+        Response::Submitted { .. }
+    ));
+    assert_eq!(node.height(), 2);
+
+    // A quorum for block 1 arrives while the tip is already block 2. Finality
+    // must never prune the block the chain has built on.
+    let attestation = Attestation::sign(chain, tip1, 1, &low_seed);
+    match node.handle(Request::Attest {
+        attestation: hex::encode(attestation.encode()),
+    }) {
+        Response::Attested {
+            height,
+            finalized_height,
+        } => {
+            assert_eq!(height, 1);
+            assert_eq!(finalized_height, Some(1));
+        }
+        other => panic!("an attested answer was expected, got {other:?}"),
+    }
+    assert_eq!(node.height(), 2);
+    match node.handle(Request::Block { height: 2 }) {
+        Response::Block(Some(block)) => assert_eq!(block.height, 2),
+        other => panic!("block 2 must still be readable, got {other:?}"),
+    }
+    // Height 3 is the larger commitment's turn again.
+    node.set_producer_seed(Some(high_seed));
+    let third = draft(&mut node);
+    assert!(matches!(
+        node.handle(Request::Submit { block: third }),
+        Response::Submitted { .. }
+    ));
+    assert_eq!(node.height(), 3);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_malformed_attestation_is_a_parameter_error_not_a_panic() {
     let mut node = Node::new();
     let answer: Response = decode_response(

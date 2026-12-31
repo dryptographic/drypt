@@ -137,10 +137,12 @@ impl BlockLog {
                 source,
             })?
             .len();
-        // One buffer holds the whole line: no intermediate hex String.
-        let mut line = Vec::with_capacity(64 + block.encode().len() * 2);
+        // One buffer holds the whole line, and the block is encoded once:
+        // the hex of the canonical encoding is the only large part of it.
+        let encoded = hex::encode(block.encode());
+        let mut line = Vec::with_capacity(64 + encoded.len());
         let _ = write!(line, "{observed_at} ");
-        line.extend_from_slice(hex::encode(block.encode()).as_bytes());
+        line.extend_from_slice(encoded.as_bytes());
         line.push(b'\n');
         let written = file
             .write_all(&line)
@@ -158,7 +160,12 @@ impl BlockLog {
 
     /// Drops the last complete line, used when a block written to the log was
     /// then rejected by the chain.
+    ///
+    /// Reads the tail backwards instead of loading the whole log, so the cost
+    /// does not grow with the chain: the log holds one line per block forever.
     pub fn truncate_last(&mut self) -> Result<(), StoreError> {
+        use std::io::{Read, Seek, SeekFrom};
+
         let io = |source| StoreError::Io {
             path: self.path.clone(),
             source,
@@ -168,13 +175,41 @@ impl BlockLog {
             .write(true)
             .open(&self.path)
             .map_err(io)?;
-        let mut bytes = Vec::new();
-        std::io::Read::read_to_end(&mut file, &mut bytes).map_err(io)?;
-        let keep = match bytes.iter().rposition(|b| *b == b'\n') {
-            Some(last) => bytes[..last].iter().rposition(|b| *b == b'\n').map_or(0, |prev| prev + 1),
-            None => 0,
-        };
-        file.set_len(keep as u64).map_err(io)?;
+        let mut end = file.metadata().map_err(io)?.len();
+        let mut window = 64 * 1024u64;
+        let newlines_to_pass = 2u8; // the trailing one plus the line before it
+        let mut kept = 0u64;
+        let mut seen = 0u8;
+        loop {
+            if end == 0 {
+                break;
+            }
+            let start = end.saturating_sub(window);
+            file.seek(SeekFrom::Start(start)).map_err(io)?;
+            let mut chunk = vec![0u8; (end - start) as usize];
+            file.read_exact(&mut chunk).map_err(io)?;
+            let mut found = None;
+            for (index, byte) in chunk.iter().enumerate().rev() {
+                if *byte == b'\n' {
+                    seen += 1;
+                    if seen == newlines_to_pass {
+                        found = Some(start + index as u64 + 1);
+                        break;
+                    }
+                }
+            }
+            if let Some(keep) = found {
+                kept = keep;
+                break;
+            }
+            // Not enough newlines yet: keep scanning from just before this chunk.
+            if start == 0 {
+                break;
+            }
+            end = start;
+            window = window.saturating_mul(2);
+        }
+        file.set_len(kept).map_err(io)?;
         file.sync_data().map_err(io)?;
         Ok(())
     }
@@ -187,19 +222,15 @@ impl BlockLog {
     /// in favour of a longer branch. Entries keep their arrival times; a
     /// legacy entry with none is written back as a bare hex line.
     pub fn rewrite(&self, entries: &[(Block, Option<u64>)]) -> Result<(), StoreError> {
-        let tmp = self.path.with_extension("log.tmp");
-        let write = || -> std::io::Result<()> {
-            let mut file = std::fs::File::create(&tmp)?;
-            for (block, observed_at) in entries {
-                match observed_at {
-                    Some(at) => writeln!(file, "{at} {}", hex::encode(block.encode()))?,
-                    None => writeln!(file, "{}", hex::encode(block.encode()))?,
-                }
+        let mut content = Vec::new();
+        for (block, observed_at) in entries {
+            if let Some(at) = observed_at {
+                content.extend_from_slice(format!("{at} ").as_bytes());
             }
-            file.sync_data()?;
-            std::fs::rename(&tmp, &self.path)
-        };
-        write().map_err(|source| StoreError::Io {
+            content.extend_from_slice(hex::encode(block.encode()).as_bytes());
+            content.push(b'\n');
+        }
+        write_atomic(&self.path, &content).map_err(|source| StoreError::Io {
             path: self.path.clone(),
             source,
         })
@@ -242,14 +273,7 @@ impl FinalizedHead {
     /// is gone, so a crash leaves one whole head, never half of one.
     pub fn store(&mut self, block: Node, height: u64) -> Result<(), StoreError> {
         let line = format!("{height} {}\n", hex::encode(block));
-        let tmp = self.path.with_extension("log.tmp");
-        let write = || -> std::io::Result<()> {
-            let mut file = std::fs::File::create(&tmp)?;
-            file.write_all(line.as_bytes())?;
-            file.sync_data()?;
-            std::fs::rename(&tmp, &self.path)
-        };
-        write().map_err(|source| StoreError::Io {
+        write_atomic(&self.path, line.as_bytes()).map_err(|source| StoreError::Io {
             path: self.path.clone(),
             source,
         })
@@ -259,6 +283,17 @@ impl FinalizedHead {
     pub fn path(&self) -> &Path {
         &self.path
     }
+}
+
+/// Replaces `path` atomically: the new content is written to a temporary
+/// file beside it, synced, then renamed over it. A crash leaves either the
+/// old file or the new one, never a mix of the two.
+fn write_atomic(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension("log.tmp");
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(content)?;
+    file.sync_data()?;
+    std::fs::rename(&tmp, path)
 }
 
 /// One stored head: `<height> <hex block id>`, the whole file.
@@ -299,4 +334,95 @@ fn decode_line(raw: &str) -> Result<(Block, Option<u64>), String> {
     let bytes = hex::decode(encoded).map_err(|error| format!("not hex: {error}"))?;
     let block = Block::decode(&bytes).map_err(|error| error.to_string())?;
     Ok((block, observed_at))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use drypt_crypto::Blake3Hasher;
+    use drypt_ledger::Ledger;
+
+    fn block(notes: usize) -> Block {
+        let ledger = Ledger::new(Blake3Hasher);
+        let notes = (0..notes)
+            .map(|index| {
+                let mut node = [0u8; 32];
+                node[..8].copy_from_slice(&(index as u64).to_le_bytes());
+                node
+            })
+            .collect();
+        ledger
+            .draft(notes, Vec::new(), Vec::new(), Vec::new())
+            .expect("draft")
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("drypt-store-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn truncate_last_drops_only_the_last_line() {
+        let dir = scratch("truncate");
+        let (blocks, mut log) = BlockLog::open(&dir).expect("open");
+        assert!(blocks.is_empty());
+        for (index, notes) in [1usize, 2, 3].into_iter().enumerate() {
+            log.append(&block(notes), index as u64 + 1).expect("append");
+        }
+        log.truncate_last().expect("truncate");
+        let (blocks, log) = BlockLog::open(&dir).expect("reopen");
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].0.notes.len(), 1);
+        assert_eq!(blocks[1].0.notes.len(), 2);
+        // The log keeps working after a truncation.
+        let mut log = log;
+        log.append(&block(4), 9).expect("append after truncate");
+        let (blocks, _) = BlockLog::open(&dir).expect("reopen");
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[2].0.notes.len(), 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn truncate_last_handles_a_line_longer_than_one_read_window() {
+        let dir = scratch("truncate-big");
+        let (_, mut log) = BlockLog::open(&dir).expect("open");
+        log.append(&block(1), 1).expect("append small");
+        // One line far past the 64 KiB tail window.
+        log.append(&block(4_000), 2).expect("append big");
+        log.truncate_last().expect("truncate");
+        let (blocks, _) = BlockLog::open(&dir).expect("reopen");
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].0.notes.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn truncate_last_on_a_single_line_empties_the_log() {
+        let dir = scratch("truncate-single");
+        let (_, mut log) = BlockLog::open(&dir).expect("open");
+        log.append(&block(1), 1).expect("append");
+        log.truncate_last().expect("truncate");
+        let (blocks, _) = BlockLog::open(&dir).expect("reopen");
+        assert!(blocks.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_atomic_replaces_a_file_whole() {
+        let dir = scratch("atomic");
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("file.txt");
+        write_atomic(&path, b"first").expect("write");
+        assert_eq!(std::fs::read(&path).expect("read"), b"first");
+        write_atomic(&path, b"second").expect("replace");
+        assert_eq!(std::fs::read(&path).expect("read"), b"second");
+        assert!(
+            !path.with_extension("log.tmp").exists(),
+            "no temp file is left"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

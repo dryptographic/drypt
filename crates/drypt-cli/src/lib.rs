@@ -257,6 +257,12 @@ fn serve_options(
                     .parse()
                     .map_err(|_| "--price-max-spread-bps must be a u16")?;
             }
+            // A bare argument is the bind address. Anything that looks like a
+            // flag but is not one is refused, so a typo cannot silently bind
+            // an address the operator never meant.
+            other if other.starts_with('-') => {
+                return Err(format!("unknown option {other:?}"));
+            }
             other => options.addr = other.to_owned(),
         }
     }
@@ -924,18 +930,49 @@ struct JournalWriter {
 
 impl JournalWriter {
     fn spawn(path: PathBuf) -> Result<Self, String> {
+        // The writer thread owns the open file: each append is one write, one
+        // flush and one fsync, with no open/close per action.
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&path)
+            .map_err(|error| format!("sandbox journal {}: {error}", path.display()))?;
         let (requests, queue) = std::sync::mpsc::channel::<JournalRequest>();
+        let writer_path = path.clone();
         std::thread::Builder::new()
             .name("drypt-journal".to_owned())
             .spawn(move || {
                 for (route, body, ack) in queue {
-                    let mut journal = Journal { path: path.clone(), writer: None };
-                    let _ = ack.send(journal.append_sync(&route, &body));
+                    let _ = ack.send(append_line(&mut file, &writer_path, &route, &body));
                 }
             })
             .map_err(|error| error.to_string())?;
         Ok(Self { requests })
     }
+}
+
+/// Appends one line to an open journal file durably, rolling back a partial
+/// line on failure.
+fn append_line(
+    file: &mut std::fs::File,
+    path: &Path,
+    route: &str,
+    body: &str,
+) -> Result<(), String> {
+    use std::io::Write;
+
+    let start = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+    let line = serde_json::json!({ "route": route, "body": body }).to_string();
+    let written = file
+        .write_all(line.as_bytes())
+        .and_then(|()| file.write_all(b"\n"))
+        .and_then(|()| file.flush())
+        .and_then(|()| file.sync_data());
+    if let Err(error) = written {
+        let _ = file.set_len(start);
+        return Err(format!("sandbox journal {}: {error}", path.display()));
+    }
+    Ok(())
 }
 
 impl Journal {
@@ -1000,26 +1037,14 @@ impl Journal {
     }
 
     /// Appends one action durably, rolling back a partial line on failure.
+    /// Used only when the journal has no writer thread (in-memory tests).
     fn append_sync(&mut self, route: &str, body: &str) -> Result<(), String> {
-        use std::io::Write;
-
         let mut file = std::fs::OpenOptions::new()
             .append(true)
             .create(true)
             .open(&self.path)
             .map_err(|error| format!("sandbox journal {}: {error}", self.path.display()))?;
-        let start = file.metadata().map(|meta| meta.len()).unwrap_or(0);
-        let line = serde_json::json!({ "route": route, "body": body }).to_string();
-        let written = file
-            .write_all(line.as_bytes())
-            .and_then(|()| file.write_all(b"\n"))
-            .and_then(|()| file.flush())
-            .and_then(|()| file.sync_data());
-        if let Err(error) = written {
-            let _ = file.set_len(start);
-            return Err(format!("sandbox journal {}: {error}", self.path.display()));
-        }
-        Ok(())
+        append_line(&mut file, &self.path, route, body)
     }
 }
 
@@ -3741,6 +3766,8 @@ mod tests {
         assert!(serve_options(missing_genesis, None).is_err());
         let missing_origin = ["--cors-origin"].into_iter().map(String::from);
         assert!(serve_options(missing_origin, None).is_err());
+        let unknown = ["--dat-dir", "/tmp"].into_iter().map(String::from);
+        assert!(serve_options(unknown, None).is_err());
 
         // The allowlist is never a wildcard and never a bare host.
         assert_eq!(
@@ -5016,5 +5043,19 @@ mod tests {
         );
         assert!(native.contains("only an issued asset"), "{native}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The two crates that need a two-thirds quorum (`drypt-asset` for
+    /// issuance policies, `drypt-consensus` for finality) cannot depend on
+    /// each other, so each defines the rule; this pins that they agree.
+    #[test]
+    fn the_issuance_and_finality_quorums_agree() {
+        for size in 0..=64usize {
+            assert_eq!(
+                drypt_asset::quorum(size),
+                drypt_consensus::quorum(size),
+                "quorum size {size}"
+            );
+        }
     }
 }

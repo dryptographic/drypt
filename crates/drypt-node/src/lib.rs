@@ -34,6 +34,14 @@ pub fn producer_commitment(verifying_key: &[u8]) -> [u8; 32] {
     drypt_ledger::validator_commitment(&Blake3Hasher, verifying_key)
 }
 
+/// The registry state before a block's rules ran, so a block the chain or the
+/// log then refuses can be rolled back exactly. Each section is `None` when
+/// the block did not touch it, so a note-only block copies nothing.
+struct Rollback {
+    assets: Option<Registry>,
+    amm: Option<AmmState>,
+}
+
 /// One applied block as the contract's client view.
 fn block_view(block: &Block) -> BlockView {
     BlockView {
@@ -188,24 +196,25 @@ fn apply_amm(
 /// Every record must decode, be authorised by the issuer named in its own
 /// descriptor, be new, and back a note commitment the same block creates:
 /// an authorisation cannot be separated from the note it minted.
+///
+/// `Registry::apply_mint` validates before it mutates, so a refused record
+/// leaves the registry unchanged and no whole-registry copy is needed per
+/// record; callers that need block-level atomicity snapshot once per block.
 fn apply_mints(
     assets: &mut Registry,
     notes: &[[u8; 32]],
     records: &[Vec<u8>],
 ) -> Result<(), AssetError> {
+    if records.is_empty() {
+        return Ok(());
+    }
+    let notes: BTreeSet<[u8; 32]> = notes.iter().copied().collect();
     for raw in records {
         let mint = Mint::decode(raw)?;
         if !notes.contains(&mint.commitment) {
             return Err(AssetError::UnbackedMint(mint.commitment));
         }
-        // `apply_mint` can register a descriptor before a later check fails:
-        // roll the registry back so a rejected block leaves no trace. Copying
-        // once per record is cheaper than copying the whole registry per block.
-        let before = assets.clone();
-        if let Err(error) = assets.apply_mint(&mint) {
-            *assets = before;
-            return Err(error);
-        }
+        assets.apply_mint(&mint)?;
     }
     Ok(())
 }
@@ -371,6 +380,55 @@ impl Node {
         Ok(node)
     }
 
+    /// Applies a block's issuance and AMM rules to the live registries.
+    ///
+    /// The registries are mutated in place and restored on error, so a refused
+    /// block never leaves partial state. A section the block does not carry
+    /// costs nothing: no snapshot is taken for an empty rule, which is what
+    /// keeps replay of note-only blocks linear in their notes. Returns the
+    /// pre-block state so a later refusal (the log or the chain) can restore
+    /// it too.
+    fn apply_rules(&mut self, block: &Block) -> Result<Rollback, String> {
+        let mut rollback = Rollback {
+            assets: None,
+            amm: None,
+        };
+        if !block.mints.is_empty() || !block.renounces.is_empty() {
+            let assets = self.assets.clone();
+            if let Err(error) = apply_mints(&mut self.assets, &block.notes, &block.mints)
+                .and_then(|()| apply_renounces(&mut self.assets, &block.renounces))
+            {
+                self.assets = assets;
+                return Err(error.to_string());
+            }
+            rollback.assets = Some(assets);
+        }
+        if !block.amm.is_empty() {
+            let amm = self.amm.clone();
+            if let Err(error) =
+                apply_amm(&mut self.amm, &block.amm, &block.notes, &block.nullifiers)
+            {
+                if let Some(assets) = rollback.assets {
+                    self.assets = assets;
+                }
+                self.amm = amm;
+                return Err(error);
+            }
+            rollback.amm = Some(amm);
+        }
+        Ok(rollback)
+    }
+
+    /// Restores the registries captured before a block's rules ran.
+    fn rollback(&mut self, rollback: Rollback) {
+        if let Some(assets) = rollback.assets {
+            self.assets = assets;
+        }
+        if let Some(amm) = rollback.amm {
+            self.amm = amm;
+        }
+    }
+
     /// Applies one block and indexes its notes: the single mutation point.
     ///
     /// The issuance rule runs first on a registry copy, so a block that the
@@ -381,27 +439,20 @@ impl Node {
         // [`Self::verify_producers`] once the set is configured.
         self.check_seal(block)?;
         let first = self.chain.ledger().note_count();
-        // Registries are mutated in place and rolled back on error, so a
-        // rejected block never leaves partial state and no whole-registry
-        // copy is made per block during replay.
-        let assets_before = self.assets.clone();
-        if let Err(error) = apply_mints(&mut self.assets, &block.notes, &block.mints)
-            .and_then(|()| apply_renounces(&mut self.assets, &block.renounces))
-        {
-            self.assets = assets_before;
-            return Err(error.to_string());
-        }
-        let amm_before = self.amm.clone();
-        if let Err(error) = apply_amm(&mut self.amm, &block.amm, &block.notes, &block.nullifiers) {
-            self.amm = amm_before;
-            return Err(error);
-        }
+        let rollback = self.apply_rules(block)?;
         let id = block.header.id(&Blake3Hasher);
-        match self.chain.insert(block.clone()).map_err(|error| error.to_string())? {
+        match self.chain.insert(block.clone()).map_err(|error| error.to_string()) {
             // Replay and submission walk one chain: a stored block that is
             // already known, or joins another branch, is corruption.
-            Insert::Best { reorg: false, .. } => {}
-            other => return Err(format!("stored block does not extend the chain: {other}")),
+            Ok(Insert::Best { reorg: false, .. }) => {}
+            Ok(other) => {
+                self.rollback(rollback);
+                return Err(format!("stored block does not extend the chain: {other}"));
+            }
+            Err(error) => {
+                self.rollback(rollback);
+                return Err(error);
+            }
         }
         self.index_notes(block, first);
         self.seen_at.insert(id, observed_at);
@@ -517,14 +568,17 @@ impl Node {
     /// A data directory is opened before the network's policy is known, so a
     /// node that restricts production verifies its whole chain once the set
     /// is configured; and refuses to serve a directory from another network.
-    /// The chain is replayed here because the set can change between blocks:
-    /// checking every block against the tip's set would be wrong after a
-    /// rotation.
+    /// The validator set can change between blocks, so it is replayed block by
+    /// block: checking every block against the tip's set would be wrong after
+    /// a rotation. Only validator state is replayed (no note tree, no
+    /// nullifier fold), because that is all this check reads.
     pub fn verify_producers(&self) -> Result<(), String> {
         let mut ledger = Ledger::with_chain(Blake3Hasher, self.chain.ledger().chain_id());
-        for block in self.chain.canonical() {
+        for block in self.chain.blocks() {
             self.check_producer_against(block, ledger.active_validators())?;
-            ledger.apply(block).map_err(|error| error.to_string())?;
+            ledger
+                .apply_validators(&block.validator_changes)
+                .map_err(|error| error.to_string())?;
         }
         Ok(())
     }
@@ -532,19 +586,23 @@ impl Node {
     /// The chain from `from` (1-based height), at most `count` blocks.
     ///
     /// This is the peer-sync window: a follower asks by height, not by id,
-    /// because it does not know the ids of the branch it is missing.
+    /// because it does not know the ids of the branch it is missing. Reads by
+    /// height instead of materialising the whole canonical branch.
     pub fn blocks_from(&self, from: u64, count: usize) -> Vec<Block> {
-        if from == 0 {
+        if from == 0 || count == 0 {
             return Vec::new();
         }
-        let start = usize::try_from(from - 1).unwrap_or(usize::MAX);
-        self.chain
-            .canonical()
-            .into_iter()
-            .skip(start)
-            .take(count)
-            .cloned()
-            .collect()
+        let mut blocks = Vec::with_capacity(count.min(MAX_BLOCK_WINDOW as usize));
+        for offset in 0..count {
+            let Some(height) = from.checked_add(offset as u64) else {
+                break;
+            };
+            let Some(block) = self.chain.block_at(height) else {
+                break;
+            };
+            blocks.push(block.clone());
+        }
+        blocks
     }
 
     /// Replaces this chain's tip with `branch`, a longer chain that shares a
@@ -560,7 +618,7 @@ impl Node {
     /// A reorg is a follower operation: it does not attest the new tip, and a
     /// witness collected on the old branch is dropped, never relayed.
     pub fn reorg(&mut self, branch: &[Block]) -> Result<u64, String> {
-        let canonical: Vec<Block> = self.chain.canonical().into_iter().cloned().collect();
+        let canonical = self.chain.canonical();
         let fork = canonical
             .iter()
             .zip(branch)
@@ -587,24 +645,28 @@ impl Node {
         rebuilt.validators = self.validators.clone();
         rebuilt.producer_seed = self.producer_seed;
         rebuilt.finality = self.finality.clone();
+        // Each block is checked against the validator set of its own height
+        // while it is replayed, which is what `verify_producers` does after
+        // the fact, so the whole chain is applied once, not twice.
         for block in &canonical[..fork] {
             let at = self
                 .seen_at
                 .get(&block.header.id(&Blake3Hasher))
                 .copied()
                 .flatten();
+            rebuilt.check_producer_against(block, rebuilt.chain.ledger().active_validators())?;
             rebuilt
                 .apply(block, at)
                 .map_err(|error| format!("replaying the shared prefix: {error}"))?;
         }
         for block in &branch[fork..] {
+            rebuilt.check_producer_against(block, rebuilt.chain.ledger().active_validators())?;
             rebuilt.check_producer(block)?;
             rebuilt.check_finality(block)?;
             rebuilt
                 .apply(block, Some(now_ms()))
                 .map_err(|error| format!("applying the branch: {error}"))?;
         }
-        rebuilt.verify_producers()?;
         // Persist before committing to memory: a restart can never see a log
         // that disagrees with what this node reported.
         if let Some(log) = &self.store {
@@ -638,8 +700,7 @@ impl Node {
 
     /// The canonical block at `height` (1-based), if the chain reaches it.
     fn block_at(&self, height: u64) -> Option<&Block> {
-        let index = usize::try_from(height.checked_sub(1)?).ok()?;
-        self.chain.canonical().get(index).copied()
+        self.chain.block_at(height)
     }
 
     /// The canonical chain and arrival times, as the durable log stores them.
@@ -841,21 +902,21 @@ impl Node {
     fn blocks_window(&self, from: u64, count: u64) -> BlockWindow {
         let tip = self.chain.ledger().header().height;
         let from = from.max(1);
-        let blocks = self
-            .chain
-            .canonical()
-            .into_iter()
-            .filter(|block| block.header.height >= from)
-            .take(count.min(MAX_BLOCK_WINDOW) as usize)
-            .map(|block| {
-                let at = self
-                    .seen_at
-                    .get(&block.header.id(&Blake3Hasher))
-                    .copied()
-                    .flatten();
-                block_head(block, at)
-            })
-            .collect();
+        let mut blocks = Vec::new();
+        for offset in 0..count.min(MAX_BLOCK_WINDOW) {
+            let Some(height) = from.checked_add(offset) else {
+                break;
+            };
+            let Some(block) = self.chain.block_at(height) else {
+                break;
+            };
+            let at = self
+                .seen_at
+                .get(&block.header.id(&Blake3Hasher))
+                .copied()
+                .flatten();
+            blocks.push(block_head(block, at));
+        }
         BlockWindow { from, tip, blocks }
     }
 
@@ -974,18 +1035,23 @@ impl Node {
             }
         }
         // A draft is never a block this node would reject: run the issuance
-        // rule before assembling it.
-        let mut assets = self.assets.clone();
-        if let Err(error) = apply_mints(&mut assets, &parsed_notes, &parsed_mints) {
-            return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error.to_string()));
+        // rule before assembling it. A draft that carries no issuance or AMM
+        // record has nothing to check, so it copies neither registry.
+        if !parsed_mints.is_empty() || !parsed_renounces.is_empty() {
+            let mut assets = self.assets.clone();
+            if let Err(error) = apply_mints(&mut assets, &parsed_notes, &parsed_mints) {
+                return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error.to_string()));
+            }
+            if let Err(error) = apply_renounces(&mut assets, &parsed_renounces) {
+                return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error.to_string()));
+            }
         }
-        if let Err(error) = apply_renounces(&mut assets, &parsed_renounces) {
-            return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error.to_string()));
-        }
-        let mut pools = self.amm.clone();
-        if let Err(error) = apply_amm(&mut pools, &parsed_amm, &parsed_notes, &parsed_nullifiers)
-        {
-            return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error));
+        if !parsed_amm.is_empty() {
+            let mut pools = self.amm.clone();
+            if let Err(error) = apply_amm(&mut pools, &parsed_amm, &parsed_notes, &parsed_nullifiers)
+            {
+                return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error));
+            }
         }
         match self.chain.ledger().draft_with(
             parsed_notes,
@@ -1124,27 +1190,19 @@ impl Node {
         // failure, together with the chain: memory never runs ahead of the
         // log, so a restart cannot lose an acknowledged block.
         let first = self.chain.ledger().note_count();
-        let assets_before = self.assets.clone();
-        if let Err(error) = apply_mints(&mut self.assets, &block.notes, &block.mints)
-            .and_then(|()| apply_renounces(&mut self.assets, &block.renounces))
-        {
-            self.assets = assets_before;
-            return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error.to_string()));
-        }
-        let amm_before = self.amm.clone();
-        if let Err(error) = apply_amm(&mut self.amm, &block.amm, &block.notes, &block.nullifiers) {
-            self.amm = amm_before;
-            self.assets = assets_before;
-            return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error));
-        }
+        let rollback = match self.apply_rules(&block) {
+            Ok(rollback) => rollback,
+            Err(error) => {
+                return Response::Error(RpcError::new(RpcError::BLOCK_REJECTED, error));
+            }
+        };
         // The log is written first: a block that cannot be persisted never
         // reaches memory. The insert validates before it commits, so a
         // rejected block leaves the chain untouched and nothing needs undoing.
         let observed_at = now_ms();
         if let Some(log) = &mut self.store {
             if let Err(error) = log.append(&block, observed_at) {
-                self.assets = assets_before;
-                self.amm = amm_before;
+                self.rollback(rollback);
                 return Response::Error(RpcError::new(RpcError::INTERNAL, error.to_string()));
             }
         }
@@ -1154,8 +1212,7 @@ impl Node {
             Err(error) => Some(error.to_string()),
         };
         if let Some(reason) = outcome {
-            self.assets = assets_before;
-            self.amm = amm_before;
+            self.rollback(rollback);
             if let Some(log) = &mut self.store {
                 // Drop the line just written: boot rejects a block that does
                 // not extend the chain, so leaving it would brick the next start.
@@ -1289,9 +1346,6 @@ impl Node {
         }
     }
 
-    /// Relays one attestation from the wire. A malformed one is a parameter
-    /// error and an unknown block is ignored, so relaying can never panic or
-    /// advance finality past the chain this node holds.
     /// The latest attestation this node made, hex-encoded, for peer relay.
     fn witness(&self) -> Response {
         Response::Witness {
@@ -1306,6 +1360,9 @@ impl Node {
         }
     }
 
+    /// Relays one attestation from the wire. A malformed one is a parameter
+    /// error and an unknown block is ignored, so relaying can never panic or
+    /// advance finality past the chain this node holds.
     fn attestation(&mut self, raw: &str) -> Response {
         let bytes = match hex::decode(raw) {
             Ok(bytes) => bytes,

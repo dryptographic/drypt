@@ -16,7 +16,7 @@
 //! network is documented as a testnet.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, VecDeque},
     fs,
     net::{IpAddr, SocketAddr, TcpListener},
     path::PathBuf,
@@ -41,28 +41,41 @@ const MAX_RELAY: usize = 256;
 /// forward them onward.
 ///
 /// Bounded and duplicate-free: the relay keeps the most recent distinct
-/// attestations, and every link forwards only what it has not sent yet.
+/// attestations, and every link forwards only what it has not sent yet. The
+/// ring is a `VecDeque` plus a set, so a duplicate check and the oldest-entry
+/// eviction are both O(1) instead of a scan and a shift.
 #[derive(Clone, Default)]
-struct Relay(Arc<Mutex<Vec<String>>>);
+struct Relay(Arc<Mutex<RelayRing>>);
+
+#[derive(Default)]
+struct RelayRing {
+    order: VecDeque<String>,
+    known: BTreeSet<String>,
+}
 
 impl Relay {
     /// Records an attestation heard on a link; a duplicate is ignored.
     fn record(&self, raw: &str) {
-        let Ok(mut heard) = self.0.lock() else {
+        let Ok(mut ring) = self.0.lock() else {
             return;
         };
-        if heard.iter().any(|held| held == raw) {
+        if !ring.known.insert(raw.to_owned()) {
             return;
         }
-        heard.push(raw.to_owned());
-        if heard.len() > MAX_RELAY {
-            heard.remove(0);
+        ring.order.push_back(raw.to_owned());
+        while ring.order.len() > MAX_RELAY {
+            if let Some(oldest) = ring.order.pop_front() {
+                ring.known.remove(&oldest);
+            }
         }
     }
 
     /// Every attestation heard so far, oldest first.
     fn heard(&self) -> Vec<String> {
-        self.0.lock().map(|heard| heard.clone()).unwrap_or_default()
+        self.0
+            .lock()
+            .map(|ring| ring.order.iter().cloned().collect())
+            .unwrap_or_default()
     }
 }
 
